@@ -109,7 +109,7 @@ maintain:
 	if test -z "$$maintenance_branch"; then maintenance_branch="agent/$$maintenance_job_id"; fi; \
 	maintenance_dep="$$(mktemp -d)" || exit 2; \
 	trap 'rm -rf "$$maintenance_dep"' EXIT; \
-	"$(GENTS)" pack build "$(CURDIR)/packs/gents/code_review" --out "$$maintenance_dep/code_review.pack" >/dev/null || exit 2; \
+	"$(GENTS)" config pack build "$(CURDIR)/packs/gents/code_review" --out "$$maintenance_dep/code_review.pack" >/dev/null || exit 2; \
 	GENTS_MAINTENANCE_ROOT="$(abspath $(MAINTENANCE_ROOT))" \
 	GENTS_MAINTENANCE_BRANCH="$$maintenance_branch" \
 	GENTS_MAINTENANCE_HEAD_REF="$(MAINTENANCE_HEAD)" \
@@ -133,7 +133,7 @@ maintain:
 	GENTS_MAINTENANCE_STREAM_BATCH_MS="$(MAINTENANCE_STREAM_BATCH_MS)" \
 	GENTS_MAINTENANCE_RETRY_MAX_TRANSPORT="$(MAINTENANCE_RETRY_MAX_TRANSPORT)" \
 	GENTS_MAINTENANCE_RETRY_MAX_RESAMPLE="$(MAINTENANCE_RETRY_MAX_RESAMPLE)" \
-	"$(GENTS)" pack scenario run "$(CURDIR)/packs/gents/repo_maintenance" \
+	"$(GENTS)" config pack scenario run "$(CURDIR)/packs/gents/repo_maintenance" \
 		--with-pack "$$maintenance_dep/code_review.pack" \
 		--http-port "$(MAINTENANCE_PORT)" \
 		--job-id "$$maintenance_job_id" \
@@ -169,7 +169,7 @@ defend:
 	GENTS_DEFENDING_STREAM_BATCH_MS="$(DEFENDING_STREAM_BATCH_MS)" \
 	GENTS_DEFENDING_RETRY_MAX_TRANSPORT="$(DEFENDING_RETRY_MAX_TRANSPORT)" \
 	GENTS_DEFENDING_RETRY_MAX_RESAMPLE="$(DEFENDING_RETRY_MAX_RESAMPLE)" \
-	"$(GENTS)" pack scenario run "$(CURDIR)/packs/gents/defending_code" \
+	"$(GENTS)" config pack scenario run "$(CURDIR)/packs/gents/defending_code" \
 		--http-port "$(DEFENDING_PORT)" \
 		--job-id "$$defending_job_id" \
 		$(if $(DEFENDING_KEEP_HOME),--keep-home,)
@@ -194,7 +194,7 @@ grok-port:
 	if test -z "$$grok_port_job_id"; then grok_port_job_id="grok-port-$$(date -u +%Y%m%dT%H%M%SZ)-$$$$"; fi; \
 	grok_port_dep="$$(mktemp -d)" || exit 2; \
 	trap 'rm -rf "$$grok_port_dep"' EXIT; \
-	"$(GENTS)" pack build "$(CURDIR)/packs/gents/code_review" --out "$$grok_port_dep/code_review.pack" >/dev/null || exit 2; \
+	"$(GENTS)" config pack build "$(CURDIR)/packs/gents/code_review" --out "$$grok_port_dep/code_review.pack" >/dev/null || exit 2; \
 	grok_port_base_sha="$$(git -C "$(abspath $(GROK_PORT_GENTS_ROOT))" rev-parse --verify "$(GROK_PORT_BASE_SHA)^{commit}")" || exit 2; \
 	grok_port_models="$$(curl --fail --silent --show-error --max-time 10 "$(GROK_PORT_ENDPOINT_1)/models")" || { echo "GLM preflight failed: $(GROK_PORT_ENDPOINT_1)/models" >&2; exit 2; }; \
 	case "$$grok_port_models" in *'"id":"$(GROK_PORT_MODEL)"'*) ;; *) echo "GLM preflight did not advertise $(GROK_PORT_MODEL): $(GROK_PORT_ENDPOINT_1)" >&2; exit 2;; esac; \
@@ -236,7 +236,7 @@ grok-port:
 	GENTS_GROK_PORT_STREAM_BATCH_MS="$(GROK_PORT_STREAM_BATCH_MS)" \
 	GENTS_GROK_PORT_RETRY_MAX_TRANSPORT="$(GROK_PORT_RETRY_MAX_TRANSPORT)" \
 	GENTS_GROK_PORT_RETRY_MAX_RESAMPLE="$(GROK_PORT_RETRY_MAX_RESAMPLE)" \
-	"$(GENTS)" pack scenario run "$(CURDIR)/packs/gents/grok_tui_port" \
+	"$(GENTS)" config pack scenario run "$(CURDIR)/packs/gents/grok_tui_port" \
 		--with-pack "$$grok_port_dep/code_review.pack" \
 		--http-port "$(GROK_PORT_PORT)" \
 		--job-id "$$grok_port_job_id" \
@@ -248,7 +248,7 @@ scan:
 	@scan_job_id="$(SCAN_JOB_ID)"; \
 	if test -z "$$scan_job_id"; then scan_job_id="scan-$$(date -u +%Y%m%dT%H%M%SZ)-$$$$"; fi; \
 	GENTS_SCAN_ROOT="$$(cd "$(SCAN_ROOT)" && pwd -P)" \
-	"$(GENTS)" pack scenario run "$(CURDIR)/packs/gents/security_scan" \
+	"$(GENTS)" config pack scenario run "$(CURDIR)/packs/gents/security_scan" \
 		--http-port "$(SCAN_PORT)" \
 		--job-id "$$scan_job_id" \
 		$(if $(SCAN_KEEP_HOME),--keep-home,)
@@ -267,7 +267,7 @@ defend-page:
 # The pack under test is built from LIVE_PACK_DIR and pre-stored with
 # --with-pack, as grok-port does; experiment.json's expect gates the run
 # (completed stage, completed tool calls naming the written files).
-#   make live LIVE_PACK=charts LIVE_ENDPOINT=http://workstation-1:8000/v1
+#   make live LIVE_PACK=image_tools LIVE_ENDPOINT=http://workstation-1:8000/v1
 LIVE_PACK ?=
 LIVE_ENDPOINT ?= http://workstation-1:8000/v1
 LIVE_MODEL ?= GLM-5.3-Flash-NVFP4
@@ -292,12 +292,12 @@ live:
 	mkdir -p "$(LIVE_SCENARIO)/runs" && mkdir "$$live_run" "$$live_root" && cp -R "$(LIVE_SCENARIO)/fixtures/." "$$live_root/" || exit 2; \
 	live_dep="$$(mktemp -d)" || exit 2; \
 	trap 'rm -rf "$$live_dep"' EXIT; \
-	"$(GENTS)" pack build "$(LIVE_PACK_DIR)" --out "$$live_dep/$(LIVE_PACK).pack" >/dev/null || exit 2; \
+	"$(GENTS)" config pack build "$(LIVE_PACK_DIR)" --out "$$live_dep/$(LIVE_PACK).pack" >/dev/null || exit 2; \
 	GENTS_LIVE_ROOT="$$(cd "$$live_root" && pwd -P)" \
 	GENTS_LIVE_ENDPOINT="$(LIVE_ENDPOINT)" \
 	GENTS_LIVE_MODEL="$(LIVE_MODEL)" \
 	$(if $(LIVE_AWAIT_TIMEOUT_SECS),GENTS_LIVE_AWAIT_TIMEOUT_SECS="$(LIVE_AWAIT_TIMEOUT_SECS)",) \
-	"$(GENTS)" pack scenario run "$(LIVE_SCENARIO)" \
+	"$(GENTS)" config pack scenario run "$(LIVE_SCENARIO)" \
 		--with-pack "$$live_dep/$(LIVE_PACK).pack" \
 		--grant-authority \
 		--http-port "$(LIVE_PORT)" \

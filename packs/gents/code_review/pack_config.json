@@ -123,6 +123,15 @@
     {
       "display_name": "Review caller: the review_changes job plugin wired to the four review targets",
       "tools_id": "review-changes-caller",
+      "agents": {
+        "enabled": false,
+        "target_ids": [
+          "code-review-recon",
+          "code-review-scan",
+          "code-review-verify",
+          "code-review-triage"
+        ]
+      },
       "integrations": {
         "plugins": [
           {

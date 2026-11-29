@@ -166,11 +166,14 @@ before it is opened.
 
 ## Installation and execution
 
-No pack ships inside the gents binary. `pack install`, `pack show` and
-`pack scenario run` resolve their argument in this order: an explicit
-directory, `.pack` file or `sha256:<hex>` digest; the pack already installed
-in the home; the home's pack store (works offline); then the registry, whose
-download is kept in the store. `NAME` means `gents/NAME`, and `NS/NAME@VERSION`
+The six Engineer core packs (`pack_builder`, `web`, `dynamic_workflows`, `charts`,
+`data_tables`, `script`) live in [`gents-ai/gents` (`core-packs/`)](https://github.com/gents-ai/gents/tree/main/core-packs)
+and ship inside the `gents` binary, versioned with the runtime. Every other pack
+in this repository is distributed through the registry and resolves in this order
+for `pack install`, `pack show` and `pack scenario run`: an explicit directory,
+`.pack` file or `sha256:<hex>` digest; the pack already installed in the home;
+the home's pack store (works offline); then the registry, whose download is kept
+in the store. `NAME` means `gents/NAME`, and `NS/NAME@VERSION`
 pins a version (`pack update` installs the registry's latest this way).
 `pack fetch SPEC --store` fills the store without installing, from a
 directory, a `.pack` or the registry, and `pack list` lists it. Document packs
@@ -336,17 +339,19 @@ builds.
 
 ## Packs
 
+The six Engineer core packs (`pack_builder`, `web`, `dynamic_workflows`,
+`charts`, `data_tables`, `script`) live in
+[`gents-ai/gents/core-packs/`](https://github.com/gents-ai/gents/tree/main/core-packs).
+
 | Pack | Purpose |
 | --- | --- |
 | [background_continuation](packs/gents/background_continuation/README.md) | Child completion and parent wake |
-| [charts](packs/gents/charts/README.md) | A Chart maker agent and a charts plugin that draws line, area, bar, scatter, bubble, histogram, box, pie, donut, heatmap and combo charts from rows or CSV and JSON files as SVG and PNG |
+| [change_unit](packs/gents/change_unit/README.md) | One exact-path repository change in a sealed workspace, reviewed and integrated after acceptance |
 | [code_review](packs/gents/code_review/README.md) | The review-changes workflow: recon, lens scans, verification and triage of a diff as one job |
 | [d3_decision](packs/gents/d3_decision/README.md) | The d3_decision plugin, which asks the D3 decision model typed choice, yes/no and score questions about text or JSON on an operator-owned server and returns its probabilities |
-| [data_tables](packs/gents/data_tables/README.md) | A Data analyst agent and the data_tables plugin, which runs SQL over CSV, JSON, Parquet, XLSX and ODS files with exact types and saves results as CSV or Parquet |
-| [docs](packs/gents/docs/README.md) | Headless document revisions and reviewable agent suggestions |
 | [defending_code](packs/gents/defending_code/README.md) | Discovery, verification and patch review |
+| [docs](packs/gents/docs/README.md) | Headless document revisions and reviewable agent suggestions |
 | [eval_author](packs/gents/eval_author/README.md) | Drafts an eval definition with the operator (gents utils eval init) |
-| [dynamic_workflows](packs/gents/dynamic_workflows/README.md) | The `workflow` tool that runs an in-session step function as a dynamic job |
 | [grok_tui_port](packs/gents/grok_tui_port/README.md) | Large implementation case study and probes |
 | [image_tools](packs/gents/image_tools/README.md) | An Image helper agent and image_tools plugins that show, cut, compare and measure PNG, JPEG, GIF, BMP, TIFF and WebP images: upright model-ready views, tiles, diffs, QR and barcode reading, hashes |
 | [lsp_rust](packs/gents/lsp_rust/README.md) | Rust language-server integration |
@@ -357,4 +362,3 @@ builds.
 | [repo_maintenance](packs/gents/repo_maintenance/README.md) | Repository work through reviewed PR |
 | [security_scan](packs/gents/security_scan/README.md) | Whole-codebase discovery and verification |
 | [tic_tac_toe](packs/gents/tic_tac_toe/README.md) | A shared tic-tac-toe board with explicit agent-assisted turns |
-| [web](packs/gents/web/README.md) | A Web researcher agent with self-contained search, fetch and bounded crawl tools |
