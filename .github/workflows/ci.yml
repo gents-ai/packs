@@ -76,7 +76,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: gents-bin
-          key: gents-cli-ci-${{ runner.os }}-${{ runner.arch }}-${{ needs.resolve.outputs.sha }}
+          key: gents-cli-ci-o3-${{ runner.os }}-${{ runner.arch }}-${{ needs.resolve.outputs.sha }}
 
       - name: Check out gents
         if: steps.cache.outputs.cache-hit != 'true'
@@ -128,15 +128,15 @@ jobs:
           # Hosted macOS runners spent >55 minutes optimizing gents-* workspace
           # crates under --release (-O3) and timed out at 90 minutes. Keep
           # release settings (debug-assertions off, strip, lto off, 16 CGUs)
-          # with dependencies at -O2 (so DefraDB/crypto/wasmtime stay fast at
-          # runtime) and workspace crates unoptimized with debug info off. Two
+          # with dependencies at -O3 (so DefraDB/Vera/crypto/wasmtime stay at full
+          # speed at runtime) and workspace crates unoptimized with debug info off. Two
           # compiler jobs keep macOS and Linux arm64 inside hosted runner memory.
           jobs=""
           if [ "$RUNNER_OS" = macOS ] || [ "$RUNNER_ARCH" = ARM64 ]; then jobs="-j 2"; fi
           # shellcheck disable=SC2086
           cargo build -p gents-cli --release --locked $jobs \
             --config 'profile.release.opt-level=0' \
-            --config 'profile.release.package."*".opt-level=2' \
+            --config 'profile.release.package."*".opt-level=3' \
             --config 'profile.release.debug=0'
           mkdir -p ../gents-bin
           cp target/release/gents ../gents-bin/gents
