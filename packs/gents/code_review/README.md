@@ -190,8 +190,3 @@ declared assets and this README's protocol section. `plugins/review_changes/test
 are `{input, expect}` job steps run against the built artifact: one per
 phase transition, including the budget pause, the correction path and the
 windowed panel.
-
-## Operational history
-
-See `../grok_tui_port/run_history.md` for the production Grok review case
-study.

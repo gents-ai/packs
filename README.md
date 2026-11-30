@@ -352,7 +352,6 @@ The six Engineer core packs (`pack_builder`, `web`, `dynamic_workflows`,
 | [defending_code](packs/gents/defending_code/README.md) | Discovery, verification and patch review |
 | [docs](packs/gents/docs/README.md) | Headless document revisions and reviewable agent suggestions |
 | [eval_author](packs/gents/eval_author/README.md) | Drafts an eval definition with the operator (gents utils eval init) |
-| [grok_tui_port](packs/gents/grok_tui_port/README.md) | Large implementation case study and probes |
 | [image_tools](packs/gents/image_tools/README.md) | An Image helper agent and image_tools plugins that show, cut, compare and measure PNG, JPEG, GIF, BMP, TIFF and WebP images: upright model-ready views, tiles, diffs, QR and barcode reading, hashes |
 | [lsp_rust](packs/gents/lsp_rust/README.md) | Rust language-server integration |
 | [mailbox](packs/gents/mailbox/README.md) | Explicit human-attention tool surface |
