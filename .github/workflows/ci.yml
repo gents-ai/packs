@@ -26,6 +26,7 @@ permissions:
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  RUST_MIN_STACK: "16777216"
 
 jobs:
   resolve:
@@ -75,7 +76,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: gents-bin
-          key: gents-cli-${{ runner.os }}-${{ runner.arch }}-${{ needs.resolve.outputs.sha }}
+          key: gents-cli-ci-o3-${{ runner.os }}-${{ runner.arch }}-${{ needs.resolve.outputs.sha }}
 
       - name: Check out gents
         if: steps.cache.outputs.cache-hit != 'true'
@@ -124,15 +125,19 @@ jobs:
           GENTS_BUILD_GIT_SHA: ${{ needs.resolve.outputs.sha }}
         run: |
           set -euo pipefail
-          # The hosted Linux arm64 and macOS runners do not finish this build
-          # at full parallelism: arm64 is terminated partway (exit 143, lost
-          # communication) and macOS runs past the job limit in the last
-          # workspace crates. Two compiler jobs keep both inside the
-          # runner's memory.
+          # Hosted macOS runners spent >55 minutes optimizing gents-* workspace
+          # crates under --release (-O3) and timed out at 90 minutes. Keep
+          # release settings (debug-assertions off, strip, lto off, 16 CGUs)
+          # with dependencies at -O3 (so DefraDB/Vera/crypto/wasmtime stay at full
+          # speed at runtime) and workspace crates unoptimized with debug info off. Two
+          # compiler jobs keep macOS and Linux arm64 inside hosted runner memory.
           jobs=""
           if [ "$RUNNER_OS" = macOS ] || [ "$RUNNER_ARCH" = ARM64 ]; then jobs="-j 2"; fi
           # shellcheck disable=SC2086
-          cargo build -p gents-cli --release --locked $jobs
+          cargo build -p gents-cli --release --locked $jobs \
+            --config 'profile.release.opt-level=0' \
+            --config 'profile.release.package."*".opt-level=3' \
+            --config 'profile.release.debug=0'
           mkdir -p ../gents-bin
           cp target/release/gents ../gents-bin/gents
 
@@ -169,10 +174,8 @@ jobs:
     needs: [resolve, gents]
     runs-on: ${{ matrix.os }}
     # The ocr pack links two OCR models and a PDF renderer: its wasm build and
-    # native tests need more than the 20 minutes every other pack fits in. The
-    # data_tables pack builds DataFusion twice (native tests, then wasm) and
-    # takes over 45 minutes on the macOS runners.
-    timeout-minutes: ${{ matrix.pack == 'data_tables' && 90 || 45 }}
+    # native tests need more than the 20 minutes every other pack fits in.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -198,13 +201,6 @@ jobs:
             shell_bin="/bin/bash"
           fi
           "$shell_bin" scripts/test-pack.sh packs/gents/${{ matrix.pack }}
-
-      - name: Test browser worker and eval oracles
-        if: matrix.pack == 'web'
-        run: |
-          python3 -m unittest discover -s packs/gents/web/worker/tests
-          python3 -m unittest discover -s packs/gents/web/evals -p 'test_*.py'
-          gents-bin/gents config pack check packs/gents/web/evals packs/gents/web/evals/subject
 
       # The .pack to publish: built here, where the toolchain and paths are
       # fixed, so a plugin-bearing pack keeps one digest across builds.

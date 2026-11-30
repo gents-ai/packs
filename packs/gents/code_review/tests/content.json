@@ -6,8 +6,8 @@
       "expr": "[.assets[]] | all(length > 0)"
     },
     {
-      "name": "the manifest is a 2.0.1 documents pack with no graph or schema and exactly one plugin",
-      "expr": ".manifest | .version == \"2.0.1\" and .kind == \"documents\" and (has(\"schemas\") | not) and (has(\"compiler_version\") | not) and (.plugins | length == 1) and (.tags | type == \"array\" and index(\"graph\") == null) and .dependencies == []"
+      "name": "the manifest is a 2.0.2 documents pack with no graph or schema and exactly one plugin",
+      "expr": ".manifest | .version == \"2.0.2\" and .kind == \"documents\" and (has(\"schemas\") | not) and (has(\"compiler_version\") | not) and (.plugins | length == 1) and (.tags | type == \"array\" and index(\"graph\") == null) and .dependencies == []"
     },
     {
       "name": "no graph, datastore, stage task, schema, .rhai or workflows asset remains",
@@ -23,7 +23,7 @@
     },
     {
       "name": "the caller Tools template wires the plugin as a job over exactly the four review targets",
-      "expr": ". as $d | tool(\"review-changes-caller\") | .integrations.plugins | length == 1 and (.[0] | .plugin == \"gents/review_changes\" and (.job.agent_targets | sort) == ($d | targets) and .job.max_live >= 4 and .job.max_spawns >= 22 and .job.max_messages_per_slot >= 2)"
+      "expr": ". as $d | tool(\"review-changes-caller\") | .agents.enabled == false and (.agents.target_ids | sort) == ($d | targets) and (.integrations.plugins | length == 1) and (.integrations.plugins[0] | .plugin == \"gents/review_changes\" and (.job.agent_targets | sort) == ($d | targets) and .job.max_live >= 4 and .job.max_spawns >= 22 and .job.max_messages_per_slot >= 2)"
     },
     {
       "name": "the caller Tools template grants the caller nothing else",

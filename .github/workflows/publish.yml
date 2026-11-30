@@ -154,14 +154,17 @@ jobs:
             exit 1
           fi
 
-      # Every gents pack comes from this repo, so one the registry still
-      # offers but master no longer has is yanked (undo: gents config pack yank --undo).
+      # Every non-core gents pack comes from this repo, so one the registry
+      # still offers but master no longer has is yanked (undo: gents config
+      # pack yank --undo). The six Engineer core packs moved into
+      # gents-ai/gents (core-packs/) and are never published or yanked here.
       - name: Yank packs deleted from the repo
         if: steps.source.outputs.stale != 'true'
         env:
           GENTS_REGISTRY_TOKEN: ${{ secrets.GENTS_REGISTRY_TOKEN }}
         run: |
           set -euo pipefail
+          CORE_PACKS="pack_builder web dynamic_workflows charts data_tables script"
           page=1
           while :; do
             curl -fsS "$REGISTRY/api/v1/packs?q=&page=$page" > search.json
@@ -170,7 +173,7 @@ jobs:
             page=$((page + 1))
           done
           for pack in $(sort -u registry-packs.txt); do
-            [[ " $BUILT_PACKS " == *" $pack "* ]] && continue
+            [[ " $BUILT_PACKS $CORE_PACKS " == *" $pack "* ]] && continue
             for version in $(curl -fsS "$REGISTRY/api/v1/packs/gents/$pack" | jq -r '.versions[] | select(.yanked | not) | .version'); do
               gents-bin/gents config pack yank "gents/$pack@$version" --registry "$REGISTRY"
             done

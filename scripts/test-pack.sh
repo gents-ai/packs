@@ -263,7 +263,7 @@ builtin_checks() {
 # operator ceiling.
 fresh_home() {
   local home="$work/home-$1"
-  (cd "${2:-.}" && "$gents" init --home "$home") >"$home.json"
+  (cd "${2:-.}" && "$gents" init --home "$home" --desktop-home "$home-desktop" </dev/null) >"$home.json"
   printf '%s' "$home"
 }
 
