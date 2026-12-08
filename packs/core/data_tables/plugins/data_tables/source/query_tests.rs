@@ -123,6 +123,79 @@ fn joins_windows_and_distinct_are_sorted_by_their_columns_too() {
     assert_eq!(r["rows"], json!([["east"], ["north"], ["south"], ["west"]]));
 }
 
+/// The plugin has no async runtime (see `crate::block_on`): every plan shape that reads more
+/// than one input, which a multi-threaded engine would spawn tasks for, must still finish on
+/// the one thread.
+#[test]
+fn plans_over_several_inputs_run_without_a_runtime() {
+    let d = shop();
+    let count = |sql: &str| q(&d, sql)["rows"].as_array().unwrap().len();
+    assert_eq!(
+        count("SELECT region FROM sales UNION ALL SELECT region FROM regions"),
+        8
+    );
+    assert_eq!(
+        count(
+            "SELECT region FROM sales UNION ALL SELECT region FROM regions UNION ALL SELECT region FROM sales LIMIT 9"
+        ),
+        9
+    );
+    assert_eq!(
+        q(
+            &d,
+            "SELECT count(*) FROM (SELECT region FROM sales UNION ALL SELECT region FROM regions)"
+        )["rows"],
+        json!([[8]])
+    );
+    assert_eq!(
+        q(
+            &d,
+            "SELECT region FROM sales INTERSECT SELECT region FROM regions"
+        )["rows"],
+        json!([["north"], ["south"]])
+    );
+    assert_eq!(
+        q(
+            &d,
+            "SELECT region FROM regions EXCEPT SELECT region FROM sales"
+        )["rows"],
+        json!([["west"]])
+    );
+    assert_eq!(
+        count("SELECT s.region, r.region FROM sales s CROSS JOIN regions r"),
+        15
+    );
+    assert_eq!(
+        q(
+            &d,
+            "SELECT s.region, sum(s.units) AS u FROM sales s JOIN (SELECT region FROM regions UNION ALL SELECT region FROM regions) r ON s.region = r.region GROUP BY s.region ORDER BY 1"
+        )["rows"],
+        json!([["north", 30], ["south", 20]])
+    );
+    assert_eq!(
+        count(
+            "SELECT region FROM sales WHERE region IN (SELECT region FROM regions UNION ALL SELECT region FROM sales)"
+        ),
+        5
+    );
+    // EXPLAIN ANALYZE runs its query, which DataFusion does in a task per input.
+    for sql in [
+        "EXPLAIN ANALYZE SELECT region FROM sales UNION ALL SELECT region FROM regions",
+        "EXPLAIN ANALYZE VERBOSE SELECT count(*) FROM sales",
+    ] {
+        let r = q(&d, sql);
+        assert_eq!(r["rows"][0][0], "Plan with Metrics", "{sql}");
+        assert!(
+            r["rows"][0][1].as_str().unwrap().contains("output_rows="),
+            "{sql}: {r}"
+        );
+    }
+    assert_eq!(
+        q(&d, "EXPLAIN ANALYZE VERBOSE SELECT region FROM sales")["rows"][2],
+        json!(["Output Rows", "5"])
+    );
+}
+
 #[test]
 fn ctes_subqueries_functions_and_aggregates() {
     let d = shop();
@@ -517,10 +590,7 @@ fn a_query_that_does_not_fit_in_memory_is_refused_with_what_to_narrow() {
     let catalog =
         Arc::new(Catalog::discover(Some(&d.s()), None, None, Options::default()).unwrap());
     let engine = Engine::new(catalog, 1024 * 1024).unwrap();
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap();
-    let message = rt.block_on(async {
+    let message = crate::block_on(async {
         let prepared = engine
             .prepare("SELECT * FROM big ORDER BY pad DESC, id")
             .await

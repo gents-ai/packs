@@ -1,6 +1,9 @@
 {
   "assets": [
     "README.md",
+    "evals/cases/csv_describe_and_filter.json",
+    "evals/cases/save_output_no_overwrite.json",
+    "evals/cases/sql_query_aggregation.json",
     "notice.md",
     "pack_config.json",
     "plugins/data_tables.afb",

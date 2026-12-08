@@ -7,6 +7,8 @@ use std::sync::Arc;
 mod bounded;
 mod catalog;
 mod checked;
+#[cfg(test)]
+mod conformance_tests;
 mod csv;
 mod csvparse;
 mod cursor;
@@ -34,6 +36,7 @@ mod query_tests;
 mod render;
 #[cfg(test)]
 mod rules_tests;
+mod serial;
 mod sheet;
 mod table;
 mod tables;
@@ -89,10 +92,21 @@ pub fn run(raw: &str) -> Res<String> {
 
 /// Runs a checked input.
 pub fn call(input: &Input) -> Res<serde_json::Value> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .map_err(|e| format!("the SQL engine could not start: {e}"))?;
-    runtime.block_on(call_async(input))
+    block_on(call_async(input))
+}
+
+/// Drives `future` to its end on this thread. The plugin is one thread with no timers and no
+/// I/O readiness to wait for: its scans are synchronous iterators and every plan is made to
+/// spawn no task (see `serial`), so a future that is not ready has only yielded and is polled
+/// again.
+pub fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return value;
+        }
+    }
 }
 
 async fn call_async(input: &Input) -> Res<serde_json::Value> {

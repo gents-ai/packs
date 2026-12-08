@@ -173,14 +173,48 @@ fn temp_file(dir: &Path) -> Res<(std::path::PathBuf, File)> {
     }
 }
 
+/// Whether a save may start.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Gate {
+    Proceed,
+    /// The output name is taken and the call did not set `overwrite`.
+    RefuseExists,
+}
+
+/// Asked before anything is written (`Packs.DataTables.writeGate`).
+pub fn write_gate(target_exists: bool, overwrite: bool) -> Gate {
+    if target_exists && !overwrite {
+        Gate::RefuseExists
+    } else {
+        Gate::Proceed
+    }
+}
+
+/// How the finished temporary file becomes the output.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Publish {
+    /// A rename, which replaces a file of that name.
+    Replace,
+    /// A hard link, which the file system refuses while the name is taken.
+    LinkIfFree,
+}
+
+/// `Packs.DataTables.publishMethod`.
+pub fn publish_method(overwrite: bool) -> Publish {
+    if overwrite {
+        Publish::Replace
+    } else {
+        Publish::LinkIfFree
+    }
+}
+
 /// Makes the finished `tmp` the file `target`. Without `overwrite` a hard link publishes it only
 /// while the name is free, so a file that appeared since it was checked is never replaced; `tmp`
 /// then still exists and is the caller's to remove.
-fn publish(tmp: &Path, target: &Path, overwrite: bool) -> std::io::Result<()> {
-    if overwrite {
-        std::fs::rename(tmp, target)
-    } else {
-        std::fs::hard_link(tmp, target)
+pub fn publish(tmp: &Path, target: &Path, overwrite: bool) -> std::io::Result<()> {
+    match publish_method(overwrite) {
+        Publish::Replace => std::fs::rename(tmp, target),
+        Publish::LinkIfFree => std::fs::hard_link(tmp, target),
     }
 }
 
@@ -287,7 +321,7 @@ pub async fn export(input: &Input, catalog: &Arc<Catalog>) -> Res<Value> {
     let overwrite = input.overwrite == Some(true);
     let exists =
         || format!("{name} already exists; choose another output name or set overwrite to true");
-    if target.exists() && !overwrite {
+    if write_gate(target.exists(), overwrite) == Gate::RefuseExists {
         return Err(exists());
     }
     let (tmp, mut file) = temp_file(dir)?;
