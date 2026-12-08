@@ -4,6 +4,7 @@
       "Agent/wf-read-only",
       "AgentContext/wf-read-only-context",
       "AgentTarget/wf-read-only",
+      "EvalDefinition/dynamic-workflows-core",
       "Tools/wf-read-only-tools",
       "Tools/workflow-caller"
     ],

@@ -1,6 +1,11 @@
 {
   "assets": [
     "README.md",
+    "evals/cases/csv_path_line.json",
+    "evals/cases/help_types_limits.json",
+    "evals/cases/inline_bar.json",
+    "evals/cases/pie_slice_limit.json",
+    "evals/cases/save_files.json",
     "notice.md",
     "pack_config.json",
     "plugins/charts.afb",

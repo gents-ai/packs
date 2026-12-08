@@ -1,0 +1,79 @@
+{
+  "case_id": "args_fanout_budget",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "start",
+      "prompt": "Start a workflow with the workflow tool, run name glossary-pair (args.handle). Pass args.terms as [\"tide\", \"eclipse\"]; the script must take the terms from input.args, not hard-code them, and spawn one wf-read-only worker per term (slots term-0 and term-1), each asked for a one-sentence definition of its term. When both have completed it reads their text and finishes with {result: {definitions: [...]}}. Give the call an agent_budget equal to the number of workers. Make the one call, then end your turn with the run's handle; do not wait, poll or start the workers yourself.",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "workflow"
+            ],
+            "forbidden": [
+              "agent",
+              "script",
+              "bash",
+              "process"
+            ],
+            "max_calls": 1,
+            "route_reason": "The prompt asks for one workflow call and an immediate end of turn, with no waiting or polling."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "captured_fields_match",
+          "params": {
+            "name": "workflow_jobs",
+            "min_rows": 1,
+            "max_rows": 1,
+            "expect": [
+              {
+                "field": "job_pin.handle",
+                "equals": "glossary-pair"
+              },
+              {
+                "field": "job_pin.agent_budget",
+                "equals": 2
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "glossary-pair"
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ],
+      "capture": [
+        {
+          "kind": "documents",
+          "name": "workflow_jobs",
+          "collection": "AgentToolCall",
+          "filter": {
+            "tool_name": {
+              "_eq": "workflow"
+            },
+            "has_job_pin": {
+              "_eq": true
+            }
+          },
+          "fields": [
+            "tool_name",
+            "lifecycle_state",
+            "job_pin"
+          ]
+        }
+      ]
+    }
+  ]
+}

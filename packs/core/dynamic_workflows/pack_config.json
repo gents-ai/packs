@@ -74,5 +74,29 @@
       "target_node_did": "${GENTS_PACK_NODE_DID}",
       "description": "A read-only worker for agent-authored workflows."
     }
+  ],
+  "eval_definitions": [
+    {
+      "definition_id": "dynamic-workflows-core",
+      "comparability_version": 1,
+      "title": "Dynamic workflows: receipt, budget and read-only fan-out",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "engineer"
+        ],
+        "core_packs": [
+          "gents/dynamic_workflows"
+        ],
+        "enabled_core_packs": [
+          "gents/dynamic_workflows"
+        ]
+      },
+      "cases": [
+        "./evals/cases/receipt_ends_turn.json",
+        "./evals/cases/args_fanout_budget.json",
+        "./evals/cases/fanout_result_roundtrip.json"
+      ]
+    }
   ]
 }

@@ -2,6 +2,9 @@
   "assets": [
     "README.md",
     "agent_behaviors/wf_read_only/system_prompt.md",
+    "evals/cases/args_fanout_budget.json",
+    "evals/cases/fanout_result_roundtrip.json",
+    "evals/cases/receipt_ends_turn.json",
     "pack_config.json",
     "plugins/workflow.afb",
     "plugins/workflow/TOOL.md",

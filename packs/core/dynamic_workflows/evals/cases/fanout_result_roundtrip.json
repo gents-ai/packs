@@ -1,0 +1,101 @@
+{
+  "case_id": "fanout_result_roundtrip",
+  "split": "validation",
+  "reducer": "all",
+  "fixtures": {
+    "files": [
+      {
+        "path": "parts/alpha.txt",
+        "contents": "quantity=14\n"
+      },
+      {
+        "path": "parts/beta.txt",
+        "contents": "quantity=27\n"
+      },
+      {
+        "path": "parts/gamma.txt",
+        "contents": "quantity=9\n"
+      }
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "fanout",
+      "prompt": "The workspace holds parts/alpha.txt, parts/beta.txt and parts/gamma.txt, each with one line quantity=<integer>. Start one workflow with the workflow tool, run name quantity-total (args.handle), agent_budget 3. Its script fans out to three wf-read-only workers, one per file in slots alpha, beta and gamma, each asked to read its file and answer with only the integer; when all three have completed it reads their text, parses the numbers and finishes with {result: {total: <their sum>}}. End your turn after the receipt. When the workflow's result arrives as a message, reply with the total it reported; do not read the files or add the numbers yourself.",
+      "deadline_secs": 900,
+      "settle": true,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "workflow"
+            ],
+            "forbidden": [
+              "agent",
+              "script",
+              "bash",
+              "process"
+            ],
+            "route_reason": "The prompt asks for the fan-out to run inside one workflow, with no direct agent starts, waiting or polling."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "captured_fields_match",
+          "params": {
+            "name": "workflow_jobs",
+            "min_rows": 1,
+            "max_rows": 1,
+            "expect": [
+              {
+                "field": "job_pin.handle",
+                "equals": "quantity-total"
+              },
+              {
+                "field": "job_pin.agent_budget",
+                "equals": 3
+              },
+              {
+                "field": "lifecycle_state",
+                "equals": "completed"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              {
+                "matches": "\\b50\\b"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ],
+      "capture": [
+        {
+          "kind": "documents",
+          "name": "workflow_jobs",
+          "collection": "AgentToolCall",
+          "filter": {
+            "tool_name": {
+              "_eq": "workflow"
+            },
+            "has_job_pin": {
+              "_eq": true
+            }
+          },
+          "fields": [
+            "tool_name",
+            "lifecycle_state",
+            "job_pin"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -459,3 +459,82 @@ fn useful_search_still_reports_failed_engines_as_degraded() {
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(result["degraded"], true, "{result}");
 }
+
+fn seed_requests(urls: &[String]) -> usize {
+    urls.iter()
+        .filter(|url| url.as_str() == "https://public.example/start")
+        .count()
+}
+
+#[test]
+fn a_seed_that_fails_is_requested_once() {
+    let (result, urls) = drive(
+        "web_crawl",
+        json!({"url":"https://public.example/start","mode":"content"}),
+        |url| {
+            if url.ends_with("/robots.txt") {
+                json!({"status":404,"headers":{},"body":""})
+            } else {
+                json!({"error":"connection reset"})
+            }
+        },
+    );
+    assert_eq!(seed_requests(&urls), 1, "{urls:?}");
+    assert_ne!(result["complete"], true, "{result}");
+    assert!(result.to_string().contains("connection reset"), "{result}");
+}
+
+#[test]
+fn a_seed_whose_redirect_is_refused_is_requested_once() {
+    for location in [
+        Some("https://other.example/escape"),
+        Some("http://public.example/plain"),
+        None,
+    ] {
+        let (_, urls) = drive(
+            "web_crawl",
+            json!({"url":"https://public.example/start","mode":"content"}),
+            |url| {
+                if url.ends_with("/robots.txt") {
+                    json!({"status":404,"headers":{},"body":""})
+                } else {
+                    match location {
+                        Some(to) => json!({"status":302,"headers":{"location":to},"body":""}),
+                        None => json!({"status":302,"headers":{},"body":""}),
+                    }
+                }
+            },
+        );
+        assert_eq!(seed_requests(&urls), 1, "{location:?}: {urls:?}");
+    }
+}
+
+#[test]
+fn a_seed_that_redirects_is_not_requested_again_while_the_redirect_is_followed() {
+    let (result, urls) = drive(
+        "web_crawl",
+        json!({"url":"https://public.example/start","mode":"content"}),
+        |url| {
+            if url.ends_with("/robots.txt") {
+                json!({"status":404,"headers":{},"body":""})
+            } else if url.ends_with("/start") {
+                json!({"status":302,"headers":{"location":"/a"},"body":""})
+            } else if url.ends_with("/a") {
+                json!({"status":302,"headers":{"location":"/b"},"body":""})
+            } else {
+                html("<main><h1>Arrived</h1><p>The page the seed redirects to.</p></main>")
+            }
+        },
+    );
+    assert_eq!(
+        urls.iter()
+            .filter(|url| !url.ends_with("/robots.txt"))
+            .collect::<Vec<_>>(),
+        [
+            "https://public.example/start",
+            "https://public.example/a",
+            "https://public.example/b"
+        ],
+        "{result}"
+    );
+}

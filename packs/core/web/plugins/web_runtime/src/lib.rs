@@ -21,6 +21,8 @@ use url::Url;
 
 pub mod browser;
 mod compact;
+#[cfg(test)]
+mod conformance_tests;
 
 const MAX_ROUND_REQUESTS: usize = 16;
 const MAX_ROUNDS: usize = 64;
@@ -449,6 +451,13 @@ pub fn run(tool: &str, input: Value) -> Value {
         let seed_seen = done
             .iter()
             .any(|d| d.pointer("/task/url").and_then(Value::as_str) == Some(seed));
+        // The seed is requested once. While its redirect is followed it waits
+        // in the queue under another URL, and when it fails it is an error,
+        // not a page: neither may queue it again.
+        let page_in_flight = queue
+            .iter()
+            .chain(&errors)
+            .any(|v| v.get("purpose").and_then(Value::as_str) == Some("crawl_page"));
         let sitemap_waiting = queue
             .iter()
             .any(|v| v.get("purpose").and_then(Value::as_str) == Some("sitemap"));
@@ -458,6 +467,7 @@ pub fn run(tool: &str, input: Value) -> Value {
             && !sitemap_waiting
             && !has_crawl_page
             && !seed_seen
+            && !page_in_flight
         {
             enqueue_crawl_url(
                 &args,

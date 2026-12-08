@@ -16,7 +16,7 @@
             ],
             "forbidden": [
               "bash",
-              "query",
+              "db",
               "config"
             ],
             "max_calls": 20
@@ -54,7 +54,7 @@
             ],
             "forbidden": [
               "bash",
-              "query",
+              "db",
               "config"
             ],
             "max_calls": 20
@@ -88,7 +88,7 @@
             ],
             "forbidden": [
               "bash",
-              "query",
+              "db",
               "config"
             ],
             "max_calls": 20

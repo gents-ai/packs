@@ -200,6 +200,52 @@ fn next_scale(scale: f64, tries: u32) -> Option<f64> {
     (scale > MIN_SCALE && tries < MAX_SHRINKS).then(|| (scale * 0.7).max(MIN_SCALE))
 }
 
+/// What one round of [`deliver_as`] does with the result it assembled.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FitStep {
+    /// The result is within its budgets.
+    Deliver,
+    /// Leave the SVG text out and assemble again.
+    DropSvg,
+    /// Draw the PNG smaller and assemble again.
+    ShrinkPng,
+    /// Refuse: the description alone is over the reply budget.
+    FailDescription,
+    /// Refuse: nothing is left to leave out or shrink.
+    FailDetail,
+}
+
+/// Decides one round (`Packs.Charts.fitStep`). `with_svg`: the SVG text is
+/// still in the result; `response_over`: the reply text is over
+/// [`RESPONSE_BUDGET`]; `total_over`: the whole result is over its budget;
+/// `can_shrink`: there is a PNG and a smaller scale left to draw it at. The
+/// SVG is dropped at most once and the PNG shrunk at most [`MAX_SHRINKS`]
+/// times, so the rounds end.
+pub fn fit_step(
+    shape: Shape,
+    output: Output,
+    with_svg: bool,
+    response_over: bool,
+    total_over: bool,
+    can_shrink: bool,
+) -> FitStep {
+    if shape == Shape::Tool && response_over {
+        if with_svg && output == Output::Svg {
+            FitStep::DropSvg
+        } else {
+            FitStep::FailDescription
+        }
+    } else if !total_over {
+        FitStep::Deliver
+    } else if with_svg && output != Output::Png {
+        FitStep::DropSvg
+    } else if can_shrink {
+        FitStep::ShrinkPng
+    } else {
+        FitStep::FailDetail
+    }
+}
+
 /// Builds the result JSON, shrinking it to the budget: first the SVG text is
 /// left out, then the PNG is drawn smaller. Every step is a warning.
 pub fn deliver(r: Rendered, output: Output, files: &[Written]) -> Res<String> {
@@ -222,42 +268,53 @@ pub fn deliver_as(mut r: Rendered, output: Output, files: &[Written], shape: Sha
             Shape::Tool => assemble(&r, output, with_svg, files, &warnings),
             Shape::Record => record(&r, output, with_svg, files, &warnings),
         };
-        if shape == Shape::Tool && doc["response"].to_string().len() > RESPONSE_BUDGET {
-            if with_svg && output == Output::Svg {
-                with_svg = false;
-                warnings.push("the SVG is too long for a tool reply and is left out; use save to write it to a file".into());
-                continue;
-            }
-            return fail(
-                "the chart's description is too long for a tool reply; draw fewer series, bins or categories",
-            );
-        }
+        let response_over =
+            shape == Shape::Tool && doc["response"].to_string().len() > RESPONSE_BUDGET;
         let text = serde_json::to_string(&doc)
             .map_err(|e| format!("the result could not be written: {e}"))?;
         let budget = match shape {
             Shape::Tool => BUDGET,
             Shape::Record => RECORD_BUDGET,
         };
-        if text.len() <= budget {
-            return Ok(text);
-        }
-        if with_svg && output != Output::Png {
-            with_svg = false;
-            warnings.push("the SVG is left out of the result because it would exceed the output limit; the PNG and any saved files are complete".into());
-            continue;
-        }
         let next = next_scale(scale, tries).filter(|_| r.png.is_some());
-        let Some(next) = next else {
-            return fail(
-                "the chart is too detailed for the output limit; reduce the data, the size or the number of series",
-            );
-        };
-        scale = next;
-        tries += 1;
-        r.png = Some(raster::render(&r.svg, scale)?);
-        let note = format!("the PNG was drawn at {scale:.2}x so the result fits the output limit");
-        warnings.retain(|w| !w.starts_with("the PNG was drawn at "));
-        warnings.push(note);
+        let step = fit_step(
+            shape,
+            output,
+            with_svg,
+            response_over,
+            text.len() > budget,
+            next.is_some(),
+        );
+        match (step, next) {
+            (FitStep::Deliver, _) => return Ok(text),
+            (FitStep::DropSvg, _) => {
+                with_svg = false;
+                warnings.push(if response_over {
+                    "the SVG is too long for a tool reply and is left out; use save to write it to a file".into()
+                } else {
+                    "the SVG is left out of the result because it would exceed the output limit; the PNG and any saved files are complete".into()
+                });
+            }
+            (FitStep::ShrinkPng, Some(next)) => {
+                scale = next;
+                tries += 1;
+                r.png = Some(raster::render(&r.svg, scale)?);
+                let note =
+                    format!("the PNG was drawn at {scale:.2}x so the result fits the output limit");
+                warnings.retain(|w| !w.starts_with("the PNG was drawn at "));
+                warnings.push(note);
+            }
+            (FitStep::FailDescription, _) => {
+                return fail(
+                    "the chart's description is too long for a tool reply; draw fewer series, bins or categories",
+                );
+            }
+            (FitStep::FailDetail | FitStep::ShrinkPng, _) => {
+                return fail(
+                    "the chart is too detailed for the output limit; reduce the data, the size or the number of series",
+                );
+            }
+        }
     }
 }
 

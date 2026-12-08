@@ -7,6 +7,9 @@
 //! `JobStepOutput` out.
 mod host;
 
+#[cfg(test)]
+mod conformance_tests;
+
 pub use host::HostError;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
