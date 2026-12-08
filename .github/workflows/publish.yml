@@ -167,18 +167,19 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # Every gents pack but pack_builder comes from this repo (packs/core and
-      # packs/experimental), so one the registry still offers but master no
-      # longer has is yanked (undo: gents config pack yank --undo).
-      # pack_builder lives in gents-ai/gents (core-packs/) and is never
-      # published or yanked here.
+      # Every gents pack except those published from sibling first-party repos
+      # comes from this repo (packs/core and packs/experimental), so one the
+      # registry still offers but master no longer has is yanked (undo:
+      # gents config pack yank --undo).
+      # pack_builder lives in gents-ai/gents (core-packs/) and raft lives in
+      # gents-ai/raft (pack/); neither is published or yanked here.
       - name: Yank packs deleted from the repo
         if: steps.source.outputs.stale != 'true'
         env:
           GENTS_REGISTRY_TOKEN: ${{ secrets.GENTS_REGISTRY_TOKEN }}
         run: |
           set -euo pipefail
-          CORE_PACKS="pack_builder"
+          EXTERNAL_PACKS="pack_builder raft"
           shopt -s nullglob
           manifests=(master/packs/core/*/manifest.json master/packs/experimental/*/manifest.json)
           (( ${#manifests[@]} )) || { echo 'The master checkout holds no pack manifest; nothing is yanked.' >&2; exit 1; }
@@ -196,7 +197,7 @@ jobs:
             page=$((page + 1))
           done
           for pack in $(sort -u registry-packs.txt); do
-            [[ " $LIVE_PACKS $CORE_PACKS " == *" $pack "* ]] && continue
+            [[ " $LIVE_PACKS $EXTERNAL_PACKS " == *" $pack "* ]] && continue
             for version in $(curl -fsS "$REGISTRY/api/v1/packs/gents/$pack" | jq -r '.versions[] | select(.yanked | not) | .version'); do
               gents-bin/gents config pack yank "gents/$pack@$version" --registry "$REGISTRY"
             done
