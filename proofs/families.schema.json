@@ -1,6 +1,20 @@
 {
  "functions": {
-
+  "packs_image_tools_chain_admission": {"input":{"fields":[["ops",{"list":{"enum":"Op","values":["info","view","resize","crop","rotate","flip","auto_orient","convert","strip_metadata","tile","montage","annotate","diff","palette","decode_codes","hash"]}}],["save","bool"]],"struct":"Chain"},"output":{"enum":"ChainVerdict","values":["admitted","step_count","terminal_not_last","montage_chained","nothing_to_write"]}},
+  "packs_image_tools_fit_size": {"input":{"fields":[["source_width","nat"],["source_height","nat"],["width",{"option":"nat"}],["height",{"option":"nat"}]],"struct":"FitRequest"},"output":{"fields":[["width","nat"],["height","nat"]],"struct":"Size"}},
+  "packs_image_tools_format_name": {"input":"string","output":{"option":{"enum":"Format","values":["png","jpeg","gif","bmp","tiff","webp"]}}},
+  "packs_image_tools_op_role": {"input":{"fields":[["op",{"enum":"Op","values":["info","view","resize","crop","rotate","flip","auto_orient","convert","strip_metadata","tile","montage","annotate","diff","palette","decode_codes","hash"]}]],"struct":"Input"},"output":{"enum":"Role","values":["terminal","transform","analysis"]}},
+  "packs_image_tools_resize_planning": {"input":{"fields":[["mode",{"enum":"ResizeMode","values":["fit","fill","exact"]}],["source_width","nat"],["source_height","nat"],["width",{"option":"nat"}],["height",{"option":"nat"}],["upscale","bool"]],"struct":"ResizeRequest"},"output":{"fields":[["kind",{"enum":"PlanKind","values":["unchanged","resample","refused"]}],["width","nat"],["height","nat"]],"struct":"ResizePlan"}},
+  "packs_image_tools_save_outcome": {"input":{"fields":[["present","bool"],["overwrite","bool"]],"struct":"Input"},"output":{"enum":"SaveOutcome","values":["created","replaced","refused"]}},
+  "packs_image_tools_size_admission": {"input":{"fields":[["width","nat"],["height","nat"]],"struct":"Size"},"output":"bool"},
+  "packs_image_tools_view_size": {"input":{"fields":[["width","nat"],["height","nat"],["side","nat"]],"struct":"ViewRequest"},"output":{"fields":[["width","nat"],["height","nat"]],"struct":"Size"}},
+  "packs_ocr_budget_charge": {"input":{"fields":[["cap","nat"],["used","nat"],["bytes","nat"]],"struct":"ChargeRequest"},"output":{"fields":[["accepted","bool"],["used","nat"]],"struct":"Charge"}},
+  "packs_ocr_effective_remote_ocr": {"input":{"fields":[["offered","bool"],["requested",{"enum":"RemoteRequest","values":["unset","auto","off","force"]}]],"struct":"Input"},"output":{"enum":"RemoteOcr","values":["auto","off","force"]}},
+  "packs_ocr_emit_decision": {"input":{"fields":[["empty","bool"],["fits","bool"],["first","bool"]],"struct":"Input"},"output":{"enum":"Emit","values":["added","deferred","cut"]}},
+  "packs_ocr_options_admission": {"input":{"fields":[["max_image_px",{"option":"nat"}],["min_figure_px",{"option":"nat"}],["max_bytes",{"option":"nat"}],["max_seconds",{"option":"nat"}],["cursor","bool"],["plan","bool"]],"struct":"OptionsRequest"},"output":{"fields":[["verdict",{"enum":"OptionsVerdict","values":["admitted","max_image_px","min_figure_px","max_bytes","max_seconds","plan_cursor"]}],["max_image_px","nat"],["min_figure_px","nat"],["max_bytes","nat"],["max_seconds","nat"]],"struct":"Options"}},
+  "packs_ocr_page_selection": {"input":{"fields":[["ranges",{"option":{"list":{"fields":[["lo","nat"],["hi","nat"]],"struct":"PageRange"}}}],["start","nat"],["total","nat"]],"struct":"SelectionRequest"},"output":{"fields":[["admitted","bool"],["next",{"option":"nat"}]],"struct":"Selection"}},
+  "packs_ocr_plan_chunks": {"input":{"fields":[["count","nat"],["per","nat"]],"struct":"RangesRequest"},"output":{"list":{"fields":[["lo","nat"],["hi","nat"]],"struct":"PageRange"}}},
+  "packs_ocr_wants_ocr": {"input":{"fields":[["ocr_mode",{"enum":"OcrMode","values":["auto","always","never"]}],["scanned","bool"]],"struct":"Input"},"output":"bool"}
  },
  "vocabularies": {
 

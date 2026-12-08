@@ -2,6 +2,9 @@
   "assets": [
     "README.md",
     "agent_behaviors/document_reader/system_prompt.md",
+    "evals/cases/largest_invoice_from_csv.json",
+    "evals/cases/missing_file_is_not_invented.json",
+    "evals/cases/plan_lists_folder_without_reading.json",
     "notice.md",
     "pack_config.json",
     "plugins/ocr.afb",

@@ -7,6 +7,7 @@
       "Callback/image-run",
       "CallbackBinding/image-plan",
       "CallbackBinding/image-run",
+      "EvalDefinition/image-tools-behavior",
       "EventSource/image-plan",
       "EventSource/image-run",
       "Tools/image-helper-tools"

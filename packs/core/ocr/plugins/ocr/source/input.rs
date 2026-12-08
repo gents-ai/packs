@@ -60,6 +60,17 @@ pub enum OcrMode {
     Never,
 }
 
+impl OcrMode {
+    /// Whether a page is read with OCR; `scanned` is whether it has no usable text layer.
+    pub fn wants(self, scanned: bool) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Never => false,
+            Self::Auto => scanned,
+        }
+    }
+}
+
 /// Whether scanned pages and images may be read by the remote OCR backend.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]

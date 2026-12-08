@@ -108,6 +108,24 @@
       "tools_id": "document-reader-tools"
     }
   ],
+  "eval_definitions": [
+    {
+      "definition_id": "ocr-document-reading",
+      "comparability_version": 1,
+      "title": "Document reader: read, plan and refuse to invent",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "document_reader"
+        ]
+      },
+      "cases": [
+        "./evals/cases/largest_invoice_from_csv.json",
+        "./evals/cases/plan_lists_folder_without_reading.json",
+        "./evals/cases/missing_file_is_not_invented.json"
+      ]
+    }
+  ],
   "event_sources": [
     {
       "correlation_field": "run_id",

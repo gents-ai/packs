@@ -7,6 +7,7 @@
       "Callback/ocr-plan",
       "CallbackBinding/ocr-extract",
       "CallbackBinding/ocr-plan",
+      "EvalDefinition/ocr-document-reading",
       "EventSource/ocr-extract",
       "EventSource/ocr-plan",
       "Tools/document-reader-tools"

@@ -8,6 +8,8 @@ use std::time::Instant;
 use base64::Engine as _;
 use serde::Serialize;
 
+#[cfg(test)]
+mod conformance_tests;
 mod ctx;
 mod detect;
 mod docx;
