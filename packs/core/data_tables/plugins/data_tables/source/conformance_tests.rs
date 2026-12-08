@@ -1,12 +1,11 @@
 //! Replays the Lean model of the plugin's decisions (`proofs/Packs/DataTables.lean`) against
 //! the functions that take them here.
 //!
-//! `proofs/families.schema.json` lists the model's conformance families with their wire
-//! shapes; `tests/fixtures/conformance/cases.json` holds the same families with every case the
-//! model emits (`tools/conformance_cases.py` writes it from the contract program). Each family
-//! has one replay below, which decodes a case's input, calls the production function and
-//! encodes what it answered. A family without a replay, a replay without a family, a shape that
-//! differs between the two files and a case whose answer differs all fail.
+//! `proofs/families.schema.json` holds the model's conformance families: each with its wire
+//! shapes and every case the model emits (`make proofs --check` fails when that file is not
+//! what the model emits now), so no Lean runs here. Each family has one replay below, which
+//! decodes a case's input, calls the production function and encodes what it answered. A
+//! family without a replay, a replay without a family and a case whose answer differs all fail.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -24,10 +23,6 @@ use crate::testkit::Dir;
 const SCHEMA: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../../../proofs/families.schema.json"
-);
-const CASES: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/conformance/cases.json"
 );
 const PREFIX: &str = "packs_data_tables_";
 
@@ -246,14 +241,13 @@ fn replay_read_page(input: &Value) -> Value {
     json!({"rows": page.rows.len(), "more": page.more, "next": next})
 }
 
-fn families(path: &str) -> BTreeMap<String, Value> {
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("reading {path}: {e}"));
-    let value: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"));
-    // The schema holds its families under "functions"; the cases file is the families.
-    let families = value.get("functions").unwrap_or(&value);
-    families
+/// This plugin's families of the schema.
+fn families() -> BTreeMap<String, Value> {
+    let text = std::fs::read_to_string(SCHEMA).unwrap_or_else(|e| panic!("reading {SCHEMA}: {e}"));
+    let value: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{SCHEMA}: {e}"));
+    value["functions"]
         .as_object()
-        .unwrap_or_else(|| panic!("{path} holds no families"))
+        .unwrap_or_else(|| panic!("{SCHEMA} holds no families"))
         .iter()
         .filter(|(key, _)| key.starts_with(PREFIX))
         .map(|(key, family)| (key.clone(), family.clone()))
@@ -262,7 +256,7 @@ fn families(path: &str) -> BTreeMap<String, Value> {
 
 #[test]
 fn production_answers_every_case_of_the_lean_model() {
-    let (schema, cases) = (families(SCHEMA), families(CASES));
+    let schema = families();
     let replays: BTreeMap<String, Replay> = REPLAYS
         .iter()
         .map(|(name, replay)| (format!("{PREFIX}{name}"), *replay))
@@ -273,21 +267,11 @@ fn production_answers_every_case_of_the_lean_model() {
         named(replays.keys().collect()),
         "the families of proofs/families.schema.json and the replays here differ"
     );
-    assert_eq!(
-        named(schema.keys().collect()),
-        named(cases.keys().collect()),
-        "tests/fixtures/conformance/cases.json is stale; regenerate it with tools/conformance_cases.py"
-    );
     let mut replayed = 0;
     for (key, replay) in &replays {
-        let family = &cases[key];
-        for shape in ["input", "output"] {
-            assert_eq!(
-                family[shape], schema[key][shape],
-                "{key}: the {shape} shape of the cases file is not the schema's; regenerate it with tools/conformance_cases.py"
-            );
-        }
-        let cases = family["cases"].as_array().unwrap();
+        let cases = schema[key]["cases"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{key} lists no cases; run make proofs-regen"));
         assert!(!cases.is_empty(), "{key} has no case");
         for case in cases {
             assert_eq!(

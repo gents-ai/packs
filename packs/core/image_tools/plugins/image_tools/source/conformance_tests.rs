@@ -1,11 +1,9 @@
 //! Replays the Lean model of this plugin's decisions (`proofs/Packs/ImageTools.lean`)
-//! against the functions that make them. The cases come from the contract
-//! program (`lake exe contracts` in `proofs/`), so they are the model's own
-//! and never a copy; `proofs/families.schema.json` lists the families and
-//! their wire shapes, and each must be replayed here exactly once.
+//! against the functions that make them. The cases are the ones the model
+//! emits into `proofs/families.schema.json` (`make proofs --check` fails when
+//! that file is not what the model emits now), so no Lean runs here; each
+//! family of this plugin in that file must be replayed here exactly once.
 use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::process::Command;
 
 use serde_json::{Value, json};
 
@@ -14,53 +12,21 @@ use crate::model::{Format, check_size};
 use crate::resize::{Filter, Mode, Spec};
 
 const PREFIX: &str = "packs_image_tools_";
-const BEGIN: &str = "---BEGIN GENTS LEAN CONTRACT JSON---";
-const END: &str = "---END GENTS LEAN CONTRACT JSON---";
+const SCHEMA: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../../../proofs/families.schema.json"
+);
 
-fn proofs_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../../proofs")
-}
-
-/// The families the Lean contract program emits, with their cases.
-fn contract() -> Value {
-    let mut lake = Command::new("lake");
-    lake.args(["exe", "contracts"]).current_dir(proofs_dir());
-    if cfg!(target_os = "macos") && std::env::var_os("LEAN_CC").is_none() {
-        // macOS links Lean executables with the system compiler (see the Makefile).
-        lake.env("LEAN_CC", "/usr/bin/clang");
-    }
-    let out = lake
-        .output()
-        .expect("`lake exe contracts` must run in proofs/: install elan (https://lean-lang.org)");
-    assert!(
-        out.status.success(),
-        "lake exe contracts failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let text = String::from_utf8(out.stdout).expect("the contract is UTF-8");
-    let body = text
-        .split_once(BEGIN)
-        .and_then(|(_, rest)| rest.split_once(END))
-        .expect("the contract JSON markers")
-        .0;
-    serde_json::from_str::<Value>(body).expect("the contract is JSON")["families"].take()
-}
-
-/// One family's cases, after checking that the checked-in schema lists the family with the
-/// shape the model has now.
+/// The families of `proofs/families.schema.json`, and the ones replayed so far.
 struct Families {
-    contract: Value,
     schema: Value,
     replayed: BTreeSet<String>,
 }
 
 impl Families {
     fn load() -> Self {
-        let path = proofs_dir().join("families.schema.json");
-        let text =
-            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let text = std::fs::read_to_string(SCHEMA).unwrap_or_else(|e| panic!("{SCHEMA}: {e}"));
         Self {
-            contract: contract(),
             schema: serde_json::from_str::<Value>(&text).expect("the schema is JSON")["functions"]
                 .take(),
             replayed: BTreeSet::new(),
@@ -70,19 +36,9 @@ impl Families {
     /// Runs `production` on every case of `family` and compares it with the model.
     fn replay(&mut self, family: &str, production: impl Fn(&Value) -> Value) {
         let key = format!("{PREFIX}{family}");
-        let model = &self.contract[&key];
-        let listed = &self.schema[&key];
-        assert!(
-            listed.is_object(),
-            "{key} is not in families.schema.json; run make proofs-regen"
-        );
-        for side in ["input", "output"] {
-            assert_eq!(
-                listed[side], model[side],
-                "{key} changed its {side} shape; run make proofs-regen"
-            );
-        }
-        let cases = model["cases"].as_array().expect("cases");
+        let cases = self.schema[&key]["cases"].as_array().unwrap_or_else(|| {
+            panic!("{key} is not a family of families.schema.json; run make proofs-regen")
+        });
         assert!(!cases.is_empty(), "{key} has no cases");
         for case in cases {
             let got = production(&case["input"]);
