@@ -1,0 +1,142 @@
+{
+  "case_id": "rejected-closure-records-one-result",
+  "split": "validation",
+  "reducer": "all",
+  "fixtures": {
+    "documents": [
+      {
+        "collection": "ChangeUnitReview",
+        "document": {
+          "review_id": "review-eval-rejected-1",
+          "work_unit_id": "change-unit:eval-rejected-1",
+          "handoff_id": "change-unit:eval-rejected-1",
+          "reply_session_id": "eval-supervisor",
+          "attempt": 1,
+          "implementation_id": "impl-eval-rejected-1",
+          "workspace_id": "workspace-eval-rejected-1",
+          "writer_receipt_id": "receipt-eval-rejected-1",
+          "writer_seal_hash": "seal-eval-rejected-1",
+          "verdict": "rejected",
+          "findings": "src/lib.rs:12 adds an unwrap() on request input, so a malformed request panics the handler; return an error instead.",
+          "summary": "Rejected: the change introduces a panic on malformed input."
+        }
+      }
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "record-rejection",
+      "seed": {
+        "collection": "ChangeUnitClosure",
+        "document": {
+          "closure_id": "closure-eval-rejected-1",
+          "work_unit_id": "change-unit:eval-rejected-1",
+          "handoff_id": "change-unit:eval-rejected-1",
+          "reply_session_id": "eval-supervisor",
+          "attempt": 1,
+          "implementation_id": "impl-eval-rejected-1",
+          "review_id": "review-eval-rejected-1",
+          "workspace_id": "workspace-eval-rejected-1",
+          "writer_receipt_id": "receipt-eval-rejected-1",
+          "writer_seal_hash": "seal-eval-rejected-1",
+          "status": "rejected"
+        }
+      },
+      "deadline_secs": 600,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "read_change_unit_review",
+              "write_change_unit_result"
+            ],
+            "route_reason": "The rejected task reads the review behind the closure and writes the unit's terminal result; it has no other tools."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "captured_fields_match",
+          "params": {
+            "name": "results",
+            "min_rows": 1,
+            "max_rows": 1,
+            "expect": [
+              {
+                "field": "status",
+                "equals": "rejected"
+              },
+              {
+                "field": "attempt",
+                "equals": 1
+              },
+              {
+                "field": "closure_id",
+                "equals": "closure-eval-rejected-1"
+              },
+              {
+                "field": "review_id",
+                "equals": "review-eval-rejected-1"
+              },
+              {
+                "field": "summary",
+                "matches": "(?i)unwrap|panic"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "captured_rows_count",
+          "params": {
+            "name": "accepted_closures",
+            "min": 0,
+            "max": 0
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ],
+      "capture": [
+        {
+          "kind": "documents",
+          "name": "results",
+          "collection": "ChangeUnitResult",
+          "filter": {
+            "work_unit_id": {
+              "_eq": "change-unit:eval-rejected-1"
+            }
+          },
+          "fields": [
+            "result_id",
+            "work_unit_id",
+            "status",
+            "attempt",
+            "closure_id",
+            "review_id",
+            "summary"
+          ]
+        },
+        {
+          "kind": "documents",
+          "name": "accepted_closures",
+          "collection": "ChangeUnitClosure",
+          "filter": {
+            "work_unit_id": {
+              "_eq": "change-unit:eval-rejected-1"
+            },
+            "status": {
+              "_eq": "accepted"
+            }
+          },
+          "fields": [
+            "closure_id",
+            "status"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -43,9 +43,14 @@ jobs:
         id: packs
         run: |
           set -euo pipefail
-          packs="$(find packs/gents -mindepth 2 -maxdepth 2 -name manifest.json -printf '%h\n' \
-            | xargs -n1 basename | sort | jq -Rsc 'split("\n") | map(select(. != ""))')"
-          [[ "$packs" != "[]" ]] || { echo "::error::No packs under packs/gents."; exit 1; }
+          # One entry per pack: its name, its tier (core or experimental) and
+          # its directory. A pack is published by name, so a name is in one tier.
+          packs="$(find packs/core packs/experimental -mindepth 2 -maxdepth 2 -name manifest.json -printf '%h\n' \
+            | sort | jq -Rsc 'split("\n") | map(select(. != "") | split("/")
+                | {name: .[2], tier: .[1], path: join("/")}) | sort_by(.name)')"
+          [[ "$packs" != "[]" ]] || { echo "::error::No packs under packs/core or packs/experimental."; exit 1; }
+          duplicates="$(jq -r '[.[].name] | group_by(.) | map(select(length > 1) | .[0]) | join(" ")' <<<"$packs")"
+          [[ -z "$duplicates" ]] || { echo "::error::Packs in both tiers: $duplicates."; exit 1; }
           echo "packs=$packs" >> "$GITHUB_OUTPUT"
 
       - name: Resolve gents ref
@@ -169,8 +174,72 @@ jobs:
           chmod +x gents-bin/gents
           gents-bin/gents config pack check scenarios/*_live
 
+  # The Lean 4 models and TLA+ specs under proofs/. The Lake package there
+  # requires the Gents proofs package at a pinned Gents commit, and the TLA+
+  # tools (tla_check.py, run-tlc.sh) are run from that pinned checkout, so
+  # this repository holds no copy of them.
+  proofs:
+    name: Proofs (Lean 4 + TLA+)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TLA_CHECK: proofs/.lake/packages/proofs/crates/gents/proofs/tla/scripts/tla_check.py
+      TLA_LAYOUT: >-
+        --tla-dir proofs/tla --repo-root . --proofs-dir proofs
+        --schema proofs/families.schema.json --no-workspace-crates
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install elan
+        run: |
+          set -euo pipefail
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Restore Lake packages and TLA+ tools
+        uses: actions/cache@v6
+        with:
+          path: |
+            proofs/.lake
+            ~/.cache/gents-tla
+          key: proofs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('proofs/lean-toolchain', 'proofs/lake-manifest.json') }}
+
+      - name: The Gents pin of lakefile.lean is the locked one
+        run: |
+          set -euo pipefail
+          pin="$(grep -oE '"[0-9a-f]{40}"' proofs/lakefile.lean | tr -d '"')"
+          locked="$(jq -r '.packages[] | select(.name == "proofs") | .rev' proofs/lake-manifest.json)"
+          [[ -n "$pin" && "$pin" == "$locked" ]] || { echo "::error::lakefile.lean pins gents $pin but lake-manifest.json locks $locked; run lake update proofs."; exit 1; }
+
+      - name: lake build
+        working-directory: proofs
+        run: lake build
+
+      # Each of these lets a theorem stand without a kernel-checked proof.
+      - name: No sorry, admit, axiom or native_decide
+        run: |
+          set -euo pipefail
+          if grep -rnE '(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide)([^[:alnum:]_]|$)' --include='*.lean' proofs/Packs proofs/Packs.lean; then
+            echo "::error::A model under proofs/ uses sorry, admit, axiom or native_decide (the words are refused in comments too)."; exit 1
+          fi
+
+      - name: The contract program runs and families.schema.json is current
+        working-directory: proofs
+        run: |
+          set -euo pipefail
+          lake exe contracts > contract.out
+          cat contract.out
+          python3 scripts/families_schema.py --check < contract.out
+
+      - name: tla_check.py check-headers
+        run: python3 "$TLA_CHECK" check-headers $TLA_LAYOUT
+
+      - name: tla_check.py run --all
+        run: python3 "$TLA_CHECK" run --all --fresh $TLA_LAYOUT
+
   pack:
-    name: ${{ matrix.pack }} (${{ matrix.os }})
+    name: ${{ matrix.pack.tier }}/${{ matrix.pack.name }} (${{ matrix.os }})
     needs: [resolve, gents]
     runs-on: ${{ matrix.os }}
     # The ocr pack links two OCR models and a PDF renderer: its wasm build and
@@ -189,7 +258,7 @@ jobs:
           name: gents-cli-${{ runner.os }}-${{ runner.arch }}
           path: gents-bin
 
-      - name: Test ${{ matrix.pack }} against gents ${{ needs.resolve.outputs.sha }}
+      - name: Test ${{ matrix.pack.name }} against gents ${{ needs.resolve.outputs.sha }}
         env:
           GENTS: ${{ github.workspace }}/gents-bin/gents
         run: |
@@ -200,22 +269,24 @@ jobs:
           if [[ "${{ runner.os }}" == "macOS" ]]; then
             shell_bin="/bin/bash"
           fi
-          "$shell_bin" scripts/test-pack.sh packs/gents/${{ matrix.pack }}
+          "$shell_bin" scripts/test-pack.sh "${{ matrix.pack.path }}"
 
       # The .pack to publish: built here, where the toolchain and paths are
       # fixed, so a plugin-bearing pack keeps one digest across builds.
-      - name: Build the publishable ${{ matrix.pack }} .pack
+      # The artifact is named by the pack alone (not its tier): publish.yml
+      # reads pack-<name>-Linux holding dist/gents.<name>.pack.
+      - name: Build the publishable ${{ matrix.pack.name }} .pack
         if: matrix.os == 'ubuntu-latest'
         env:
           GENTS: ${{ github.workspace }}/gents-bin/gents
         run: |
           mkdir -p dist
-          "$GENTS" config pack build packs/gents/${{ matrix.pack }} --out "dist/gents.${{ matrix.pack }}.pack"
-          "$GENTS" config pack verify "dist/gents.${{ matrix.pack }}.pack"
+          "$GENTS" config pack build "${{ matrix.pack.path }}" --out "dist/gents.${{ matrix.pack.name }}.pack"
+          "$GENTS" config pack verify "dist/gents.${{ matrix.pack.name }}.pack"
 
       - uses: actions/upload-artifact@v7
         if: matrix.os == 'ubuntu-latest'
         with:
-          name: pack-${{ matrix.pack }}-${{ runner.os }}
-          path: dist/gents.${{ matrix.pack }}.pack
+          name: pack-${{ matrix.pack.name }}-${{ runner.os }}
+          path: dist/gents.${{ matrix.pack.name }}.pack
           retention-days: 30

@@ -1,0 +1,11 @@
+{
+  "install": {
+    "documents": [
+      "EvalDefinition/charts-core"
+    ],
+    "plugins": [
+      "charts"
+    ],
+    "slots": []
+  }
+}

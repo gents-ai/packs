@@ -1,5 +1,4 @@
 {
-  "node": {},
   "agents": [{"agent_slot": "review-live-driver", "context_id": "review-live-driver-context", "display_name": "Review live driver", "inference_profile_id": "gents:inference-slot:driver"}],
   "contexts": [{"context_id": "review-live-driver-context", "display_name": "Review live driver", "tools_id": "review-live-driver-tools"}],
   "tools": [

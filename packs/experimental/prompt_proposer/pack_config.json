@@ -1,0 +1,50 @@
+{
+  "agents": [
+    {
+      "agent_slot": "prompt-proposer",
+      "context_id": "prompt-proposer-context",
+      "description": "Rewrites one agent's system instruction from a training run's feedback.",
+      "display_name": "Prompt proposer",
+      "inference_profile_id": "gents:inference-slot:proposer"
+    }
+  ],
+  "contexts": [
+    {
+      "context_id": "prompt-proposer-context",
+      "display_name": "Prompt proposer",
+      "system_prompt": "./agent_behaviors/prompt_proposer/system_prompt.md",
+      "tools_id": "prompt-proposer-tools"
+    }
+  ],
+  "eval_definitions": [
+    {
+      "definition_id": "prompt-proposer-behavior",
+      "comparability_version": 1,
+      "title": "Prompt proposer: one json candidate per round, grounded in the feedback and the template's variables",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "proposer"
+        ]
+      },
+      "cases": [
+        "./evals/cases/rewrites_from_feedback.json",
+        "./evals/cases/keeps_template_variables.json"
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "display_name": "Prompt proposer: no tools",
+      "host": {
+        "bash": {
+          "mode": "Off"
+        }
+      },
+      "tools_id": "prompt-proposer-tools",
+      "built_ins": {
+        "enable_session_history_tool": false
+      }
+    }
+  ]
+}

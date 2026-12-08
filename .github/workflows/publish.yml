@@ -68,8 +68,9 @@ jobs:
             echo "stale=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # CI builds every pack on master, so a successful run's artifacts
-          # name exactly the packs that still exist.
+          echo "sha=$master_sha" >> "$GITHUB_OUTPUT"
+          # The run's surviving artifacts name the packs that can be published.
+          # They never say which packs exist: an artifact expires.
           BUILT_PACKS="$(gh api --paginate "repos/$GH_REPO/actions/runs/$CI_RUN_ID/artifacts" \
             --jq '.artifacts[].name | select(test("^pack-.+-Linux$")) | sub("^pack-"; "") | sub("-Linux$"; "")' \
             | sort -u | xargs)"
@@ -154,17 +155,39 @@ jobs:
             exit 1
           fi
 
-      # Every non-core gents pack comes from this repo, so one the registry
-      # still offers but master no longer has is yanked (undo: gents config
-      # pack yank --undo). The six Engineer core packs moved into
-      # gents-ai/gents (core-packs/) and are never published or yanked here.
+      # The packs master has are the manifests in its tree, read from a
+      # checkout of the commit the source run was checked against. In its own
+      # directory: a checkout empties the directory it writes to.
+      - name: Check out master
+        if: steps.source.outputs.stale != 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          path: master
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Every gents pack but pack_builder comes from this repo (packs/core and
+      # packs/experimental), so one the registry still offers but master no
+      # longer has is yanked (undo: gents config pack yank --undo).
+      # pack_builder lives in gents-ai/gents (core-packs/) and is never
+      # published or yanked here.
       - name: Yank packs deleted from the repo
         if: steps.source.outputs.stale != 'true'
         env:
           GENTS_REGISTRY_TOKEN: ${{ secrets.GENTS_REGISTRY_TOKEN }}
         run: |
           set -euo pipefail
-          CORE_PACKS="pack_builder web dynamic_workflows charts data_tables script"
+          CORE_PACKS="pack_builder"
+          shopt -s nullglob
+          manifests=(master/packs/core/*/manifest.json master/packs/experimental/*/manifest.json)
+          (( ${#manifests[@]} )) || { echo 'The master checkout holds no pack manifest; nothing is yanked.' >&2; exit 1; }
+          LIVE_PACKS="$(jq -r 'select((.namespace // "gents") == "gents") | .name' "${manifests[@]}" | sort -u | xargs)"
+          [[ -n "$LIVE_PACKS" ]] || { echo 'The master checkout names no gents pack; nothing is yanked.' >&2; exit 1; }
+          for pack in $LIVE_PACKS; do
+            [[ "$pack" =~ ^[a-z][a-z0-9_]*$ ]] || { echo 'Invalid pack name on master.' >&2; exit 1; }
+          done
+          echo "Packs on master: $LIVE_PACKS"
           page=1
           while :; do
             curl -fsS "$REGISTRY/api/v1/packs?q=&page=$page" > search.json
@@ -173,7 +196,7 @@ jobs:
             page=$((page + 1))
           done
           for pack in $(sort -u registry-packs.txt); do
-            [[ " $BUILT_PACKS $CORE_PACKS " == *" $pack "* ]] && continue
+            [[ " $LIVE_PACKS $CORE_PACKS " == *" $pack "* ]] && continue
             for version in $(curl -fsS "$REGISTRY/api/v1/packs/gents/$pack" | jq -r '.versions[] | select(.yanked | not) | .version'); do
               gents-bin/gents config pack yank "gents/$pack@$version" --registry "$REGISTRY"
             done

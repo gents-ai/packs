@@ -1,0 +1,3 @@
+---- MODULE MCPackTierDependenciesGreen ----
+EXTENDS PackTierDependencies
+====

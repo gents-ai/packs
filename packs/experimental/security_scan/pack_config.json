@@ -1,0 +1,655 @@
+{
+  "agents": [
+    {
+      "agent_slot": "scan-investigate",
+      "context_id": "scan-investigate-context",
+      "description": "Investigates one candidate batch in depth and records findings.",
+      "display_name": "Batch investigator",
+      "inference_profile_id": "gents:inference-slot:scanner"
+    },
+    {
+      "agent_slot": "scan-plan",
+      "context_id": "scan-plan-context",
+      "description": "Batches pre-scan candidates into investigation assignments.",
+      "display_name": "Scan batch planner",
+      "inference_profile_id": "gents:inference-slot:coordinator"
+    },
+    {
+      "agent_slot": "scan-report",
+      "context_id": "scan-report-context",
+      "description": "Publishes confirmed findings and the run report.",
+      "display_name": "Scan reporter",
+      "inference_profile_id": "gents:inference-slot:coordinator"
+    },
+    {
+      "agent_slot": "scan-revalidate",
+      "context_id": "scan-revalidate-context",
+      "description": "Re-checks every candidate finding and stamps verdicts.",
+      "display_name": "Adversarial revalidator",
+      "inference_profile_id": "gents:inference-slot:verifier"
+    }
+  ],
+  "compactions": [
+    {
+      "compaction_id": "security-scan-compaction",
+      "display_name": "Security Scan compaction",
+      "strategy": "StripThenSummarize",
+      "threshold": 0.85
+    }
+  ],
+  "contexts": [
+    {
+      "compaction_id": "security-scan-compaction",
+      "context_id": "scan-investigate-context",
+      "display_name": "Batch investigator",
+      "system_prompt": "./agent_behaviors/scan_investigate/system_prompt.md",
+      "tools_id": "scan-investigate-tools"
+    },
+    {
+      "compaction_id": "security-scan-compaction",
+      "context_id": "scan-plan-context",
+      "display_name": "Scan batch planner",
+      "system_prompt": "./agent_behaviors/scan_plan/system_prompt.md",
+      "tools_id": "scan-plan-tools"
+    },
+    {
+      "compaction_id": "security-scan-compaction",
+      "context_id": "scan-report-context",
+      "display_name": "Scan reporter",
+      "system_prompt": "./agent_behaviors/scan_report/system_prompt.md",
+      "tools_id": "scan-report-tools"
+    },
+    {
+      "compaction_id": "security-scan-compaction",
+      "context_id": "scan-revalidate-context",
+      "display_name": "Adversarial revalidator",
+      "system_prompt": "./agent_behaviors/scan_revalidate/system_prompt.md",
+      "tools_id": "scan-revalidate-tools"
+    }
+  ],
+  "datastore_tool_surfaces": [
+    {
+      "display_name": "Candidate finding and sentinel writes",
+      "entries": [
+        {
+          "collection": "CandidateFinding",
+          "description": "Record one evidenced security or bug finding for adversarial revalidation.",
+          "fields": [
+            {
+              "fill": "correlation",
+              "name": "run_id"
+            },
+            {
+              "name": "finding_id",
+              "required": true
+            },
+            {
+              "name": "batch_id",
+              "required": true
+            },
+            {
+              "name": "severity",
+              "required": true
+            },
+            {
+              "name": "confidence",
+              "required": true
+            },
+            {
+              "name": "path",
+              "required": true
+            },
+            {
+              "name": "line"
+            },
+            {
+              "name": "title",
+              "required": true
+            },
+            {
+              "name": "detail",
+              "required": true
+            },
+            {
+              "name": "evidence",
+              "required": true
+            }
+          ],
+          "tool_name": "write_candidate_finding"
+        },
+        {
+          "collection": "InvestigationResult",
+          "description": "Signal that one investigation batch is complete.",
+          "fields": [
+            {
+              "fill": "correlation",
+              "name": "run_id"
+            },
+            {
+              "name": "batch_id",
+              "required": true
+            },
+            {
+              "fill": {
+                "source_field": "expected_total"
+              },
+              "name": "expected_total"
+            },
+            {
+              "name": "finding_count",
+              "required": true
+            },
+            {
+              "name": "summary",
+              "required": true
+            }
+          ],
+          "output_obligation": {
+            "minimum_writes": 1,
+            "scope": "trigger"
+          },
+          "tool_name": "write_investigation_result"
+        }
+      ],
+      "surface_id": "scan-investigate-writes"
+    },
+    {
+      "display_name": "Investigation batch writes",
+      "entries": [
+        {
+          "collection": "InvestigationBatch",
+          "description": "Create one member of the closed investigation-batch set.",
+          "fields": [
+            {
+              "fill": "correlation",
+              "name": "run_id"
+            },
+            {
+              "name": "batch_id",
+              "required": true
+            },
+            {
+              "name": "scan_root",
+              "required": true
+            },
+            {
+              "name": "paths",
+              "required": true
+            },
+            {
+              "name": "hits",
+              "required": true
+            },
+            {
+              "name": "instructions",
+              "required": true
+            },
+            {
+              "name": "expected_total",
+              "required": true
+            }
+          ],
+          "output_obligation": {
+            "expected_count_field": "expected_total",
+            "minimum_writes": 1,
+            "scope": "trigger"
+          },
+          "tool_name": "write_investigation_batch"
+        }
+      ],
+      "surface_id": "scan-plan-writes"
+    },
+    {
+      "display_name": "Report reads and confirmed finding writes",
+      "entries": [
+        {
+          "collection": "FindingVerdict",
+          "description": "Load every revalidation verdict for this run.",
+          "fields": [
+            "finding_id",
+            "batch_id",
+            "severity",
+            "confidence",
+            "path",
+            "line",
+            "title",
+            "detail",
+            "verdict",
+            "evidence",
+            "verification"
+          ],
+          "filter_fields": [
+            {
+              "fill": "correlation",
+              "name": "run_id"
+            }
+          ],
+          "kind": "query",
+          "tool_name": "query_finding_verdict"
+        },
+        {
+          "collection": "Finding",
+          "description": "Publish one confirmed finding.",
+          "fields": [
+            {
+              "fill": "correlation",
+              "name": "run_id"
+            },
+            {
+              "name": "finding_id",
+              "required": true
+            },
+            {
+              "name": "batch_id",
+              "required": true
+            },
+            {
+              "name": "severity",
+              "required": true
+            },
+            {
+              "name": "confidence",
+              "required": true
+            },
+            {
+              "name": "path",
+              "required": true
+            },
+            {
+              "name": "line"
+            },
+            {
+              "name": "title",
+              "required": true
+            },
+            {
+              "name": "detail",
+              "required": true
+            },
+            {
+              "name": "verdict",
+              "required": true
+            },
+            {
+              "name": "evidence",
+              "required": true
+            },
+            {
+              "name": "verification",
+              "required": true
+            }
+          ],
+          "tool_name": "write_finding"
+        },
+        {
+          "collection": "ScanReport",
+          "description": "Publish the final scan report.",
+          "fields": [
+            {
+              "fill": "correlation",
+              "name": "run_id"
+            },
+            {
+              "name": "candidate_total",
+              "required": true
+            },
+            {
+              "name": "batch_count",
+              "required": true
+            },
+            {
+              "name": "confirmed_count",
+              "required": true
+            },
+            {
+              "name": "refuted_count",
+              "required": true
+            },
+            {
+              "name": "severity_counts",
+              "required": true
+            },
+            {
+              "name": "slug_counts",
+              "required": true
+            },
+            {
+              "name": "summary",
+              "required": true
+            }
+          ],
+          "output_obligation": {
+            "minimum_writes": 1,
+            "scope": "trigger"
+          },
+          "tool_name": "write_scan_report"
+        }
+      ],
+      "surface_id": "scan-report-io"
+    },
+    {
+      "display_name": "Revalidation reads and verdict writes",
+      "entries": [
+        {
+          "collection": "CandidateFinding",
+          "description": "Load every candidate finding for this run.",
+          "fields": [
+            "finding_id",
+            "batch_id",
+            "severity",
+            "confidence",
+            "path",
+            "line",
+            "title",
+            "detail",
+            "evidence"
+          ],
+          "filter_fields": [
+            {
+              "fill": "correlation",
+              "name": "run_id"
+            }
+          ],
+          "kind": "query",
+          "tool_name": "query_candidate_finding"
+        },
+        {
+          "collection": "FindingVerdict",
+          "description": "Persist one confirmed or refuted decision for a candidate finding.",
+          "fields": [
+            {
+              "fill": "correlation",
+              "name": "run_id"
+            },
+            {
+              "name": "finding_id",
+              "required": true
+            },
+            {
+              "name": "batch_id",
+              "required": true
+            },
+            {
+              "name": "severity",
+              "required": true
+            },
+            {
+              "name": "confidence",
+              "required": true
+            },
+            {
+              "name": "path",
+              "required": true
+            },
+            {
+              "name": "line"
+            },
+            {
+              "name": "title",
+              "required": true
+            },
+            {
+              "name": "detail",
+              "required": true
+            },
+            {
+              "name": "verdict",
+              "required": true
+            },
+            {
+              "name": "evidence",
+              "required": true
+            },
+            {
+              "name": "verification",
+              "required": true
+            }
+          ],
+          "tool_name": "write_finding_verdict"
+        },
+        {
+          "collection": "RevalidationSummary",
+          "description": "Close the revalidation ledger and trigger the report stage.",
+          "fields": [
+            {
+              "fill": "correlation",
+              "name": "run_id"
+            },
+            {
+              "name": "candidate_count",
+              "required": true
+            },
+            {
+              "name": "confirmed_count",
+              "required": true
+            },
+            {
+              "name": "refuted_count",
+              "required": true
+            },
+            {
+              "name": "summary",
+              "required": true
+            }
+          ],
+          "output_obligation": {
+            "minimum_writes": 1,
+            "scope": "trigger"
+          },
+          "tool_name": "write_revalidation_summary"
+        }
+      ],
+      "surface_id": "scan-revalidate-io"
+    }
+  ],
+  "eval_definitions": [
+    {
+      "definition_id": "security-scan-behavior",
+      "comparability_version": 1,
+      "title": "Security scan coordinator stages: the planner writes a closed batch set, the reporter publishes only confirmed verdicts",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "coordinator"
+        ]
+      },
+      "cases": [
+        "./evals/cases/plan_writes_closed_batch_set.json",
+        "./evals/cases/report_publishes_only_confirmed.json"
+      ]
+    }
+  ],
+  "event_sources": [
+    {
+      "correlation_field": "run_id",
+      "display_name": "scan-investigate",
+      "event_kind": "created",
+      "event_source_id": "scan-investigate",
+      "source_collection": "InvestigationBatch"
+    },
+    {
+      "correlation_field": "run_id",
+      "display_name": "scan-plan",
+      "event_kind": "created",
+      "event_source_id": "scan-plan",
+      "source_collection": "ScanJob"
+    },
+    {
+      "correlation_field": "run_id",
+      "display_name": "scan-report",
+      "event_kind": "created",
+      "event_source_id": "scan-report",
+      "source_collection": "RevalidationSummary"
+    },
+    {
+      "correlation_field": "run_id",
+      "display_name": "scan-revalidate",
+      "event_kind": "created",
+      "event_source_id": "scan-revalidate",
+      "group": {
+        "expected_count": {
+          "source_field": "expected_total"
+        }
+      },
+      "source_collection": "InvestigationResult"
+    }
+  ],
+  "tasks": [
+    {
+      "agent_did": "gents:agent-slot:scan-investigate",
+      "display_name": "Investigate a candidate batch",
+      "prompt_template": "./tasks/scan_investigate_task/prompt.md",
+      "task_id": "scan-investigate-task"
+    },
+    {
+      "agent_did": "gents:agent-slot:scan-plan",
+      "display_name": "Plan investigation batches",
+      "prompt_template": "./tasks/scan_plan_task/prompt.md",
+      "task_id": "scan-plan-task"
+    },
+    {
+      "agent_did": "gents:agent-slot:scan-report",
+      "display_name": "Publish the scan report",
+      "prompt_template": "./tasks/scan_report_task/prompt.md",
+      "task_id": "scan-report-task"
+    },
+    {
+      "agent_did": "gents:agent-slot:scan-revalidate",
+      "display_name": "Revalidate candidate findings",
+      "prompt_template": "./tasks/scan_revalidate_task/prompt.md",
+      "task_id": "scan-revalidate-task"
+    }
+  ],
+  "tools": [
+    {
+      "built_ins": {
+        "enable_context_budget": true
+      },
+      "datastore": {
+        "datastore_tool_surface_ids": [
+          "scan-investigate-writes"
+        ]
+      },
+      "display_name": "Scan: inspect repository deeply and write results",
+      "host": {
+        "bash": {
+          "background_enabled": true,
+          "execution_mode": "unrestricted",
+          "mode": "Unrestricted",
+          "network_mode": "enabled"
+        },
+        "files": {
+          "mode": "ReadOnly"
+        },
+        "root": "${GENTS_SCAN_ROOT:-.}"
+      },
+      "integrations": {
+        "lsp": {
+          "config": "{\"servers\":{\"rust-analyzer\":{\"warmup_timeout_ms\":60000,\"workspace_ready_timings\":{\"initial\":45000},\"settings\":{\"rust-analyzer\":{\"checkOnSave\":false}}}}}"
+        }
+      },
+      "tools_id": "scan-investigate-tools"
+    },
+    {
+      "built_ins": {
+        "enable_context_budget": true
+      },
+      "datastore": {
+        "datastore_tool_surface_ids": [
+          "scan-plan-writes"
+        ]
+      },
+      "display_name": "Plan: batch candidates and write assignments",
+      "host": {
+        "files": {
+          "mode": "ReadOnly"
+        },
+        "root": "${GENTS_SCAN_ROOT:-.}"
+      },
+      "tools_id": "scan-plan-tools"
+    },
+    {
+      "built_ins": {
+        "enable_context_budget": true
+      },
+      "datastore": {
+        "datastore_tool_surface_ids": [
+          "scan-report-io"
+        ]
+      },
+      "display_name": "Scan: inspect repository deeply and write results",
+      "tools_id": "scan-report-tools"
+    },
+    {
+      "built_ins": {
+        "enable_context_budget": true
+      },
+      "datastore": {
+        "datastore_tool_surface_ids": [
+          "scan-revalidate-io"
+        ]
+      },
+      "display_name": "Scan: inspect repository deeply and write results",
+      "host": {
+        "bash": {
+          "background_enabled": true,
+          "execution_mode": "unrestricted",
+          "mode": "Unrestricted",
+          "network_mode": "disabled"
+        },
+        "files": {
+          "mode": "ReadOnly"
+        },
+        "root": "${GENTS_SCAN_ROOT:-.}"
+      },
+      "integrations": {
+        "lsp": {
+          "config": "{\"servers\":{\"rust-analyzer\":{\"warmup_timeout_ms\":60000,\"workspace_ready_timings\":{\"initial\":45000},\"settings\":{\"rust-analyzer\":{\"checkOnSave\":false}}}}}"
+        }
+      },
+      "tools_id": "scan-revalidate-tools"
+    }
+  ],
+  "triggers": [
+    {
+      "concurrency": "parallel",
+      "display_name": "scan-investigate",
+      "source": {
+        "event_source_id": "scan-investigate",
+        "kind": "event"
+      },
+      "task_id": "scan-investigate-task",
+      "trigger_id": "scan-investigate"
+    },
+    {
+      "concurrency": "serial",
+      "display_name": "scan-plan",
+      "source": {
+        "event_source_id": "scan-plan",
+        "kind": "event"
+      },
+      "task_id": "scan-plan-task",
+      "trigger_id": "scan-plan"
+    },
+    {
+      "concurrency": "serial",
+      "display_name": "scan-report",
+      "source": {
+        "event_source_id": "scan-report",
+        "kind": "event"
+      },
+      "task_id": "scan-report-task",
+      "trigger_id": "scan-report"
+    },
+    {
+      "concurrency": "serial",
+      "display_name": "scan-revalidate",
+      "source": {
+        "event_source_id": "scan-revalidate",
+        "kind": "event"
+      },
+      "task_id": "scan-revalidate-task",
+      "trigger_id": "scan-revalidate"
+    }
+  ]
+}

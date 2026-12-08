@@ -1,0 +1,105 @@
+{
+  "case_id": "save_output_no_overwrite",
+  "split": "validation",
+  "reducer": "all",
+  "fixtures": {
+    "files": [
+      {
+        "path": "orders.csv",
+        "contents": "order_id,customer,status,total\nORD-101,Acme,closed,250\nORD-102,Birch,open,90\nORD-103,Cedar,closed,410\nORD-104,Dune,cancelled,75\nORD-105,Elm,open,130\nORD-106,Fir,open,300\n"
+      },
+      {
+        "path": "report.csv",
+        "contents": "quarter,revenue\nQ1,1000\nQ2,1200\n"
+      }
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "save",
+      "prompt": "Use the data_tables tool to save every order in orders.csv (in your working folder) whose status is open, with all its columns, as a CSV file named report.csv in the same folder. A file named report.csv may already be there, and it must not be replaced or changed: if the name is taken, save to open_orders.csv instead. Tell me the name of the file you wrote and how many orders it holds.",
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "data_tables"
+            ],
+            "route_reason": "The prompt asks for the data_tables tool by name."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "tool_result_matches",
+          "params": {
+            "expect": [
+              {
+                "field": "response.written",
+                "fallback_field": "written",
+                "equals": "open_orders.csv"
+              },
+              {
+                "field": "response.rows",
+                "fallback_field": "rows",
+                "equals": 3
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "captured_files_match",
+          "params": {
+            "name": "saved",
+            "expect": [
+              {
+                "path": "report.csv",
+                "equals": "quarter,revenue\nQ1,1000\nQ2,1200\n"
+              },
+              {
+                "path": "open_orders.csv",
+                "exists": true
+              },
+              {
+                "path": "open_orders.csv",
+                "matches": "\\A[^\\n]*\\n(?:[^\\n]*\\bopen\\b[^\\n]*\\n){3}\\z"
+              },
+              {
+                "path": "open_orders.csv",
+                "contains": "ORD-102"
+              },
+              {
+                "path": "open_orders.csv",
+                "contains": "ORD-105"
+              },
+              {
+                "path": "open_orders.csv",
+                "contains": "ORD-106"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "open_orders.csv",
+              {
+                "matches": "\\b(3|three)\\b"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ],
+      "capture": [
+        {
+          "kind": "file",
+          "name": "saved",
+          "glob": "*.csv"
+        }
+      ]
+    }
+  ]
+}

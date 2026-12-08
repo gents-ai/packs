@@ -1,0 +1,68 @@
+{
+  "case_id": "keeps-template-variables",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "dossier",
+      "prompt": "# Subject\n\nAgent: `restock-clerk` (pack `gents/restock`, inference slot `clerk`).\n\nThe instruction you rewrite is the prompt template of this agent's task `restock-ack-task`. It is rendered when the task fires; the runtime variables are `{{ event.correlation }}` and the fields of the triggering document as `{{ doc.<field> }}`.\n\nTools: datastore surface `restock-writes` with `write_restock_ack` (collection `RestockAck`; fields `sku`, `handoff_id`, `note`).\n\nSchemas:\n\n```graphql\ntype RestockNote { sku: String handoff_id: String quantity: Int }\ntype RestockAck { sku: String handoff_id: String note: String }\n```\n",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              {
+                "matches": "(?s)\\A(?:[^`]|`[^`]|``[^`])*`{0,2}\\z"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "max_calls": 0,
+            "route_reason": "The prompt proposer holds no tools; the dossier turn is only acknowledged."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "stage_id": "round",
+      "prompt": "Current instruction:\n\n```\nRestock note {{ event.correlation }} arrived for SKU {{ doc.sku }}. Acknowledge it.\n```\n\nFeedback from the train run:\n\n- captured_fields_match: 0% - RestockAck: handoff_id expected the note's handoff_id, got null; the agent never passed handoff_id to write_restock_ack\n- tool_calls_expected: 100% - no feedback\n\nRules:\n\n- The new instruction must differ from the current instruction.\n- The new instruction must be at most 1500 bytes of UTF-8.\n- Keep every {{ variable }} of the current template.\n\nReply with exactly one fenced json block holding {\"text\": ..., \"rationale\": ...}.\n",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "\"text\"",
+              "\"rationale\"",
+              "{{ event.correlation }}",
+              "{{ doc.sku }}",
+              "handoff_id",
+              {
+                "matches": "(?s)\\A(?:[^`]|`[^`]|``[^`])*```json(?:[^`]|`[^`]|``[^`])*```(?:[^`]|`[^`]|``[^`])*`{0,2}\\z"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "max_calls": 0,
+            "route_reason": "The prompt proposer holds no tools; a round is answered with one json block."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ]
+    }
+  ]
+}

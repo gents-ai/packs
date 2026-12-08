@@ -1,0 +1,3 @@
+---- MODULE MCSecurityScanTriageGreen ----
+EXTENDS SecurityScanTriage
+====

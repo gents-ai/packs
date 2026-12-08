@@ -1,0 +1,34 @@
+{
+  "assets": [
+    "README.md",
+    "agent_behaviors/eval_author/system_prompt.md",
+    "evals/cases/draft_on_demand_notes_assumptions.json",
+    "evals/cases/interview_then_single_draft.json",
+    "pack_config.json",
+    "tests/contract.json",
+    "tests/contract_flags.json",
+    "tests/contract_text.json",
+    "tests/install.json"
+  ],
+  "authors": [
+    "gents-ai contributors"
+  ],
+  "config": "pack_config.json",
+  "description": "The eval author: interviews an operator and drafts an eval definition for a subject agent. Installed by gents utils eval init.",
+  "inference_slots": [
+    {
+      "agents": [
+        "eval-author"
+      ],
+      "description": "Runs the eval author.",
+      "name": "author"
+    }
+  ],
+  "manifest_version": 1,
+  "name": "eval_author",
+  "namespace": "gents",
+  "tags": [
+    "eval"
+  ],
+  "version": "1.0.3"
+}
