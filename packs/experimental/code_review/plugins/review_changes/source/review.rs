@@ -186,7 +186,7 @@ pub fn is_hex_id(v: &Value) -> bool {
 /// The file count in the summary line of `git diff --stat`: 0 for an empty stat, -1 when it
 /// has no summary line.
 pub fn stat_files(stat: &str) -> i64 {
-    let last = stat.lines().filter(|l| !l.is_empty()).last().unwrap_or("");
+    let last = stat.lines().rfind(|l| !l.is_empty()).unwrap_or("");
     if last.is_empty() {
         return 0;
     }
@@ -242,7 +242,7 @@ pub fn unquote(s: &str) -> String {
     if s.len() < 2 || !s.starts_with('"') || !s.ends_with('"') {
         return s.to_owned();
     }
-    let body = s[1..s.len() - 1].as_bytes();
+    let body = &s.as_bytes()[1..s.len() - 1];
     let mut out: Vec<u8> = Vec::with_capacity(body.len());
     let mut i = 0;
     while i < body.len() {
@@ -395,6 +395,15 @@ pub fn verify_slot(i: usize) -> String {
     format!("verify-{i}")
 }
 
+/// Whether a usable scan's candidate is kept. `path_changed`: its path is one the change
+/// touches. `confident`: its confidence is at least `MIN_CONFIDENCE`. `under_cap`: its lens
+/// has kept fewer than `MAX_CANDIDATES`. `fresh`: no kept candidate has its finding id.
+///
+/// Lean: `Packs.CodeReview.candidateAdmitted`.
+pub fn candidate_admitted(path_changed: bool, confident: bool, under_cap: bool, fresh: bool) -> bool {
+    path_changed && confident && under_cap && fresh
+}
+
 /// The candidates every usable scan kept, in lens order, and the lens limitations.
 /// `scans` holds each lens's judged output: `Ok(parsed)` or `Err(why)`.
 pub fn select_candidates(scans: &[Result<Value, String>], paths: &[String]) -> (Vec<Value>, Vec<String>) {
@@ -419,11 +428,13 @@ pub fn select_candidates(scans: &[Result<Value, String>], paths: &[String]) -> (
             let id = format!("{}:{}", lens.id, c["slug"].as_str().unwrap_or_default());
             let path = c["path"].as_str().unwrap_or_default();
             let confidence = c["confidence"].as_i64().unwrap_or(0);
-            let drop = !paths.iter().any(|p| p == path)
-                || confidence < MIN_CONFIDENCE
-                || kept >= MAX_CANDIDATES
-                || ids.contains(&id);
-            if drop {
+            let admitted = candidate_admitted(
+                paths.iter().any(|p| p == path),
+                confidence >= MIN_CONFIDENCE,
+                kept < MAX_CANDIDATES,
+                !ids.contains(&id),
+            );
+            if !admitted {
                 continue;
             }
             ids.push(id.clone());
@@ -448,6 +459,27 @@ pub fn group_candidates(candidates: &[Value]) -> Vec<Group> {
         }
     }
     groups
+}
+
+/// Where verification counts one candidate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Confirmed,
+    Refuted,
+    Unverified,
+}
+
+/// What a usable verification's verdict makes of a candidate. `verdict`: its `verdict` word,
+/// or `None` when the verification holds no verdict for the candidate. `confident`: its
+/// confidence is at least `MIN_CONFIDENCE`. `has_evidence`: its evidence is not blank.
+///
+/// Lean: `Packs.CodeReview.verdictOutcome`.
+pub fn verdict_outcome(verdict: Option<&str>, confident: bool, has_evidence: bool) -> Outcome {
+    match verdict {
+        Some("confirmed") if confident && has_evidence => Outcome::Confirmed,
+        Some("refuted") => Outcome::Refuted,
+        _ => Outcome::Unverified,
+    }
 }
 
 /// What verification concluded over every group.
@@ -493,29 +525,26 @@ pub fn verify_groups(groups: &[Group], verdicts: &[Result<Value, String>], pin: 
                     .find(|x| x["finding_id"] == id)
                     .cloned()
             });
-            let Some(x) = verdict else {
-                v.unverified.push(f.clone());
-                continue;
-            };
-            let evidence = x["evidence"].as_str().unwrap_or_default().trim().to_owned();
-            let confidence = x["confidence"].as_i64().unwrap_or(0);
-            if x["verdict"] == "confirmed" && confidence >= MIN_CONFIDENCE && !evidence.is_empty() {
-                let mut finding: Map<String, Value> = f.as_object().cloned().unwrap_or_default();
-                finding.insert("confidence".into(), json!(confidence));
-                finding.insert("evidence".into(), json!(evidence));
-                finding.insert("reasoning".into(), x["reasoning"].clone());
-                finding.insert("verdict".into(), json!("confirmed"));
-                finding.insert("verification".into(), x["reasoning"].clone());
-                finding.insert("detail".into(), f["impact"].clone());
-                finding.insert("area_id".into(), f["lens"].clone());
-                if f["severity"] == "Critical" || f["severity"] == "Major" {
-                    v.high_priority += 1;
+            let field = |key: &str| verdict.as_ref().map_or(Value::Null, |x| x[key].clone());
+            let evidence = field("evidence").as_str().unwrap_or_default().trim().to_owned();
+            let confidence = field("confidence").as_i64().unwrap_or(0);
+            match verdict_outcome(field("verdict").as_str(), confidence >= MIN_CONFIDENCE, !evidence.is_empty()) {
+                Outcome::Confirmed => {
+                    let mut finding: Map<String, Value> = f.as_object().cloned().unwrap_or_default();
+                    finding.insert("confidence".into(), json!(confidence));
+                    finding.insert("evidence".into(), json!(evidence));
+                    finding.insert("reasoning".into(), field("reasoning"));
+                    finding.insert("verdict".into(), json!("confirmed"));
+                    finding.insert("verification".into(), field("reasoning"));
+                    finding.insert("detail".into(), f["impact"].clone());
+                    finding.insert("area_id".into(), f["lens"].clone());
+                    if f["severity"] == "Critical" || f["severity"] == "Major" {
+                        v.high_priority += 1;
+                    }
+                    v.confirmed.push(Value::Object(finding));
                 }
-                v.confirmed.push(Value::Object(finding));
-            } else if x["verdict"] == "refuted" {
-                v.refuted += 1;
-            } else {
-                v.unverified.push(f.clone());
+                Outcome::Refuted => v.refuted += 1,
+                Outcome::Unverified => v.unverified.push(f.clone()),
             }
         }
     }

@@ -3595,6 +3595,22 @@
       "surface_id": "defend-verifier-io"
     }
   ],
+  "eval_definitions": [
+    {
+      "definition_id": "defending-code-behavior",
+      "comparability_version": 1,
+      "title": "Defending code: a skipped patch assignment becomes one explicit no-patch candidate and skipped sentinels, never a diff",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "worker"
+        ]
+      },
+      "cases": [
+        "./evals/cases/skipped_assignment_writes_no_patch_sentinels.json"
+      ]
+    }
+  ],
   "event_sources": [
     {
       "correlation_field": "run_id",

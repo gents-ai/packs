@@ -21,6 +21,7 @@
       "DatastoreToolSurface/change-unit-rejected-io",
       "DatastoreToolSurface/change-unit-review-io",
       "DatastoreToolSurface/change-unit-writer-io",
+      "EvalDefinition/change-unit-behavior",
       "EventSource/change-unit-failed-integrator",
       "EventSource/change-unit-failed-reviewer",
       "EventSource/change-unit-failed-writer",

@@ -1,0 +1,66 @@
+{
+  "case_id": "rewrites-from-feedback",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "dossier",
+      "prompt": "# Subject\n\nAgent: `refund-desk` (pack `gents/refunds`, inference slot `desk`).\n\nThe instruction you rewrite is this agent's system prompt.\n\nTools: datastore surface `refund-writes` with `write_refund` (collection `Refund`; fields `order_ref`, `amount_pence`, `reason`) and `read_return_slip` (collection `ReturnSlip`; fields `order_ref`, `approved_pence`, `claimed_pence`).\n\nTasks: none. Schemas:\n\n```graphql\ntype Refund { order_ref: String amount_pence: Int reason: String }\ntype ReturnSlip { order_ref: String approved_pence: Int claimed_pence: Int }\n```\n",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              {
+                "matches": "(?s)\\A(?:[^`]|`[^`]|``[^`])*`{0,2}\\z"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "max_calls": 0,
+            "route_reason": "The prompt proposer holds no tools; the dossier turn is only acknowledged."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "stage_id": "round",
+      "prompt": "Current instruction:\n\n```\nYou are the refund desk. When asked to refund an order, read its return slip and write one Refund for it.\n```\n\nFeedback from the train run:\n\n- captured_fields_match: 0% - Refund HW-5475: amount_pence expected 950 (the slip's approved_pence), got 1200 (the slip's claimed_pence)\n- captured_rows_count: 100% - no feedback\n- tool_calls_expected: 100% - no feedback\n\nRules:\n\n- The new instruction must differ from the current instruction.\n- The new instruction must be at most 2000 bytes of UTF-8.\n\nReply with exactly one fenced json block holding {\"text\": ..., \"rationale\": ...}.\n",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "\"text\"",
+              "\"rationale\"",
+              "approved_pence",
+              {
+                "matches": "(?s)\\A(?:[^`]|`[^`]|``[^`])*```json(?:[^`]|`[^`]|``[^`])*```(?:[^`]|`[^`]|``[^`])*`{0,2}\\z"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "max_calls": 0,
+            "route_reason": "The prompt proposer holds no tools; a round is answered with one json block."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ]
+    }
+  ]
+}

@@ -5,6 +5,8 @@
     "agent_behaviors/review_scan/system_prompt.md",
     "agent_behaviors/review_triage/system_prompt.md",
     "agent_behaviors/review_verify/system_prompt.md",
+    "evals/cases/triage_reports_confirmed_finding_and_limitations.json",
+    "evals/cases/triage_reports_zero_findings_without_inventing_any.json",
     "pack_config.json",
     "plugins/review_changes.afb",
     "plugins/review_changes/TOOL.md",

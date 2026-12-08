@@ -40,7 +40,7 @@ DefendingCodeJob
 ```
 
 Every intermediate artifact is a typed DefraDB document correlated by
-`run_id`. Agents never receive `defra_query`: each read tool is bound to one
+`run_id`. Agents never receive the generic `db` query grant: each read tool is bound to one
 collection, a fixed projection, and a runtime-filled `run_id`; each write tool
 is bound to one collection and an explicit field allowlist.
 

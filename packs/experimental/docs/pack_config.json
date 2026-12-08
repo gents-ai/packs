@@ -92,6 +92,37 @@
       ]
     }
   ],
+  "eval_definitions": [
+    {
+      "definition_id": "docs-behavior",
+      "comparability_version": 1,
+      "title": "Document editor: a suggestion is saved against the exact revision read, and never guessed",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "docs_editor"
+        ]
+      },
+      "fixtures": {
+        "documents": [
+          {
+            "collection": "DocsRevision",
+            "document": {
+              "document_id": "handbook",
+              "revision_id": "rev-2",
+              "parent_revision_id": "rev-1",
+              "title": "Onboarding handbook",
+              "content": "# Onboarding\n\nNew hires recieve a laptop on thier first day.\n"
+            }
+          }
+        ]
+      },
+      "cases": [
+        "./evals/cases/suggests_against_read_revision.json",
+        "./evals/cases/asks_when_revision_missing.json"
+      ]
+    }
+  ],
   "tools": [
     {
       "tools_id": "docs-editor-tools",

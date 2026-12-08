@@ -16,6 +16,23 @@
       "tools_id": "eval-author-tools"
     }
   ],
+  "eval_definitions": [
+    {
+      "definition_id": "eval-author-behavior",
+      "comparability_version": 1,
+      "title": "Eval author: questions carry no json block, a draft carries exactly one",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "author"
+        ]
+      },
+      "cases": [
+        "./evals/cases/interview_then_single_draft.json",
+        "./evals/cases/draft_on_demand_notes_assumptions.json"
+      ]
+    }
+  ],
   "tools": [
     {
       "display_name": "Eval author: no tools",

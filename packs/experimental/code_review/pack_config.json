@@ -61,6 +61,23 @@
       "tools_id": "review-triage"
     }
   ],
+  "eval_definitions": [
+    {
+      "definition_id": "code-review-behavior",
+      "comparability_version": 1,
+      "title": "Review triage: the report carries the confirmed findings, every limitation and a merge recommendation, with no tools",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "coordinator"
+        ]
+      },
+      "cases": [
+        "./evals/cases/triage_reports_confirmed_finding_and_limitations.json",
+        "./evals/cases/triage_reports_zero_findings_without_inventing_any.json"
+      ]
+    }
+  ],
   "tools": [
     {
       "display_name": "Recon: pin the git change with read-only git",

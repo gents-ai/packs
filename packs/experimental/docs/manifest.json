@@ -29,6 +29,8 @@
   "assets": [
     "README.md",
     "agent_behaviors/docs_editor/system_prompt.md",
+    "evals/cases/asks_when_revision_missing.json",
+    "evals/cases/suggests_against_read_revision.json",
     "pack_config.json",
     "schemas/docs_revision.graphql",
     "schemas/docs_suggestion.graphql",

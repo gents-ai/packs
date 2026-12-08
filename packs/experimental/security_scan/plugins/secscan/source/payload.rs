@@ -24,7 +24,9 @@ pub struct ScanOutput {
 
 /// Minimum (best) tier among a file's matches. The scanners never emit a
 /// file without matches; one would sort last rather than abort the scan.
-fn best_tier(file: &FileCandidates) -> NoiseTier {
+///
+/// Lean: `Packs.SecurityScan.bestTier`.
+pub(crate) fn best_tier(file: &FileCandidates) -> NoiseTier {
     file.matches
         .iter()
         .map(|m| m.tier)
@@ -51,6 +53,27 @@ fn write_full_block(out: &mut String, file: &FileCandidates) {
 
 fn write_inventory_line(out: &mut String, file: &FileCandidates) {
     let _ = writeln!(out, "{} (slugs: {})", file.path, slug_list(file));
+}
+
+/// What the payload holds for one file: its matched lines, or its path and
+/// slugs only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Placement {
+    Full,
+    Inventory,
+}
+
+/// Where the next file in ranked order goes. `overflowed`: an earlier file
+/// was demoted, which demotes every later one. `fits`: the payload with this
+/// file's evidence stays within the cap.
+///
+/// Lean: `Packs.SecurityScan.placement`.
+pub(crate) fn placement(overflowed: bool, fits: bool) -> Placement {
+    if !overflowed && fits {
+        Placement::Full
+    } else {
+        Placement::Inventory
+    }
 }
 
 pub fn format_payload(files: &[FileCandidates], max_chars: usize) -> ScanOutput {
@@ -111,23 +134,23 @@ pub fn format_payload(files: &[FileCandidates], max_chars: usize) -> ScanOutput 
     let mut in_overflow = false;
 
     for file in &sorted_files {
-        if in_overflow {
-            // Already demoted; every remaining file is inventory-only.
-            write_inventory_line(&mut payload, file);
-            overflow_count += 1;
-            continue;
-        }
-
-        let mut candidate_block = String::new();
-        write_full_block(&mut candidate_block, file);
-
-        if payload.len() + candidate_block.len() > max_chars {
-            // Demote this file and all remaining files to inventory lines.
-            in_overflow = true;
-            write_inventory_line(&mut payload, file);
-            overflow_count += 1;
-        } else {
-            payload.push_str(&candidate_block);
+        // Evidence is rendered only while it can still be kept.
+        let block = (!in_overflow).then(|| {
+            let mut block = String::new();
+            write_full_block(&mut block, file);
+            block
+        });
+        let fits = block
+            .as_ref()
+            .is_some_and(|block| payload.len() + block.len() <= max_chars);
+        match (placement(in_overflow, fits), block) {
+            (Placement::Full, Some(block)) => payload.push_str(&block),
+            _ => {
+                // This file and every remaining one are inventory lines.
+                in_overflow = true;
+                write_inventory_line(&mut payload, file);
+                overflow_count += 1;
+            }
         }
     }
 

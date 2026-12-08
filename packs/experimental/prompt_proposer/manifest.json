@@ -2,6 +2,8 @@
   "assets": [
     "README.md",
     "agent_behaviors/prompt_proposer/system_prompt.md",
+    "evals/cases/keeps_template_variables.json",
+    "evals/cases/rewrites_from_feedback.json",
     "pack_config.json",
     "tests/install.json"
   ],

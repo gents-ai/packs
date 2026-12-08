@@ -51,6 +51,7 @@ fn transient(error: impl Into<String>) -> Failure {
     }
 }
 
+/// Lean: `Packs.D3Decision.round`.
 fn run(input: &Value) -> Result<Value, Failure> {
     let input = input
         .as_object()
@@ -101,6 +102,7 @@ fn run(input: &Value) -> Result<Value, Failure> {
     }]}}))
 }
 
+/// Lean: `Packs.D3Decision.route`.
 fn server(value: Option<&Value>) -> Result<(&'static str, &'static str), Failure> {
     let name = match value {
         None | Some(Value::Null) => DEFAULT_SERVER,
@@ -125,6 +127,7 @@ fn questions(value: Option<&Value>) -> Result<&Map<String, Value>, Failure> {
     Ok(questions)
 }
 
+/// Lean: `Packs.D3Decision.questionAccepted`.
 fn check_question(question: &Value) -> Result<(), String> {
     let question = question.as_object().ok_or("must be an object")?;
     if let Some(field) = question
@@ -204,6 +207,7 @@ fn answer(server: &str, questions: &Map<String, Value>, results: &Value) -> Resu
     }))
 }
 
+/// Lean: `Packs.D3Decision.answerFits`.
 fn answer_fits(asked: &str, answer: &Value) -> bool {
     let number = |key: &str| {
         answer
@@ -224,6 +228,8 @@ fn answer_fits(asked: &str, answer: &Value) -> bool {
 /// queues the rest, so a timeout means it is busy or stalled; a server that is
 /// off the network times out too, and the host's message does not tell these
 /// apart.
+///
+/// Lean: `Packs.D3Decision.hostErrorRetryable`.
 fn host_error(server: &str, error: &str) -> Failure {
     if error.contains("timed out") {
         transient(format!(
@@ -246,6 +252,7 @@ fn host_error(server: &str, error: &str) -> Failure {
     }
 }
 
+/// Lean: `Packs.D3Decision.refusalClass`, `Packs.D3Decision.refusalRetryable`.
 fn refusal(server: &str, status: u64, body: &str) -> Failure {
     let detail = detail(body);
     match status {
@@ -291,6 +298,9 @@ fn main() -> std::io::Result<()> {
     std::io::stdout().write_all(output.to_string().as_bytes())
 }
 
+#[cfg(test)]
+#[path = "conformance.rs"]
+mod conformance;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

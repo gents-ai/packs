@@ -721,6 +721,22 @@
       ]
     }
   ],
+  "eval_definitions": [
+    {
+      "definition_id": "change-unit-behavior",
+      "comparability_version": 1,
+      "title": "Change unit: a rejected closure ends in exactly one rejected result that summarizes the review",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "integrator"
+        ]
+      },
+      "cases": [
+        "./evals/cases/rejected_closure_records_one_result.json"
+      ]
+    }
+  ],
   "event_sources": [
     {
       "correlation_field": "work_unit_id",

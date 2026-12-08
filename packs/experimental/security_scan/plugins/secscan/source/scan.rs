@@ -12,8 +12,8 @@
 //!
 //! A `RegexSet` prefilter (one combined pass deciding which of the ~14
 //! patterns can possibly match, before running `find_iter` only for those)
-//! was tried first and measured slower, not faster: on `/home/vcq/projects/gents`
-//! it ran 2-2.7x slower than the original CLI's own naive per-pattern loop,
+//! was tried first and measured slower, not faster: on the gents
+//! repository it ran 2-2.7x slower than the original CLI's own naive per-pattern loop,
 //! because the `RegexSet` meta-engine's combined automaton for this
 //! particular pattern mix (several bounded repetitions, case-insensitive
 //! alternations) loses the cheap literal prefilter each pattern gets when
@@ -55,7 +55,7 @@ pub(crate) struct FileCandidates {
 /// byte offsets `find_iter` returns are never used to slice `content`
 /// directly (only newline-derived offsets are, and a `\n` byte is always a
 /// valid char boundary) - matching stays correct for the ASCII-only tokens
-/// these patterns target. vertexia: on genuinely non-ASCII content near a
+/// these patterns target. Caveat: on genuinely non-ASCII content near a
 /// bounded quantifier (`{0,200}` etc.) a handful of multi-byte characters
 /// could count differently against that bound than the Unicode-aware string
 /// API would; verified byte-identical against the string-API port on a real
@@ -81,7 +81,10 @@ pub(crate) fn compile_patterns() -> Result<Patterns, String> {
     Ok(compiled)
 }
 
-fn admits_extension(matcher: &Matcher, extension: Option<&str>) -> bool {
+/// Whether a matcher runs on a file with this extension.
+///
+/// Lean: `Packs.SecurityScan.admitsExtension`.
+pub(crate) fn admits_extension(matcher: &Matcher, extension: Option<&str>) -> bool {
     matcher.extensions.is_empty()
         || matches!(extension, Some(ext) if matcher.extensions.contains(&ext))
 }
@@ -163,11 +166,13 @@ pub(crate) fn match_content(patterns: &Patterns, content: &str, path: &str) -> V
     matches
 }
 
-const MAX_FILE_BYTES: u64 = 1024 * 1024;
+pub(crate) const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 /// Scan explicit file contents supplied by the caller, never touching the
 /// filesystem. Same core (`match_content`), same candidate semantics
 /// (size cap, sort by path) as [`scan_root`].
+///
+/// Lean: `Packs.SecurityScan.fileReported`.
 pub(crate) fn scan_files(patterns: &Patterns, files: Vec<(String, String)>) -> Vec<FileCandidates> {
     let mut out = Vec::new();
     for (path, content) in files {
