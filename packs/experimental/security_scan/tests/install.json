@@ -14,6 +14,7 @@
       "DatastoreToolSurface/scan-plan-writes",
       "DatastoreToolSurface/scan-report-io",
       "DatastoreToolSurface/scan-revalidate-io",
+      "EvalDefinition/security-scan-behavior",
       "EventSource/scan-investigate",
       "EventSource/scan-plan",
       "EventSource/scan-report",

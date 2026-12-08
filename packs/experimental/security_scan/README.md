@@ -65,10 +65,10 @@ Per stage, from the Tools documents in `pack_config.json`:
   allowed. Writes only through `scan-investigate-writes`.
 - **scan-revalidate** (`scan-revalidate-tools`): read-only file tools,
   native `lsp`, and unrestricted bash rooted at the scan root with network
-  disabled; no `defra_query`. Reads and writes only through
+  disabled; no generic `db` query grant. Reads and writes only through
   `scan-revalidate-io`.
 - **scan-report** (`scan-report-tools`): no host files, no bash, no
-  network, no `defra_query`. Reads and writes only through
+  network, no generic `db` query grant. Reads and writes only through
   `scan-report-io`.
 - **secscan** (the pre-scan plugin, `plugins/secscan`): declares no standing
   authority. It declares `bind_dir` (`root`), so the scenario's `prepare`
@@ -160,7 +160,7 @@ None recorded yet.
 Trigger edges still deliver their local payload through prompt template
 injection (`{{ doc.* }}`, `{{ group.docs }}` for the sentinel barrier).
 But typed finding and verdict **rows** are read with single-collection
-surface query tools - not the generic `defra_query` console, and not JSON
+surface query tools - not the generic `db` `query` console, and not JSON
 copies stuffed into sentinels. `scan-revalidate` gets `query_candidate_finding`
 (bound to `CandidateFinding`); `scan-report` gets `query_finding_verdict`
 (bound to `FindingVerdict`). Each is bound to exactly the collection that
@@ -246,10 +246,10 @@ tells investigators to treat violations as real findings.
   context, git history - "was this fixed?"), and writes one
   `FindingVerdict` per candidate plus one `RevalidationSummary` whose
   `confirmed_count` + `refuted_count` balance the candidate set. No
-  `defra_query`, no network.
+  generic `db` query grant, no network.
 - **scan-report** loads every verdict with `query_finding_verdict` and
   publishes one `Finding` row per confirmed verdict plus exactly one
-  `ScanReport`. No shell, no file tools, no network, no `defra_query`.
+  `ScanReport`. No shell, no file tools, no network, no generic `db` query grant.
 
 ## Run it
 

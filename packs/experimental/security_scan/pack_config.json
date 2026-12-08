@@ -442,6 +442,23 @@
       "surface_id": "scan-revalidate-io"
     }
   ],
+  "eval_definitions": [
+    {
+      "definition_id": "security-scan-behavior",
+      "comparability_version": 1,
+      "title": "Security scan coordinator stages: the planner writes a closed batch set, the reporter publishes only confirmed verdicts",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "coordinator"
+        ]
+      },
+      "cases": [
+        "./evals/cases/plan_writes_closed_batch_set.json",
+        "./evals/cases/report_publishes_only_confirmed.json"
+      ]
+    }
+  ],
   "event_sources": [
     {
       "correlation_field": "run_id",

@@ -16,6 +16,23 @@
       "tools_id": "prompt-proposer-tools"
     }
   ],
+  "eval_definitions": [
+    {
+      "definition_id": "prompt-proposer-behavior",
+      "comparability_version": 1,
+      "title": "Prompt proposer: one json candidate per round, grounded in the feedback and the template's variables",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "proposer"
+        ]
+      },
+      "cases": [
+        "./evals/cases/rewrites_from_feedback.json",
+        "./evals/cases/keeps_template_variables.json"
+      ]
+    }
+  ],
   "tools": [
     {
       "display_name": "Prompt proposer: no tools",

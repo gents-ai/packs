@@ -5,6 +5,7 @@
       "AgentContext/docs-editor-context",
       "DatastoreToolSurface/docs-editor",
       "DatastoreToolSurface/docs-reviewer",
+      "EvalDefinition/docs-behavior",
       "Page/docs",
       "Tools/docs-editor-tools"
     ],

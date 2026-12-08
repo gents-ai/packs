@@ -8,6 +8,7 @@
     "agent_behaviors/change_unit_rejected/system_prompt.md",
     "agent_behaviors/change_unit_reviewer/system_prompt.md",
     "agent_behaviors/change_unit_writer/system_prompt.md",
+    "evals/cases/rejected_closure_records_one_result.json",
     "schemas/change_unit_closure.graphql",
     "schemas/change_unit_implementation.graphql",
     "schemas/change_unit_result.graphql",

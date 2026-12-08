@@ -3,6 +3,7 @@
     "documents": [
       "Agent/eval-author",
       "AgentContext/eval-author-context",
+      "EvalDefinition/eval-author-behavior",
       "Tools/eval-author-tools"
     ],
     "slots": [

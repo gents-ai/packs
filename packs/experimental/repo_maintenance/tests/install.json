@@ -26,6 +26,7 @@
       "DatastoreToolSurface/maintenance-scan-writes",
       "DatastoreToolSurface/maintenance-triage-writes",
       "DatastoreToolSurface/maintenance-verify-writes",
+      "EvalDefinition/repo-maintenance-behavior",
       "EventSource/maintenance-execute",
       "EventSource/maintenance-execute-skip",
       "EventSource/maintenance-execute-workspace",

@@ -9,6 +9,7 @@
     "agent_behaviors/maintenance_scan/system_prompt.md",
     "agent_behaviors/maintenance_triage/system_prompt.md",
     "agent_behaviors/maintenance_verify/system_prompt.md",
+    "evals/cases/zero_finding_sentinel_closes_skipped.json",
     "experiment.json",
     "pack_config.json",
     "schemas/maintenance_area.graphql",

@@ -9,6 +9,8 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::Value;
 
+#[cfg(test)]
+mod conformance;
 mod matchers;
 mod payload;
 mod scan;
@@ -102,6 +104,7 @@ fn run(input: &str) -> Result<PluginOutput, String> {
         None => DEFAULT_MAX_PAYLOAD_CHARS,
     };
 
+    // Lean: `Packs.SecurityScan.inputMode`.
     let has_root = obj.contains_key("root");
     let has_files = obj.contains_key("files");
     if has_root == has_files {

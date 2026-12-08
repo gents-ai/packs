@@ -3,7 +3,8 @@
 Four-stage code review personas (recon, scan, verify, triage) and the
 `review_changes` job plugin that drives them, installed as agent targets.
 
-The pack is a `documents` pack. It ships one Rust plugin
+The pack ships configuration documents (`pack_config.json`; the manifest
+carries no `kind`) and one Rust plugin
 (`plugins/review_changes`, built to `plugins/review_changes.afb`), four
 personas and one agent target per persona (`code-review-recon`,
 `code-review-scan`, `code-review-verify`, `code-review-triage`). The plugin
@@ -167,7 +168,7 @@ canonical protocol; other packs copy or link it.
 
 ## Upgrading from 1.x
 
-2.0.0 changes the pack kind from graph to documents, so upgrade with
+2.0.0 replaces the 1.x graph pack with configuration documents and a plugin, so upgrade with
 `gents config pack remove gents/code_review` and then `gents config pack install`, not
 `pack update`. The old `CodeReview*` collections stay dormant: `pack remove`
 reports them `retained` and nothing reads them. There is no wipe and no

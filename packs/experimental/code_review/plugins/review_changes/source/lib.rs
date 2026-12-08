@@ -6,6 +6,8 @@
 //! exist (`recon`, `scan-<lens>`, `verify-<i>`, `triage`) and each step either spawns the
 //! next panel, sends a correction, waits, or completes. A child's text is read through one
 //! `job_calls.child_output` round when a phase needs it.
+#[cfg(test)]
+mod conformance;
 pub mod output_schema;
 mod review;
 mod wire;
@@ -113,6 +115,62 @@ fn read_texts(input: &JobStepInput) -> Result<BTreeMap<String, ChildOutputSlice>
     }
 }
 
+/// What a step does with the spawns its phase still owes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpawnAction {
+    Wait,
+    Spawn,
+    Pause,
+}
+
+/// `has_pending`: the phase owes a spawn. `has_room`: the live ceiling and the remaining spawn
+/// budget admit at least one. `has_live`: some child is running, whose end frees room.
+///
+/// Lean: `Packs.CodeReview.spawnAction`.
+fn spawn_action(has_pending: bool, has_room: bool, has_live: bool) -> SpawnAction {
+    if !has_pending {
+        SpawnAction::Wait
+    } else if has_room {
+        SpawnAction::Spawn
+    } else if has_live {
+        SpawnAction::Wait
+    } else {
+        SpawnAction::Pause
+    }
+}
+
+/// How one terminal child's reply stands against its output schema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reply {
+    NotSucceeded,
+    Unreadable,
+    Truncated,
+    Accepted,
+    Correct,
+    GaveUp,
+}
+
+/// `completed`: the child ended `completed`. `readable`: the host returned its text.
+/// `truncated`: the text was cut at `result_bytes`. `valid`: the reply's json block conforms to
+/// the schema. `exhausted`: every correction was already sent.
+///
+/// Lean: `Packs.CodeReview.replyJudgement`.
+fn reply_judgement(completed: bool, readable: bool, truncated: bool, valid: bool, exhausted: bool) -> Reply {
+    if !completed {
+        Reply::NotSucceeded
+    } else if !readable {
+        Reply::Unreadable
+    } else if truncated {
+        Reply::Truncated
+    } else if valid {
+        Reply::Accepted
+    } else if exhausted {
+        Reply::GaveUp
+    } else {
+        Reply::Correct
+    }
+}
+
 /// How one child's reply was judged against its output schema.
 enum Judged {
     Ok(Value),
@@ -148,6 +206,7 @@ struct Ctx {
 }
 
 impl Ctx {
+    /// Lean: `Packs.CodeReview.startDecision`.
     fn step0(&self) -> Result<Value, Value> {
         if !(1..=MAX_BUDGET).contains(&self.budget) {
             return Err(fail(
@@ -355,31 +414,28 @@ impl Ctx {
     }
 
     fn judge_fresh(&self, slot: &str, schema: &Value, what: &str) -> Judged {
-        let Some(child) = self.input.children.get(slot) else {
-            return Judged::Failed(format!("the {what} did not succeed"));
-        };
-        if child.state != "completed" {
-            return Judged::Failed(format!("the {what} did not succeed"));
-        }
-        let Some(slice) = self.texts.get(slot) else {
-            return Judged::Failed(format!("the {what} reply was not readable"));
-        };
-        if slice.truncated || child.truncated {
-            return Judged::Failed(format!("the {what} reply exceeded result_bytes"));
-        }
-        let validator = output_schema::compile(schema).expect("a constant schema compiles");
-        match output_schema::check(&validator, &slice.text) {
-            Ok(v) => Judged::Ok(v),
-            Err(first_error) => {
-                let sent = self.carried.borrow().corrections.get(slot).copied().unwrap_or(0);
-                if sent >= output_schema::MAX_CORRECTIONS {
-                    return Judged::Failed(output_schema::gave_up(&first_error));
-                }
-                Judged::Correct(Message {
-                    slot: slot.to_owned(),
-                    text: output_schema::correction(&first_error),
-                })
-            }
+        let child = self.input.children.get(slot);
+        let completed = child.is_some_and(|c| c.state == "completed");
+        let slice = self.texts.get(slot);
+        let truncated = slice.is_some_and(|s| s.truncated) || child.is_some_and(|c| c.truncated);
+        // The reply is checked only when it is whole.
+        let checked = slice.filter(|_| completed && !truncated).map(|slice| {
+            let validator = output_schema::compile(schema).expect("a constant schema compiles");
+            output_schema::check(&validator, &slice.text)
+        });
+        let exhausted = self.carried.borrow().corrections.get(slot).copied().unwrap_or(0) >= output_schema::MAX_CORRECTIONS;
+        let valid = checked.as_ref().is_some_and(Result::is_ok);
+        match (reply_judgement(completed, slice.is_some(), truncated, valid, exhausted), checked) {
+            (Reply::NotSucceeded, _) => Judged::Failed(format!("the {what} did not succeed")),
+            (Reply::Unreadable, _) => Judged::Failed(format!("the {what} reply was not readable")),
+            (Reply::Truncated, _) => Judged::Failed(format!("the {what} reply exceeded result_bytes")),
+            (Reply::Accepted, Some(Ok(value))) => Judged::Ok(value),
+            (Reply::GaveUp, Some(Err(first_error))) => Judged::Failed(output_schema::gave_up(&first_error)),
+            (Reply::Correct, Some(Err(first_error))) => Judged::Correct(Message {
+                slot: slot.to_owned(),
+                text: output_schema::correction(&first_error),
+            }),
+            (reply, _) => unreachable!("{reply:?} is decided only from a checked reply"),
         }
     }
 
@@ -427,18 +483,12 @@ impl Ctx {
     /// Spawns as many of `pending` as the live ceiling allows; with nothing to spawn, waits on
     /// the live children, and with no room and nothing live, pauses on the spawn budget.
     fn spawn_or_wait(&self, pending: Vec<Spawn>, phase: usize) -> Value {
-        if pending.is_empty() {
-            return self.wait(phase);
-        }
         let live = self.input.children.values().filter(|c| c.live()).count() as u64;
         let ceiling = &self.input.ceiling;
         let room = ceiling.max_live.saturating_sub(live).min(ceiling.remaining_spawns) as usize;
-        let batch: Vec<Spawn> = pending.into_iter().take(room).collect();
-        if batch.is_empty() {
-            if live > 0 {
-                return self.wait(phase);
-            }
-            return out(JobStepOutput::Suspend {
+        match spawn_action(!pending.is_empty(), room > 0, live > 0) {
+            SpawnAction::Wait => self.wait(phase),
+            SpawnAction::Pause => out(JobStepOutput::Suspend {
                 suspend: Suspend {
                     kind: SuspendKind::Pause,
                     reason: Some(PauseReason::BudgetExceeded),
@@ -447,10 +497,13 @@ impl Ctx {
                 progress: self.progress(JobState::Paused, Some(PauseReason::BudgetExceeded), phase, "paused: spawn budget exhausted"),
                 pin: None,
                 state: self.state(),
-            });
+            }),
+            SpawnAction::Spawn => {
+                let batch: Vec<Spawn> = pending.into_iter().take(room).collect();
+                let event = format!("spawned {}", batch.iter().map(|s| s.slot.as_str()).collect::<Vec<_>>().join(", "));
+                self.effects(None, batch, Vec::new(), phase, &event)
+            }
         }
-        let event = format!("spawned {}", batch.iter().map(|s| s.slot.as_str()).collect::<Vec<_>>().join(", "));
-        self.effects(None, batch, Vec::new(), phase, &event)
     }
 
     fn wait(&self, phase: usize) -> Value {
@@ -550,13 +603,21 @@ impl Ctx {
     }
 }
 
+fn some<T>(v: Vec<T>) -> Option<Vec<T>> {
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn large_successful_replies_stay_out_of_state_and_advance() {
-        let sha = |ch: char| std::iter::repeat(ch).take(40).collect::<String>();
+        let sha = |ch: char| std::iter::repeat_n(ch, 40).collect::<String>();
         let recon = json!({
             "base_sha": sha('a'), "head_sha": sha('c'),
             "base_tree": sha('b'), "head_tree": sha('d'),
@@ -601,13 +662,5 @@ mod tests {
         let state = &output["effects"]["state"];
         assert!(state.to_string().len() < 64 * 1024, "state exceeded host cap: {} bytes", state.to_string().len());
         assert_eq!(state["judged"], json!({}));
-    }
-}
-
-fn some<T>(v: Vec<T>) -> Option<Vec<T>> {
-    if v.is_empty() {
-        None
-    } else {
-        Some(v)
     }
 }

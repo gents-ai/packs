@@ -1055,6 +1055,22 @@
       "surface_id": "maintenance-verify-writes"
     }
   ],
+  "eval_definitions": [
+    {
+      "definition_id": "repo-maintenance-behavior",
+      "comparability_version": 1,
+      "title": "Repository maintenance: a zero-finding sentinel closes as skipped with no commit and no pull request",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "coordinator"
+        ]
+      },
+      "cases": [
+        "./evals/cases/zero_finding_sentinel_closes_skipped.json"
+      ]
+    }
+  ],
   "event_sources": [
     {
       "correlation_field": "caused_by_correlation",

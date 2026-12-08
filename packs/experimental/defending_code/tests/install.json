@@ -51,6 +51,7 @@
       "DatastoreToolSurface/defend-triage-io",
       "DatastoreToolSurface/defend-verification-plan-io",
       "DatastoreToolSurface/defend-verifier-io",
+      "EvalDefinition/defending-code-behavior",
       "EventSource/defend-cluster",
       "EventSource/defend-contract-review",
       "EventSource/defend-patch",

@@ -2,6 +2,8 @@
   "assets": [
     "README.md",
     "agent_behaviors/eval_author/system_prompt.md",
+    "evals/cases/draft_on_demand_notes_assumptions.json",
+    "evals/cases/interview_then_single_draft.json",
     "pack_config.json",
     "tests/contract.json",
     "tests/contract_flags.json",
