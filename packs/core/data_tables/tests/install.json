@@ -1,0 +1,9 @@
+{
+  "install": {
+    "documents": [],
+    "plugins": [
+      "data_tables"
+    ],
+    "slots": []
+  }
+}

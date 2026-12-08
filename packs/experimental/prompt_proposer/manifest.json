@@ -1,0 +1,29 @@
+{
+  "assets": [
+    "README.md",
+    "agent_behaviors/prompt_proposer/system_prompt.md",
+    "pack_config.json",
+    "tests/install.json"
+  ],
+  "authors": [
+    "gents-ai contributors"
+  ],
+  "config": "pack_config.json",
+  "description": "The prompt proposer: rewrites one agent's system instruction from a training run's feedback. Installed by gents utils optimization run --proposer agent:prompt_proposer.",
+  "inference_slots": [
+    {
+      "agents": [
+        "prompt-proposer"
+      ],
+      "description": "Runs the prompt proposer.",
+      "name": "proposer"
+    }
+  ],
+  "manifest_version": 1,
+  "name": "prompt_proposer",
+  "namespace": "gents",
+  "tags": [
+    "optimization"
+  ],
+  "version": "1.0.2"
+}

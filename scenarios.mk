@@ -4,7 +4,11 @@
 #   make defend DEFENDING_ROOT=<repo>
 #   make scan SCAN_ROOT=<repo>
 #   make defend-page GENTS_ROOT=<gents checkout>
-# Runs land under packs/gents/<pack>/runs/<job-id>/.
+# Runs land under packs/<tier>/<pack>/runs/<job-id>/.
+
+# The directory of a pack by name, in whichever tier holds it: packs/core/<pack>
+# or packs/experimental/<pack>. Empty when neither does.
+pack_dir = $(patsubst %/manifest.json,%,$(firstword $(wildcard $(CURDIR)/packs/core/$(1)/manifest.json $(CURDIR)/packs/experimental/$(1)/manifest.json)))
 
 MAINTENANCE_ROOT ?=
 MAINTENANCE_BRANCH ?=
@@ -79,12 +83,12 @@ maintain:
 	if test -z "$$maintenance_branch"; then maintenance_branch="agent/$$maintenance_job_id"; fi; \
 	maintenance_dep="$$(mktemp -d)" || exit 2; \
 	trap 'rm -rf "$$maintenance_dep"' EXIT; \
-	"$(GENTS)" config pack build "$(CURDIR)/packs/gents/code_review" --out "$$maintenance_dep/code_review.pack" >/dev/null || exit 2; \
+	"$(GENTS)" config pack build "$(call pack_dir,code_review)" --out "$$maintenance_dep/code_review.pack" >/dev/null || exit 2; \
 	GENTS_MAINTENANCE_ROOT="$(abspath $(MAINTENANCE_ROOT))" \
 	GENTS_MAINTENANCE_BRANCH="$$maintenance_branch" \
 	GENTS_MAINTENANCE_HEAD_REF="$(MAINTENANCE_HEAD)" \
 	GENTS_MAINTENANCE_PR_BASE="$(MAINTENANCE_PR_BASE)" \
-	GENTS_MAINTENANCE_ORCHESTRATOR_HOME="$(CURDIR)/packs/gents/repo_maintenance/runs/$$maintenance_job_id/home" \
+	GENTS_MAINTENANCE_ORCHESTRATOR_HOME="$(call pack_dir,repo_maintenance)/runs/$$maintenance_job_id/home" \
 	GENTS_MAINTENANCE_ORCHESTRATOR_GRAPHQL="http://127.0.0.1:$(MAINTENANCE_PORT)/api/v0/graphql" \
 	GENTS_MAINTENANCE_PROMPT="$(MAINTENANCE_PROMPT)" \
 	GENTS_MAINTENANCE_AREA_COUNT="$(MAINTENANCE_AREAS)" \
@@ -103,7 +107,7 @@ maintain:
 	GENTS_MAINTENANCE_STREAM_BATCH_MS="$(MAINTENANCE_STREAM_BATCH_MS)" \
 	GENTS_MAINTENANCE_RETRY_MAX_TRANSPORT="$(MAINTENANCE_RETRY_MAX_TRANSPORT)" \
 	GENTS_MAINTENANCE_RETRY_MAX_RESAMPLE="$(MAINTENANCE_RETRY_MAX_RESAMPLE)" \
-	"$(GENTS)" config pack scenario run "$(CURDIR)/packs/gents/repo_maintenance" \
+	"$(GENTS)" config pack scenario run "$(call pack_dir,repo_maintenance)" \
 		--with-pack "$$maintenance_dep/code_review.pack" \
 		--http-port "$(MAINTENANCE_PORT)" \
 		--job-id "$$maintenance_job_id" \
@@ -139,7 +143,7 @@ defend:
 	GENTS_DEFENDING_STREAM_BATCH_MS="$(DEFENDING_STREAM_BATCH_MS)" \
 	GENTS_DEFENDING_RETRY_MAX_TRANSPORT="$(DEFENDING_RETRY_MAX_TRANSPORT)" \
 	GENTS_DEFENDING_RETRY_MAX_RESAMPLE="$(DEFENDING_RETRY_MAX_RESAMPLE)" \
-	"$(GENTS)" config pack scenario run "$(CURDIR)/packs/gents/defending_code" \
+	"$(GENTS)" config pack scenario run "$(call pack_dir,defending_code)" \
 		--http-port "$(DEFENDING_PORT)" \
 		--job-id "$$defending_job_id" \
 		$(if $(DEFENDING_KEEP_HOME),--keep-home,)
@@ -150,7 +154,7 @@ scan:
 	@scan_job_id="$(SCAN_JOB_ID)"; \
 	if test -z "$$scan_job_id"; then scan_job_id="scan-$$(date -u +%Y%m%dT%H%M%SZ)-$$$$"; fi; \
 	GENTS_SCAN_ROOT="$$(cd "$(SCAN_ROOT)" && pwd -P)" \
-	"$(GENTS)" config pack scenario run "$(CURDIR)/packs/gents/security_scan" \
+	"$(GENTS)" config pack scenario run "$(call pack_dir,security_scan)" \
 		--http-port "$(SCAN_PORT)" \
 		--job-id "$$scan_job_id" \
 		$(if $(SCAN_KEEP_HOME),--keep-home,)
@@ -173,7 +177,7 @@ defend-page:
 LIVE_PACK ?=
 LIVE_ENDPOINT ?= http://workstation-1:8000/v1
 LIVE_MODEL ?= GLM-5.3-Flash-NVFP4
-LIVE_PACK_DIR ?= $(CURDIR)/packs/gents/$(LIVE_PACK)
+LIVE_PACK_DIR ?= $(call pack_dir,$(LIVE_PACK))
 LIVE_PORT ?= 19198
 LIVE_JOB_ID ?=
 LIVE_KEEP_HOME ?=
@@ -184,6 +188,7 @@ LIVE_SCENARIO = $(CURDIR)/scenarios/$(LIVE_PACK)_live
 live:
 	@test -n "$(LIVE_PACK)" || { echo "set LIVE_PACK to one of: $(patsubst %_live,%,$(notdir $(wildcard scenarios/*_live)))" >&2; exit 2; }
 	@test -f "$(LIVE_SCENARIO)/experiment.json" || { echo "no live scenario for $(LIVE_PACK) (scenarios/$(LIVE_PACK)_live)" >&2; exit 2; }
+	@test -n "$(LIVE_PACK_DIR)" || { echo "no pack $(LIVE_PACK) under packs/core or packs/experimental; set LIVE_PACK_DIR" >&2; exit 2; }
 	@test -f "$(LIVE_PACK_DIR)/manifest.json" || { echo "LIVE_PACK_DIR has no manifest.json: $(LIVE_PACK_DIR)" >&2; exit 2; }
 	@curl --fail --silent --show-error --max-time 10 "$(LIVE_ENDPOINT)/models" | python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in [row.get("id") for row in json.load(sys.stdin).get("data", [])] else 1)' "$(LIVE_MODEL)" || { echo "GLM preflight: $(LIVE_ENDPOINT)/models is unreachable or does not advertise $(LIVE_MODEL)" >&2; exit 2; }
 	@live_job_id="$(LIVE_JOB_ID)"; \

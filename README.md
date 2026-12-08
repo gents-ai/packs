@@ -1,7 +1,17 @@
 # Gents packs
 
 The official Gents packs. Every pack here publishes under the `gents`
-namespace and lives at `packs/gents/<name>/`, with its tests inside it.
+namespace, with its tests inside it, and lives in one of two tiers:
+
+- `packs/core/<name>/`: the general packs most homes install (web research,
+  scripting, workflows, charts, tables, documents and images);
+- `packs/experimental/<name>/`: packs for one workflow or still settling.
+
+The tier is where a pack lives in this repository, not part of its
+coordinate: `packs/core/web` and `packs/experimental/docs` publish as
+`gents/web` and `gents/docs`. A core pack depends only on core packs.
+[`proofs/`](#proofs) holds the Lean 4 models and TLA+ specs of what the packs
+rely on.
 
 A pack distributes behaviors, tasks, datastore tools, schemas, prompts and
 supporting assets. It may contain a workflow (a job plugin), a document-driven
@@ -12,10 +22,10 @@ gents config pack list
 gents config pack show code_review
 gents config pack install code_review --home <initialized-home>
 gents config pack wire gents/review_changes --agent <agent> --targets-from gents/code_review --home <home>
-gents config pack install mailbox --home <home>
-gents config pack remove mailbox --home <home>
-gents config pack prune mailbox
-gents config pack scenario run pipeline --http-port 19191 --keep-home
+gents config pack install charts --home <home>
+gents config pack remove charts --home <home>
+gents config pack prune charts
+gents config pack scenario run security_scan --http-port 19191 --keep-home
 ```
 
 ## What a pack is made of
@@ -33,7 +43,6 @@ of the pack, and the pack's digest is computed over exactly what it declares.
   "description": "What this pack is for",
   "authors": ["you"],
   "tags": ["plugins"],
-  "kind": "plugins",
   "assets": ["README.md", "plugins/format_check.afb"],
   "plugins": [
     {
@@ -60,9 +69,14 @@ refused, naming both packs, and only that pack's own reinstall or update
 replaces its record. `gents config pack remove` releases only what its own
 coordinate owns.
 
-`kind` is `documents`, `assets`, or `plugins`. A `plugins` pack
-installs no documents of its own: it exists to ship capabilities. Its plugins
-land in the same store `gents config pack plugin install` uses, one store per home, so
+A manifest has no `kind`: what a pack installs is what it declares. `config`
+names the `pack_config.json` whose documents it installs, `plugins` the
+capabilities it ships, and a pack with neither materializes its assets alone.
+A desktop page is a document like any other: an entry of `pages` in
+`pack_config.json` (`page_id`, `display_name`, `module`, `css`, `data`),
+installed as a `Page`; a manifest has no `ux` list. A pack with plugins and no
+`config` installs no documents of its own: it exists to ship capabilities. Its
+plugins land in the same store `gents config pack plugin install` uses, one store per home, so
 they are callable by name whichever pack put them there and one pack can
 build on another's capabilities instead of vendoring a copy.
 
@@ -135,17 +149,17 @@ gents config pack plugin run acme/format_check --input '{"path":"src"}'
 gents config pack plugin remove acme/format_check
 ```
 
-Installing a pack of any kind installs the plugins it declares into the same
+Installing any pack installs the plugins it declares into the same
 store `gents config pack plugin install` uses, so a plugin that arrived inside a pack is
-runnable by name exactly like one installed alone. `documents` packs
-install their plugins the same way `assets` and `plugins` packs do, before
-writing their own documents. If that later write fails, the
+runnable by name exactly like one installed alone. A pack with a `config`
+installs its plugins the same way a pack without one does, before
+writing its own documents. If that later write fails, the
 plugin records this install just wrote are restored to what they were
 before it, so the pack install is all-or-nothing from the operator's view.
 
 A built pack is one `.pack` file: a gzip-compressed tar any archive tool can
 list. Its first entry, `pack.json`, states the format version, the pack digest,
-coordinate, version and kind; then come `manifest.json` and every asset the
+coordinate and version; then come `manifest.json` and every asset the
 manifest declares, including each plugin's compiled `.afb`, in the order the
 digest is computed over. A pack is named by its digest, `sha256:<hex>`, and a
 home keeps the packs it has seen under `packs/store/sha256/`. A path is local
@@ -166,9 +180,8 @@ before it is opened.
 
 ## Installation and execution
 
-The six Engineer core packs (`pack_builder`, `web`, `dynamic_workflows`, `charts`,
-`data_tables`, `script`) live in [`gents-ai/gents` (`core-packs/`)](https://github.com/gents-ai/gents/tree/main/core-packs)
-and ship inside the `gents` binary, versioned with the runtime. Every other pack
+`pack_builder` lives in [`gents-ai/gents` (`core-packs/`)](https://github.com/gents-ai/gents/tree/main/core-packs)
+and is versioned with the runtime. Every pack
 in this repository is distributed through the registry and resolves in this order
 for `pack install`, `pack show` and `pack scenario run`: an explicit directory,
 `.pack` file or `sha256:<hex>` digest; the pack already installed in the home;
@@ -192,7 +205,7 @@ installation is not silently implied. Installing a document pack adds its coordi
 each dependency's `required_by`; an install that is already a dependency and
 is now also requested directly marks it explicit.
 
-`pack remove` works for every kind. Assets and plugins packs write a file
+`pack remove` works for every pack. A pack without a `config` writes a file
 record at `<home>/pack-installs/<namespace>/<name>.json` on install; remove
 checks for that record before ever resolving an owner or opening a node, and
 needs only `--home`. Removal releases the cache version (a version carrying
@@ -252,11 +265,14 @@ A workflow is a job plugin: `gents config pack wire <ns>/<plugin> --agent <agent
 
 ## Authoring standard
 
-Each `packs/gents/<snake_case_name>/manifest.json` declares:
+Each `packs/core/<snake_case_name>/manifest.json` or
+`packs/experimental/<snake_case_name>/manifest.json` declares:
 
 - `manifest_version`, `name`, `"namespace": "gents"`, semantic `version`, and
   `description`;
-- `authors`, `tags`, and `kind` (`documents`, `assets`, or `plugins`);
+- `authors` and `tags`;
+- `config`, naming its `pack_config.json`, when it installs documents (no
+  `kind`, `ux` or `external_dependencies`; `pack_config.json` has no `node`);
 - explicit `assets` and package-name `dependencies`;
 - `inference_slots`, with a stable name, description, and the behavior IDs
   assigned to each slot, for every pack that installs behaviors;
@@ -284,7 +300,7 @@ and operational history. A workflow's phases must be described in prose.
 Check a pack the way an install would, with:
 
 ```sh
-gents config pack check packs/gents/<name>
+gents config pack check packs/<tier>/<name>
 ```
 
 `gents config pack check` reports missing and undeclared files, configuration
@@ -316,17 +332,20 @@ any other file, so nothing skips it. `scripts/test-pack.sh <dir>` runs it:
 | `{"runtime": {"repository": ..., "seed": ..., "taken": ..., "expect": [...]}}` | the pack installed into a fresh home and served by `gents runtime server` from a throwaway git repository (the operator ceiling) reaches every expected document state after the seed document is created, with no model involved. `${BASE_SHA}` in a seed field is the repository's commit; `${ATTEMPT}` keeps a re-created seed unique while the runtime starts; `taken` names a row that shows the runtime picked the seed up |
 | `{"install": {"plugins": [...]}}` | installed into a fresh home, a plugins pack registers exactly these plugins (`gents config pack plugin list` agrees); a reinstall keeps the same set; `gents config pack remove` releases them |
 
-Every documents pack also passes the built-in checks: it declares
+Every pack with a `config` also passes the built-in checks: it declares
 inference slots and authors no inference backend, profile, sampling, execution
 or retry documents; no task sets `goal_token_budget`; and every dependency is a
-sibling pack directory with that coordinate, which is built and pre-stored in
-the install's home. Rust plugins run their own `cargo test` when `cargo` is on
+pack directory of this repository with that coordinate, in either tier, which
+is built and pre-stored in the install's home. Rust plugins run their own `cargo test` when `cargo` is on
 `PATH`. Scenarios (`experiment.json`) need a
 model endpoint and run only on request (`gents config pack test --scenario`).
 
 ```sh
 make test               # every pack
-make test-pipeline      # one pack
+make test-core          # the packs under packs/core
+make test-experimental  # the packs under packs/experimental
+make test-charts        # one pack, whichever tier holds it
+make list               # the packs, by tier
 make test GENTS=path/to/gents
 ```
 
@@ -337,27 +356,60 @@ with plugins compiles them to `wasm32-wasip1` in its job, with the compiler
 digest is stable per build machine; the artifact to publish is the one CI
 builds.
 
+## Proofs
+
+`proofs/` is a Lake package (`packs_proofs`) that requires the Gents proofs
+package at a pinned Gents commit (`proofs/lakefile.lean`; the lock is
+`proofs/lake-manifest.json`) and follows its conventions
+([`crates/gents/proofs/AGENTS.md`](https://github.com/gents-ai/gents/blob/main/crates/gents/proofs/AGENTS.md),
+"Downstream repositories").
+
+| Path | Holds |
+| --- | --- |
+| `proofs/Packs/` | the Lean 4 models, rooted at `Packs`; no `sorry` |
+| `proofs/Packs/Conformance/Contracts.lean` | the contract program (`lake exe contracts`): this repository's conformance families, and none of Gents's |
+| `proofs/families.schema.json` | every family key with its wire shape, written from the contract program by `make proofs-regen`; never edited |
+| `proofs/tla/` | the TLA+ specs and their `MC*` configurations, with the headers [`tla/AGENTS.md`](https://github.com/gents-ai/gents/blob/main/crates/gents/proofs/tla/AGENTS.md) describes |
+
+```sh
+make proofs         # lake build, the contract program, tla_check.py check-headers and run --all
+make proofs-regen   # rewrite proofs/families.schema.json
+```
+
+The TLA+ tools (`tla_check.py`, `run-tlc.sh`) are run from the pinned Gents
+checkout Lake fetches under `proofs/.lake/packages/proofs/`; this repository
+holds no copy. To move the pin, change the commit in `proofs/lakefile.lean`
+and run `lake update proofs` in `proofs/`. CI runs the same checks in its
+`Proofs` job.
+
 ## Packs
 
-The six Engineer core packs (`pack_builder`, `web`, `dynamic_workflows`,
-`charts`, `data_tables`, `script`) live in
-[`gents-ai/gents/core-packs/`](https://github.com/gents-ai/gents/tree/main/core-packs).
+`pack_builder` lives in
+[`gents-ai/gents/core-packs/`](https://github.com/gents-ai/gents/tree/main/core-packs)
+and is not published from this repository.
+
+### Core (`packs/core/`)
 
 | Pack | Purpose |
 | --- | --- |
-| [background_continuation](packs/gents/background_continuation/README.md) | Child completion and parent wake |
-| [change_unit](packs/gents/change_unit/README.md) | One exact-path repository change in a sealed workspace, reviewed and integrated after acceptance |
-| [code_review](packs/gents/code_review/README.md) | The review-changes workflow: recon, lens scans, verification and triage of a diff as one job |
-| [d3_decision](packs/gents/d3_decision/README.md) | The d3_decision plugin, which asks the D3 decision model typed choice, yes/no and score questions about text or JSON on an operator-owned server and returns its probabilities |
-| [defending_code](packs/gents/defending_code/README.md) | Discovery, verification and patch review |
-| [docs](packs/gents/docs/README.md) | Headless document revisions and reviewable agent suggestions |
-| [eval_author](packs/gents/eval_author/README.md) | Drafts an eval definition with the operator (gents utils eval init) |
-| [image_tools](packs/gents/image_tools/README.md) | An Image helper agent and image_tools plugins that show, cut, compare and measure PNG, JPEG, GIF, BMP, TIFF and WebP images: upright model-ready views, tiles, diffs, QR and barcode reading, hashes |
-| [lsp_rust](packs/gents/lsp_rust/README.md) | Rust language-server integration |
-| [mailbox](packs/gents/mailbox/README.md) | Explicit human-attention tool surface |
-| [ocr](packs/gents/ocr/README.md) | A Document reader agent and an ocr plugin that read PDF, EPUB, Office, OpenDocument, HTML and image files into Markdown, OCR included |
-| [pipeline](packs/gents/pipeline/README.md) | Minimal document-trigger pipeline |
-| [prompt_proposer](packs/gents/prompt_proposer/README.md) | Rewrites a behavior's instruction from training feedback |
-| [repo_maintenance](packs/gents/repo_maintenance/README.md) | Repository work through reviewed PR |
-| [security_scan](packs/gents/security_scan/README.md) | Whole-codebase discovery and verification |
-| [tic_tac_toe](packs/gents/tic_tac_toe/README.md) | A shared tic-tac-toe board with explicit agent-assisted turns |
+| [charts](packs/core/charts/README.md) | Line, area, bar, scatter, bubble, histogram, box, pie, donut, heatmap and combined charts from rows or CSV and JSON files, as SVG and PNG |
+| [data_tables](packs/core/data_tables/README.md) | SQL over CSV, TSV, JSON, NDJSON, Parquet, XLSX and ODS files, a folder of them, or inline rows |
+| [dynamic_workflows](packs/core/dynamic_workflows/README.md) | Agent-authored workflows: a JavaScript step function run as a background job under the job policy |
+| [image_tools](packs/core/image_tools/README.md) | An Image helper agent and image_tools plugins that show, cut, compare and measure PNG, JPEG, GIF, BMP, TIFF and WebP images: upright model-ready views, tiles, diffs, QR and barcode reading, hashes |
+| [ocr](packs/core/ocr/README.md) | A Document reader agent and an ocr plugin that read PDF, EPUB, Office, OpenDocument, HTML and image files into Markdown, OCR included |
+| [script](packs/core/script/README.md) | Sandboxed JavaScript with optional access to the caller's tools |
+| [web](packs/core/web/README.md) | Web research and browser interaction: search, extraction and crawl, with managed or user-connected Chrome sessions |
+
+### Experimental (`packs/experimental/`)
+
+| Pack | Purpose |
+| --- | --- |
+| [change_unit](packs/experimental/change_unit/README.md) | One exact-path repository change in a sealed workspace, reviewed and integrated after acceptance |
+| [code_review](packs/experimental/code_review/README.md) | The review-changes workflow: recon, lens scans, verification and triage of a diff as one job |
+| [d3_decision](packs/experimental/d3_decision/README.md) | The d3_decision plugin, which asks the D3 decision model typed choice, yes/no and score questions about text or JSON on an operator-owned server and returns its probabilities |
+| [defending_code](packs/experimental/defending_code/README.md) | Discovery, verification and patch review |
+| [docs](packs/experimental/docs/README.md) | Headless document revisions and reviewable agent suggestions |
+| [eval_author](packs/experimental/eval_author/README.md) | Drafts an eval definition with the operator (gents utils eval init) |
+| [prompt_proposer](packs/experimental/prompt_proposer/README.md) | Rewrites a behavior's instruction from training feedback |
+| [repo_maintenance](packs/experimental/repo_maintenance/README.md) | Repository work through reviewed PR |
+| [security_scan](packs/experimental/security_scan/README.md) | Whole-codebase discovery and verification |

@@ -1,0 +1,33 @@
+{
+  "agents": [
+    {
+      "agent_slot": "prompt-proposer",
+      "context_id": "prompt-proposer-context",
+      "description": "Rewrites one agent's system instruction from a training run's feedback.",
+      "display_name": "Prompt proposer",
+      "inference_profile_id": "gents:inference-slot:proposer"
+    }
+  ],
+  "contexts": [
+    {
+      "context_id": "prompt-proposer-context",
+      "display_name": "Prompt proposer",
+      "system_prompt": "./agent_behaviors/prompt_proposer/system_prompt.md",
+      "tools_id": "prompt-proposer-tools"
+    }
+  ],
+  "tools": [
+    {
+      "display_name": "Prompt proposer: no tools",
+      "host": {
+        "bash": {
+          "mode": "Off"
+        }
+      },
+      "tools_id": "prompt-proposer-tools",
+      "built_ins": {
+        "enable_session_history_tool": false
+      }
+    }
+  ]
+}
