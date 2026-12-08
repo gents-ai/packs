@@ -180,9 +180,7 @@ before it is opened.
 
 ## Installation and execution
 
-`pack_builder` lives in [`gents-ai/gents` (`core-packs/`)](https://github.com/gents-ai/gents/tree/main/core-packs)
-and is versioned with the runtime. Every pack
-in this repository is distributed through the registry and resolves in this order
+Every pack in this repository is distributed through the registry and resolves in this order
 for `pack install`, `pack show` and `pack scenario run`: an explicit directory,
 `.pack` file or `sha256:<hex>` digest; the pack already installed in the home;
 the home's pack store (works offline); then the registry, whose download is kept
@@ -384,8 +382,8 @@ and run `lake update proofs` in `proofs/`. CI runs the same checks in its
 
 ## Packs
 
-`pack_builder` lives in
-[`gents-ai/gents/core-packs/`](https://github.com/gents-ai/gents/tree/main/core-packs)
+`engineer` lives in
+[`gents-ai/engineer/pack/`](https://github.com/gents-ai/engineer/tree/main/pack)
 and is not published from this repository.
 
 ### Core (`packs/core/`)
@@ -397,6 +395,7 @@ and is not published from this repository.
 | [dynamic_workflows](packs/core/dynamic_workflows/README.md) | Agent-authored workflows: a JavaScript step function run as a background job under the job policy |
 | [image_tools](packs/core/image_tools/README.md) | An Image helper agent and image_tools plugins that show, cut, compare and measure PNG, JPEG, GIF, BMP, TIFF and WebP images: upright model-ready views, tiles, diffs, QR and barcode reading, hashes |
 | [ocr](packs/core/ocr/README.md) | A Document reader agent and an ocr plugin that read PDF, EPUB, Office, OpenDocument, HTML and image files into Markdown, OCR included |
+| [pack_builder](packs/core/pack_builder/README.md) | Skills for building, verifying, troubleshooting, and sharing applications, agents, pages, plugins, and packs |
 | [script](packs/core/script/README.md) | Sandboxed JavaScript with optional access to the caller's tools |
 | [web](packs/core/web/README.md) | Web research and browser interaction: search, extraction and crawl, with managed or user-connected Chrome sessions |
 
