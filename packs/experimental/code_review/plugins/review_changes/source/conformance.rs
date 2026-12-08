@@ -8,8 +8,9 @@ use serde_json::Map;
 const SCHEMA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../../proofs/families.schema.json");
 const PREFIX: &str = "packs_code_review_";
 /// The families this file replays, one test each.
-const REPLAYED: [&str; 5] = [
+const REPLAYED: [&str; 6] = [
     "packs_code_review_candidate_admitted",
+    "packs_code_review_minimum_budget",
     "packs_code_review_reply_judgement",
     "packs_code_review_spawn_action",
     "packs_code_review_start_decision",
@@ -60,10 +61,22 @@ fn every_family_of_this_plugin_is_replayed() {
     assert_eq!(emitted, REPLAYED, "the families of Packs.CodeReview and the replays here differ");
 }
 
+/// `Packs.CodeReview.minimumBudget`: the model's lens count and verifier cap are the plugin's,
+/// and the budget the model derives from them is the one step 0 holds a run to.
 #[test]
 fn the_model_budget_is_the_plugin_budget() {
-    // `Packs.CodeReview.minBudget`: recon, one scan per lens, the verifiers and triage.
-    assert_eq!(MIN_BUDGET, (1 + LENSES.len() + MAX_VERIFY + 1) as u64);
+    let key = "packs_code_review_minimum_budget";
+    assert!(REPLAYED.contains(&key), "{key} is not listed in REPLAYED");
+    let families = families();
+    let family = families.get(key).unwrap_or_else(|| panic!("no family {key} in {SCHEMA}"));
+    let cases = family["cases"].as_array().unwrap_or_else(|| panic!("family {key} has no cases"));
+    assert_eq!(cases.len(), 1, "{key}: the model emits the one shipped configuration");
+    let (input, expected) = (&cases[0]["input"], &cases[0]["expected"]);
+    assert_eq!(input["lenses"], json!(LENSES.len()), "{key}: the lens count");
+    assert_eq!(input["max_verify"], json!(MAX_VERIFY), "{key}: the verifier cap");
+    assert_eq!(expected, &json!(MIN_BUDGET), "{key} on {input}");
+    // The same count from the plugin's own parts: recon, the scans, the verifiers and triage.
+    assert_eq!(expected, &json!(1 + LENSES.len() + MAX_VERIFY + 1), "{key} on {input}");
 }
 
 /// Step 0 through `step`, at the bounds of each condition.

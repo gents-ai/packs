@@ -216,11 +216,12 @@ jobs:
         working-directory: proofs
         run: lake build
 
-      - name: No sorry
+      # Each of these lets a theorem stand without a kernel-checked proof.
+      - name: No sorry, admit, axiom or native_decide
         run: |
           set -euo pipefail
-          if grep -rnw sorry proofs/Packs proofs/Packs.lean; then
-            echo "::error::A model under proofs/ uses sorry."; exit 1
+          if grep -rnE '(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide)([^[:alnum:]_]|$)' --include='*.lean' proofs/Packs proofs/Packs.lean; then
+            echo "::error::A model under proofs/ uses sorry, admit, axiom or native_decide (the words are refused in comments too)."; exit 1
           fi
 
       - name: The contract program runs and families.schema.json is current

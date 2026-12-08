@@ -194,6 +194,84 @@ fn plans_over_several_inputs_run_without_a_runtime() {
         q(&d, "EXPLAIN ANALYZE VERBOSE SELECT region FROM sales")["rows"][2],
         json!(["Output Rows", "5"])
     );
+    // A scalar subquery is run by its own operator, which merges a several-partition plan in
+    // tasks: below a filter, in the select list, and inside another subquery.
+    assert_eq!(
+        q(
+            &d,
+            "SELECT (SELECT count(*) FROM (SELECT region FROM sales UNION ALL SELECT region FROM regions)) AS n"
+        )["rows"],
+        json!([[8]])
+    );
+    assert_eq!(
+        count(
+            "SELECT region FROM sales WHERE units < (SELECT max(u) FROM (SELECT units AS u FROM sales UNION ALL SELECT units FROM sales))"
+        ),
+        count("SELECT region FROM sales WHERE units < (SELECT max(units) FROM sales)")
+    );
+    assert_eq!(
+        q(
+            &d,
+            "SELECT (SELECT max(region) FROM (SELECT region FROM regions UNION ALL SELECT region FROM sales)) AS r, (SELECT (SELECT count(*) FROM (SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3))) AS n"
+        )["rows"],
+        json!([["west", 3]])
+    );
+    // The subquery's own plan is the union: two partitions, one row between them.
+    assert_eq!(
+        q(
+            &d,
+            "SELECT (SELECT region FROM sales WHERE region = 'east' UNION ALL SELECT region FROM regions WHERE region = 'nowhere') AS r"
+        )["rows"],
+        json!([["east"]])
+    );
+    assert_eq!(
+        count(
+            "SELECT region FROM sales WHERE units > (SELECT units FROM sales WHERE units = 7 UNION ALL SELECT units FROM sales WHERE units = 99)"
+        ),
+        1
+    );
+    assert!(
+        err(
+            &d,
+            "SELECT (SELECT region FROM sales UNION ALL SELECT region FROM regions) AS r"
+        )
+        .contains("more than one row")
+    );
+    let r = q(
+        &d,
+        "EXPLAIN ANALYZE SELECT (SELECT count(*) FROM (SELECT region FROM sales UNION ALL SELECT region FROM regions))",
+    );
+    assert!(r["rows"][0][1].as_str().unwrap().contains("ScalarSubqueryExec"), "{r}");
+    // An EXPLAIN ANALYZE of an EXPLAIN ANALYZE leaves DataFusion's operator below the root.
+    for sql in [
+        "EXPLAIN ANALYZE EXPLAIN ANALYZE SELECT region FROM sales UNION ALL SELECT region FROM regions",
+        "EXPLAIN ANALYZE VERBOSE EXPLAIN ANALYZE EXPLAIN ANALYZE VERBOSE SELECT count(*) FROM sales",
+    ] {
+        let r = q(&d, sql);
+        assert_eq!(r["rows"][0][0], "Plan with Metrics", "{sql}");
+        let plan = r["rows"][0][1].as_str().unwrap();
+        assert!(plan.starts_with("AnalyzeExec verbose="), "{sql}: {r}");
+        assert!(plan.contains("output_rows="), "{sql}: {r}");
+    }
+    assert_eq!(
+        q(&d, "EXPLAIN ANALYZE VERBOSE EXPLAIN ANALYZE VERBOSE SELECT region FROM sales")["rows"][2],
+        json!(["Output Rows", "4"])
+    );
+    // The plan comes in the format the statement names, or the statement is refused.
+    let r = q(
+        &d,
+        "EXPLAIN (ANALYZE, FORMAT pgjson) SELECT region FROM sales UNION ALL SELECT region FROM regions",
+    );
+    assert_eq!(r["rows"][0][0], "Plan with Metrics");
+    let plan: Value = serde_json::from_str(r["rows"][0][1].as_str().unwrap()).unwrap();
+    assert_eq!(plan[0]["Plan"]["Node Type"], "ChainExec", "{plan}");
+    for format in ["tree", "graphviz"] {
+        let e = err(
+            &d,
+            &format!("EXPLAIN (ANALYZE, FORMAT {format}) SELECT region FROM sales"),
+        );
+        assert!(e.contains(&format!("FORMAT {format} is not supported")), "{e}");
+    }
 }
 
 #[test]

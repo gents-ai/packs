@@ -65,11 +65,15 @@ $(addprefix test-,$(CORE_PACKS)): test-%:
 $(addprefix test-,$(EXPERIMENTAL_PACKS)): test-%:
 	GENTS="$(GENTS)" scripts/test-pack.sh packs/experimental/$*
 
-# The Lean models build, the contract program runs and matches the checked-in
-# family schema, and every TLA+ configuration reports the result its header
-# states.
+# The Lean models build with no sorry, admit, axiom or native_decide (the words
+# are refused in comments too), the contract program runs and matches the
+# checked-in family schema, and every TLA+ configuration reports the result its
+# header states.
 proofs:
 	cd $(PROOFS_DIR) && $(LAKE_ENV) lake build
+	@if grep -rnE '(^|[^[:alnum:]_])(sorry|admit|axiom|native_decide)([^[:alnum:]_]|$$)' --include='*.lean' $(PROOFS_DIR)/Packs $(PROOFS_DIR)/Packs.lean; then \
+		echo "A model under $(PROOFS_DIR)/ uses sorry, admit, axiom or native_decide." >&2; exit 1; \
+	fi
 	cd $(PROOFS_DIR) && $(LAKE_ENV) lake exe contracts | python3 scripts/families_schema.py --check
 	python3 $(TLA_CHECK) check-headers $(TLA_LAYOUT)
 	python3 $(TLA_CHECK) run --all $(TLA_LAYOUT)

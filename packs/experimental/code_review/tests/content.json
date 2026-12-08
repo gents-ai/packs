@@ -6,8 +6,8 @@
       "expr": "[.assets[]] | all(length > 0)"
     },
     {
-      "name": "the manifest is a 2.0.2 pack with a config and no graph or schema and exactly one plugin",
-      "expr": ".manifest | .version == \"2.0.2\" and .config == \"pack_config.json\" and (has(\"kind\") | not) and (has(\"schemas\") | not) and (has(\"compiler_version\") | not) and (.plugins | length == 1) and (.tags | type == \"array\" and index(\"graph\") == null) and .dependencies == []"
+      "name": "the manifest is a 2.0.3 pack with a config and no graph or schema and exactly one plugin",
+      "expr": ".manifest | .version == \"2.0.3\" and .config == \"pack_config.json\" and (has(\"kind\") | not) and (has(\"schemas\") | not) and (has(\"compiler_version\") | not) and (.plugins | length == 1) and (.tags | type == \"array\" and index(\"graph\") == null) and .dependencies == []"
     },
     {
       "name": "no graph, datastore, stage task, schema, .rhai or workflows asset remains",

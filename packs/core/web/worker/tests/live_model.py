@@ -429,6 +429,10 @@ print(json.dumps(observations))
                     break
             except OSError:
                 time.sleep(0.2)
+        else:
+            raise RuntimeError(
+                f"Gents server did not accept connections on port {port} within 120 s; see {root / 'server.log'}"
+            )
         time.sleep(1)
         connection_hint = (
             "Gents starts the worker automatically; omit connection."

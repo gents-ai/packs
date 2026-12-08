@@ -82,6 +82,7 @@
     "plugins/web_runtime/src/browser.rs",
     "plugins/web_runtime/src/browser_help.json",
     "plugins/web_runtime/src/compact.rs",
+    "plugins/web_runtime/src/conformance_tests.rs",
     "plugins/web_runtime/src/lib.rs",
     "plugins/web_runtime/tests/review.rs",
     "plugins/web_search.afb",

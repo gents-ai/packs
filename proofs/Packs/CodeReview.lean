@@ -11,12 +11,31 @@ namespace Packs.CodeReview
 
 /-! ## Starting a run -/
 
-/-- Recon, one scan per lens, the verifiers and triage. -/
 def lenses : Nat := 4
 def maxVerify : Nat := 16
-def minBudget : Nat := 1 + lenses + maxVerify + 1
+
+/-- The agents one review may spawn: recon, one scan per lens, the verifiers
+and triage. -/
+def agentsNeeded (lenses maxVerify : Nat) : Nat := 1 + lenses + maxVerify + 1
+
+def minBudget : Nat := agentsNeeded lenses maxVerify
 
 theorem minBudget_eq : minBudget = 22 := rfl
+
+structure BudgetInput where
+  lenses : Nat
+  maxVerify : Nat
+  deriving Lean.ToJson
+
+/-- The one case the plugin ships: its lens count and verifier cap, and the
+least `agent_budget` that covers them (`review::MIN_BUDGET`). -/
+@[conformance_family]
+def minimumBudget : Conformance.Family BudgetInput Nat where
+  inputs := [⟨lenses, maxVerify⟩]
+  model := fun i => agentsNeeded i.lenses i.maxVerify
+
+theorem minimumBudget_is_minBudget :
+    minimumBudget.inputs.map minimumBudget.model = [minBudget] := rfl
 
 /-- What step 0 does with the call's budget (`Ctx::step0`). -/
 inductive Start where
@@ -57,7 +76,7 @@ inductive SpawnAction where
   deriving DecidableEq, Repr, Lean.ToJson
 
 /-- `hasPending`: the phase owes a spawn. `hasRoom`: the live ceiling and the
-remaining spawn budget admit at least one. `hasLive`: some child is running. -/
+remaining spawn budget allow at least one. `hasLive`: some child is running. -/
 @[conformance_function]
 def spawnAction (hasPending hasRoom hasLive : Bool) : SpawnAction :=
   if !hasPending then .wait

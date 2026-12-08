@@ -38,7 +38,8 @@ def main():
                 worker + ["setup", "--state", str(state), "--allow-host-execution"]
             )
             started = True
-            assert setup["status"] == "ready"
+            if setup.get("status") != "ready":
+                raise RuntimeError(f"browser worker setup did not become ready: {setup}")
             assert run(
                 worker + ["setup", "--state", str(state), "--allow-host-execution"]
             )["reused"]
@@ -83,10 +84,9 @@ def main():
                 str(state),
                 "--input",
             ]
-            assert (
-                run(command + [json.dumps({"op": "doctor"})])["response"]["status"]
-                == "ready"
-            )
+            doctor = run(command + [json.dumps({"op": "doctor"})])
+            if doctor.get("response", {}).get("status") != "ready":
+                raise RuntimeError(f"browser_exec is not ready after install: {doctor}")
             code = f"goto_url('http://127.0.0.1:{fixture.server_port}')\nwait_for_element('#name')\nfill_input('#name', 'WASM round trip')\njs(\"document.querySelector('button').click()\")\nprint(js(\"document.querySelector('#result').textContent\"))\ncapture_screenshot()"
             result = run(
                 command

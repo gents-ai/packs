@@ -70,6 +70,8 @@ Init ==
   /\ bytes = 0
 
 \* The owner of the files changes them.
+\* Assumes every edit is detected (each bumps `version`); production fingerprints a
+\* large file from samples of it, so an edit outside the samples is not modeled here.
 Change ==
   /\ phase = "idle"
   /\ version < Versions

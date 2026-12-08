@@ -85,6 +85,8 @@ Offer ==
                   /\ next' = NextSelected(selected, next + 1)
                   /\ skip' = 0
                   /\ full' = FALSE
+             \* Assumes each cut advances by positive bytes (`room > 0`); production also
+             \* reserves JSON overhead and figure charges, which are not charged to `used` here.
              [] Decision(rest) = "cut" ->
                   /\ delivered' = [delivered EXCEPT ![next] = @ + room]
                   /\ used' = used + room

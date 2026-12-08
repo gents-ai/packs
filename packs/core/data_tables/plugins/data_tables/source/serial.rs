@@ -8,20 +8,24 @@
 use std::sync::Arc;
 
 use arrow::array::{RecordBatch, StringArray};
+use arrow::datatypes::SchemaRef;
+use datafusion::common::format::ExplainFormat;
 use datafusion::common::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
 use datafusion::common::{DataFusionError, Result};
 use datafusion::execution::{SendableRecordBatchStream, TaskContext};
-use datafusion::physical_expr::PhysicalExpr;
+use datafusion::physical_expr::{EquivalenceProperties, PhysicalExpr};
 use datafusion::physical_plan::analyze::AnalyzeExec;
 use datafusion::physical_plan::buffer::BufferExec;
 use datafusion::physical_plan::coalesce_partitions::CoalescePartitionsExec;
 use datafusion::physical_plan::display::DisplayableExecutionPlan;
 use datafusion::physical_plan::limit::GlobalLimitExec;
+use datafusion::physical_plan::metrics::MetricCategory;
 use datafusion::physical_plan::repartition::RepartitionExec;
+use datafusion::physical_plan::scalar_subquery::ScalarSubqueryExec;
 use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
 use datafusion::physical_plan::{
-    DisplayAs, DisplayFormatType, ExecutionPlan, ExecutionPlanProperties, Partitioning,
-    PlanProperties,
+    ChildrenPropertiesMode, DisplayAs, DisplayFormatType, ExecutionPlan,
+    ExecutionPlanProperties, Partitioning, PlanProperties, ReplaceChildrenOptions,
 };
 use futures::StreamExt;
 
@@ -63,6 +67,26 @@ fn serial(plan: Arc<dyn ExecutionPlan>) -> Result<Arc<dyn ExecutionPlan>> {
                 }
                 return Ok(Transformed::yes(one(Arc::clone(repartition.input()))));
             }
+            if let Some(analyze) = node.downcast_ref::<AnalyzeExec>() {
+                // Runs its input in a task per partition, at the root of a plan or (an
+                // EXPLAIN ANALYZE of an EXPLAIN ANALYZE) below it.
+                let input = one(Arc::clone(analyze.input()));
+                return Ok(Transformed::yes(Arc::new(Analyze::of(analyze, input)?)));
+            }
+            if let Some(scalar) = node.downcast_ref::<ScalarSubqueryExec>() {
+                // Reads each subquery through `execute_stream`, which merges the partitions
+                // of a plan that has several (a `UNION ALL`) in tasks. Its first input is
+                // the query itself, which keeps its partitions.
+                if scalar.subqueries().iter().all(|sub| partitions(&sub.plan) <= 1) {
+                    return Ok(Transformed::no(node));
+                }
+                let mut inputs = vec![Arc::clone(scalar.input())];
+                inputs.extend(scalar.subqueries().iter().map(|sub| one(Arc::clone(&sub.plan))));
+                return Ok(Transformed::yes(node.replace_children(
+                    inputs,
+                    ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute),
+                )?));
+            }
             if let Some(buffer) = node.downcast_ref::<BufferExec>() {
                 // Reads ahead in a task of its own; without it the rows are the same.
                 return Ok(Transformed::yes(Arc::clone(buffer.input())));
@@ -78,64 +102,196 @@ pub fn execute(
     plan: Arc<dyn ExecutionPlan>,
     context: Arc<TaskContext>,
 ) -> Result<SendableRecordBatchStream> {
-    match plan.downcast_ref::<AnalyzeExec>() {
-        Some(analyze) => explain_analyze(analyze, context),
-        None => serial(plan)?.execute(0, context),
+    serial(plan)?.execute(0, context)
+}
+
+/// `EXPLAIN ANALYZE` wherever it stands in a plan: runs its input, drops the rows and returns
+/// the plan with what each operator measured, as DataFusion's own operator does with a task
+/// per input partition. The input is one partition.
+#[derive(Debug)]
+struct Analyze {
+    input: Arc<dyn ExecutionPlan>,
+    schema: SchemaRef,
+    verbose: bool,
+    statistics: bool,
+    categories: Option<Vec<MetricCategory>>,
+    /// The plan as PostgreSQL's JSON rather than indented text.
+    json: bool,
+    properties: Arc<PlanProperties>,
+}
+
+impl Analyze {
+    /// What `analyze` asks for, over `input`. DataFusion's operator writes two of the four
+    /// EXPLAIN formats; the others are refused here, at planning, as it refuses them when run.
+    fn of(analyze: &AnalyzeExec, input: Arc<dyn ExecutionPlan>) -> Result<Self> {
+        let json = match analyze.format() {
+            ExplainFormat::Indent => false,
+            ExplainFormat::PostgresJSON => true,
+            format => {
+                return Err(DataFusionError::Plan(format!(
+                    "EXPLAIN ANALYZE does not write the {format} format; use FORMAT indent or FORMAT pgjson, or EXPLAIN without ANALYZE"
+                )));
+            }
+        };
+        Ok(Self::new(
+            input,
+            analyze.schema(),
+            analyze.verbose(),
+            analyze.show_statistics(),
+            analyze.metric_categories().map(<[MetricCategory]>::to_vec),
+            json,
+        ))
+    }
+
+    fn new(
+        input: Arc<dyn ExecutionPlan>,
+        schema: SchemaRef,
+        verbose: bool,
+        statistics: bool,
+        categories: Option<Vec<MetricCategory>>,
+        json: bool,
+    ) -> Self {
+        let properties = Arc::new(PlanProperties::new(
+            EquivalenceProperties::new(Arc::clone(&schema)),
+            Partitioning::UnknownPartitioning(1),
+            input.pipeline_behavior(),
+            input.boundedness(),
+        ));
+        Self {
+            input,
+            schema,
+            verbose,
+            statistics,
+            categories,
+            json,
+            properties,
+        }
     }
 }
 
-/// `EXPLAIN ANALYZE`, which is always the root of its plan: runs the input, drops its rows and
-/// returns the plan with what each operator measured, as DataFusion's own operator does with a
-/// task per input partition.
-fn explain_analyze(
-    analyze: &AnalyzeExec,
-    context: Arc<TaskContext>,
-) -> Result<SendableRecordBatchStream> {
-    let input = serial(Arc::clone(analyze.input()))?;
-    let schema = analyze.schema();
-    let (verbose, statistics) = (analyze.verbose(), analyze.show_statistics());
-    let start = std::time::Instant::now();
-    let mut rows = input.execute(0, context)?;
-    let out = Arc::clone(&schema);
-    let output = async move {
-        let mut total = 0;
-        while let Some(batch) = rows.next().await.transpose()? {
-            total += batch.num_rows();
+fn with_categories<'a>(
+    plan: DisplayableExecutionPlan<'a>,
+    categories: &Option<Vec<MetricCategory>>,
+) -> DisplayableExecutionPlan<'a> {
+    plan.set_metric_categories(categories.clone())
+}
+
+impl DisplayAs for Analyze {
+    fn fmt_as(&self, _: DisplayFormatType, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "AnalyzeExec verbose={}", self.verbose)
+    }
+}
+
+impl ExecutionPlan for Analyze {
+    fn name(&self) -> &str {
+        "AnalyzeExec"
+    }
+
+    fn properties(&self) -> &Arc<PlanProperties> {
+        &self.properties
+    }
+
+    fn children(&self) -> Vec<&Arc<dyn ExecutionPlan>> {
+        vec![&self.input]
+    }
+
+    fn apply_expressions(
+        &self,
+        _: &mut dyn FnMut(&Arc<dyn PhysicalExpr>) -> Result<TreeNodeRecursion>,
+    ) -> Result<TreeNodeRecursion> {
+        Ok(TreeNodeRecursion::Continue)
+    }
+
+    fn with_new_children(
+        self: Arc<Self>,
+        mut children: Vec<Arc<dyn ExecutionPlan>>,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        match (children.pop(), children.is_empty()) {
+            (Some(input), true) => Ok(Arc::new(Self::new(
+                one(input),
+                Arc::clone(&self.schema),
+                self.verbose,
+                self.statistics,
+                self.categories.clone(),
+                self.json,
+            ))),
+            _ => Err(DataFusionError::Internal(
+                "AnalyzeExec has one input".into(),
+            )),
         }
-        drop(rows);
-        let mut kinds = vec!["Plan with Metrics".to_string()];
-        let mut texts = vec![
-            DisplayableExecutionPlan::with_metrics(input.as_ref())
-                .set_show_statistics(statistics)
-                .indent(verbose)
-                .to_string(),
-        ];
-        if verbose {
-            kinds.push("Plan with Full Metrics".into());
-            texts.push(
-                DisplayableExecutionPlan::with_full_metrics(input.as_ref())
-                    .set_show_statistics(statistics)
-                    .indent(verbose)
-                    .to_string(),
-            );
-            kinds.push("Output Rows".into());
-            texts.push(total.to_string());
-            kinds.push("Duration".into());
-            texts.push(format!("{:?}", start.elapsed()));
+    }
+
+    fn execute(
+        &self,
+        partition: usize,
+        context: Arc<TaskContext>,
+    ) -> Result<SendableRecordBatchStream> {
+        if partition != 0 {
+            return Err(DataFusionError::Internal(
+                "AnalyzeExec has one partition".into(),
+            ));
         }
-        RecordBatch::try_new(
-            out,
-            vec![
-                Arc::new(StringArray::from(kinds)),
-                Arc::new(StringArray::from(texts)),
-            ],
-        )
-        .map_err(DataFusionError::from)
-    };
-    Ok(Box::pin(RecordBatchStreamAdapter::new(
-        schema,
-        futures::stream::once(output),
-    )))
+        let input = Arc::clone(&self.input);
+        let out = Arc::clone(&self.schema);
+        let (verbose, statistics, json) = (self.verbose, self.statistics, self.json);
+        let categories = self.categories.clone();
+        let start = std::time::Instant::now();
+        let mut rows = input.execute(0, context)?;
+        let output = async move {
+            let mut total = 0;
+            while let Some(batch) = rows.next().await.transpose()? {
+                total += batch.num_rows();
+            }
+            drop(rows);
+            let duration = start.elapsed();
+            let shown = |plan| with_categories(plan, &categories);
+            let mut kinds = vec!["Plan with Metrics".to_string()];
+            let mut texts = Vec::new();
+            if json {
+                // As DataFusion: this format carries no statistics, and its verbose form is
+                // the full metrics with the summary inside the document.
+                let plan = if verbose {
+                    shown(DisplayableExecutionPlan::with_full_metrics(input.as_ref()))
+                        .set_summary(Some(total), Some(duration))
+                } else {
+                    shown(DisplayableExecutionPlan::with_metrics(input.as_ref()))
+                };
+                texts.push(plan.pgjson(verbose).to_string());
+            } else {
+                texts.push(
+                    shown(DisplayableExecutionPlan::with_metrics(input.as_ref()))
+                        .set_show_statistics(statistics)
+                        .indent(verbose)
+                        .to_string(),
+                );
+                if verbose {
+                    kinds.push("Plan with Full Metrics".into());
+                    texts.push(
+                        shown(DisplayableExecutionPlan::with_full_metrics(input.as_ref()))
+                            .set_show_statistics(statistics)
+                            .indent(verbose)
+                            .to_string(),
+                    );
+                    kinds.push("Output Rows".into());
+                    texts.push(total.to_string());
+                    kinds.push("Duration".into());
+                    texts.push(format!("{duration:?}"));
+                }
+            }
+            RecordBatch::try_new(
+                out,
+                vec![
+                    Arc::new(StringArray::from(kinds)),
+                    Arc::new(StringArray::from(texts)),
+                ],
+            )
+            .map_err(DataFusionError::from)
+        };
+        Ok(Box::pin(RecordBatchStreamAdapter::new(
+            Arc::clone(&self.schema),
+            futures::stream::once(output),
+        )))
+    }
 }
 
 /// The partitions of its input, one after another, as one partition. A partition is started

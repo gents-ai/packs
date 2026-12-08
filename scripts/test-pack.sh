@@ -52,7 +52,8 @@
 # Every pack with a config also gets the built-in checks: packs with agents declare
 # inference slots and author no inference documents, no task sets a goal
 # token budget, and each dependency is a pack of either tier whose manifest matches
-# and is pre-stored in the install's home.
+# and is pre-stored in the install's home; a pack of packs/core depends only on
+# packs of packs/core.
 # Every variable the pack's config requires (`${VAR}`, or `${VAR:-}` so pack
 # check accepts it; not the GENTS_PACK_* values gents supplies) names an
 # operator path: the suite sets it to a scratch directory, and a runtime case
@@ -269,6 +270,15 @@ builtin_checks() {
       pass "dependency $dep is a pack of this repository"
     else
       fail "dependency $dep has no pack directory under packs/core or packs/experimental with that coordinate"
+    fi
+    # Packs.Tier.mayDependOn (proofs/Packs/Tier.lean): a core pack depends
+    # only on core packs.
+    if [[ "$dir" == "$packs_root/core/"* ]]; then
+      if [[ -f "$packs_root/core/$name/manifest.json" ]]; then
+        pass "core dependency $dep is a core pack"
+      else
+        fail "core pack depends on $dep, which is not under packs/core; a core pack depends only on core packs"
+      fi
     fi
   done < <(jq -r '.dependencies // [] | .[]' "$dir/manifest.json")
 }
