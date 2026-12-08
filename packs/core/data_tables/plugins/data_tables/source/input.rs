@@ -75,83 +75,93 @@ pub struct Input {
     pub help: Option<String>,
 }
 
-fn within(name: &str, v: Option<u64>, lo: u64, hi: u64, default: u64) -> Res<u64> {
-    match v {
-        None => Ok(default),
-        Some(n) if (lo..=hi).contains(&n) => Ok(n),
-        Some(_) => Err(format!("{name} must be a whole number from {lo} to {hi}")),
+/// A limit a call may set.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Limit {
+    /// Rows per page.
+    MaxRows,
+    /// Bytes of row data per page.
+    MaxBytes,
+    /// Rows in the Markdown table.
+    MarkdownRows,
+    /// Rows `describe` reads.
+    SampleRows,
+}
+
+impl Limit {
+    /// The field's name, the least and the most it may be, and what it is when not given.
+    pub const fn bounds(self) -> (&'static str, u64, u64, u64) {
+        match self {
+            Self::MaxRows => ("max_rows", 1, MAX_ROWS_LIMIT, DEFAULT_MAX_ROWS),
+            Self::MaxBytes => ("max_bytes", 4096, MAX_BYTES_LIMIT, DEFAULT_MAX_BYTES),
+            Self::MarkdownRows => ("markdown_rows", 0, 1000, DEFAULT_MARKDOWN_ROWS),
+            Self::SampleRows => ("sample_rows", 1, MAX_SAMPLE_ROWS, DEFAULT_SAMPLE_ROWS),
+        }
+    }
+
+    /// The value in force: the default, or the one given when it is within the bounds. A
+    /// value outside them is refused, never clamped (`Packs.DataTables.resolveLimit`).
+    pub fn resolve(self, given: Option<u64>) -> Res<u64> {
+        let (name, least, most, default) = self.bounds();
+        match given {
+            None => Ok(default),
+            Some(n) if (least..=most).contains(&n) => Ok(n),
+            Some(_) => Err(format!(
+                "{name} must be a whole number from {least} to {most}"
+            )),
+        }
+    }
+}
+
+/// What a call does: saving when there is an output name (the field that makes the host grant
+/// writing) and no other mode, else the mode given, a query when there is SQL, and the list of
+/// tables otherwise. `None` when an output name comes with a mode that has no result to save,
+/// so a call granted writing never silently only reads (`Packs.DataTables.selectMode`).
+pub fn select_mode(requested: Option<Mode>, has_sql: bool, has_output: bool) -> Option<Mode> {
+    match requested {
+        None | Some(Mode::Query) if has_output => Some(Mode::Export),
+        Some(_) if has_output => None,
+        Some(mode) => Some(mode),
+        None if has_sql => Some(Mode::Query),
+        None => Some(Mode::Tables),
     }
 }
 
 impl Input {
-    /// The mode: `export` when there is an output name (the field that makes the host grant
-    /// writing) and no other mode, else the one given, `query` when there is SQL, and `tables`
-    /// otherwise. `output` with `tables` or `describe` is refused, so a call granted writing
-    /// never silently only reads.
+    /// The mode of the call (see [`select_mode`]).
     pub fn mode(&self) -> Res<Mode> {
-        Ok(match self.mode {
-            None | Some(Mode::Query) if self.output.is_some() => Mode::Export,
-            Some(mode) if self.output.is_some() => {
-                return Err(format!(
-                    "output saves the result of sql, which mode {} does not have; leave out mode and give sql to save a result, or leave out output",
-                    if mode == Mode::Tables {
-                        "tables"
-                    } else {
-                        "describe"
-                    }
-                ));
-            }
-            Some(mode) => mode,
-            None if self.sql.is_some() => Mode::Query,
-            None => Mode::Tables,
+        select_mode(self.mode, self.sql.is_some(), self.output.is_some()).ok_or_else(|| {
+            format!(
+                "output saves the result of sql, which mode {} does not have; leave out mode and give sql to save a result, or leave out output",
+                if self.mode == Some(Mode::Tables) {
+                    "tables"
+                } else {
+                    "describe"
+                }
+            )
         })
     }
 
     /// Rows per page.
     pub fn max_rows(&self) -> Res<usize> {
-        within(
-            "max_rows",
-            self.max_rows,
-            1,
-            MAX_ROWS_LIMIT,
-            DEFAULT_MAX_ROWS,
-        )
-        .map(|n| n as usize)
+        Limit::MaxRows.resolve(self.max_rows).map(|n| n as usize)
     }
 
     /// Bytes of row data per page.
     pub fn max_bytes(&self) -> Res<usize> {
-        within(
-            "max_bytes",
-            self.max_bytes,
-            4096,
-            MAX_BYTES_LIMIT,
-            DEFAULT_MAX_BYTES,
-        )
-        .map(|n| n as usize)
+        Limit::MaxBytes.resolve(self.max_bytes).map(|n| n as usize)
     }
 
     /// Rows in the Markdown table.
     pub fn markdown_rows(&self) -> Res<usize> {
-        within(
-            "markdown_rows",
-            self.markdown_rows,
-            0,
-            1000,
-            DEFAULT_MARKDOWN_ROWS,
-        )
-        .map(|n| n as usize)
+        Limit::MarkdownRows
+            .resolve(self.markdown_rows)
+            .map(|n| n as usize)
     }
 
     /// Rows `describe` reads.
     pub fn sample_rows(&self) -> Res<u64> {
-        within(
-            "sample_rows",
-            self.sample_rows,
-            1,
-            MAX_SAMPLE_ROWS,
-            DEFAULT_SAMPLE_ROWS,
-        )
+        Limit::SampleRows.resolve(self.sample_rows)
     }
 
     /// The CSV options the call fixes.

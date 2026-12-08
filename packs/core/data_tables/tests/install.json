@@ -1,6 +1,8 @@
 {
   "install": {
-    "documents": [],
+    "documents": [
+      "EvalDefinition/data-tables-core"
+    ],
     "plugins": [
       "data_tables"
     ],

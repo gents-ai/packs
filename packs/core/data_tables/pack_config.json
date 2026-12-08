@@ -1,1 +1,20 @@
-{}
+{
+  "eval_definitions": [
+    {
+      "definition_id": "data-tables-core",
+      "comparability_version": 1,
+      "title": "data_tables: SQL over files, describing a file, and saving without replacing",
+      "subject": {
+        "kind": "agent",
+        "core_packs": [
+          "gents/data_tables"
+        ]
+      },
+      "cases": [
+        "./evals/cases/sql_query_aggregation.json",
+        "./evals/cases/csv_describe_and_filter.json",
+        "./evals/cases/save_output_no_overwrite.json"
+      ]
+    }
+  ]
+}

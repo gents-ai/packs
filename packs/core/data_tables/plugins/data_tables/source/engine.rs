@@ -125,13 +125,10 @@ impl Engine {
         order(plan)
     }
 
-    /// Starts executing a prepared query.
+    /// Starts executing a prepared query, as a plan that spawns no task (see `crate::serial`).
     pub async fn stream(&self, p: Prepared) -> Result<SendableRecordBatchStream, DataFusionError> {
-        self.ctx
-            .execute_logical_plan(p.plan)
-            .await?
-            .execute_stream()
-            .await
+        let plan = self.ctx.state().create_physical_plan(&p.plan).await?;
+        crate::serial::execute(plan, self.ctx.task_ctx())
     }
 }
 

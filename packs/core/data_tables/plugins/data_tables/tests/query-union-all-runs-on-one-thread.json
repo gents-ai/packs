@@ -1,0 +1,41 @@
+{
+  "bind": "fixtures/formats",
+  "expect": {
+    "response": {
+      "columns": [
+        {
+          "name": "name",
+          "type": "text"
+        }
+      ],
+      "rows": [
+        [
+          "Ana"
+        ],
+        [
+          "Ana"
+        ],
+        [
+          "Ana"
+        ],
+        [
+          "Bo, Jr."
+        ],
+        [
+          "Cy"
+        ],
+        [
+          "Cy"
+        ]
+      ],
+      "row_count": 6,
+      "offset": 0,
+      "order": "columns",
+      "markdown": "| name |\n| --- |\n| Ana |\n| Ana |\n| Ana |\n| Bo, Jr. |\n| Cy |\n| Cy |",
+      "warnings": []
+    }
+  },
+  "input": {
+    "sql": "SELECT name FROM people WHERE score > 8 UNION ALL SELECT name FROM people WHERE active UNION ALL SELECT name FROM people"
+  }
+}

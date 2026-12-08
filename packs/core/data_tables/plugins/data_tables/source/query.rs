@@ -34,8 +34,56 @@ const ENVELOPE_BYTES: usize = r#"{"response":}"#.len();
 /// The most bytes the Markdown table of a page may take.
 const MARKDOWN_BYTES: usize = 256 * 1024;
 
+/// Whether a page that holds `rows` rows of `bytes` bytes takes no further row. A page with no
+/// row is never full for its bytes, so one row always fits (`Packs.DataTables.pageFull`).
+pub fn page_full(rows: usize, bytes: usize, max_rows: usize, max_bytes: usize) -> bool {
+    rows == max_rows || (rows != 0 && bytes >= max_bytes)
+}
+
+/// The rows before the next page, when there is one (`Packs.DataTables.nextOffset`).
+pub fn next_offset(offset: u64, rows: u64, more: bool) -> Option<u64> {
+    more.then(|| offset + rows)
+}
+
+/// The cursor a call brought, compared with the request it is used on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CursorState {
+    Absent,
+    /// Its fingerprint is that of this request over this data.
+    Current,
+    Stale,
+}
+
+/// Where a call starts reading.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CursorStep {
+    /// From the first row.
+    Start,
+    /// From the row the cursor names.
+    Resume,
+    /// The types of the tables were settled just now, which changes the fingerprint: plan
+    /// again and compare again.
+    PlanAgain,
+    Refuse,
+}
+
+/// `settles` is whether the call settles table types at all; `settled` does so, when a stale
+/// cursor asks for it, and says whether that changed any (`Packs.DataTables.cursorStep`).
+pub fn cursor_step(
+    cursor: CursorState,
+    settles: bool,
+    settled: impl FnOnce() -> bool,
+) -> CursorStep {
+    match cursor {
+        CursorState::Absent => CursorStep::Start,
+        CursorState::Current => CursorStep::Resume,
+        CursorState::Stale if settles && settled() => CursorStep::PlanAgain,
+        CursorState::Stale => CursorStep::Refuse,
+    }
+}
+
 /// The bytes a row takes in the result, with its separator.
-fn row_len(row: &[Value]) -> usize {
+pub fn row_len(row: &[Value]) -> usize {
     serde_json::to_string(row).map_or(0, |s| s.len() + 1)
 }
 
@@ -113,7 +161,7 @@ async fn read_page(
             start = s;
         }
         for i in start..n {
-            if rows.len() == max_rows || (!rows.is_empty() && bytes >= max_bytes) {
+            if page_full(rows.len(), bytes, max_rows, max_bytes) {
                 more = true;
                 break 'outer;
             }
@@ -201,18 +249,23 @@ pub async fn run_page(
         let engine = Engine::new(Arc::clone(catalog), POOL_BYTES)?;
         let prepared = engine.prepare(sql).await?;
         let fp = fingerprint(kind, sql, catalog, prepared.order);
-        let offset = match cursor_in {
+        let (state, named) = match cursor_in {
             Some(c) => {
                 let (cursor_fp, offset) = cursor::parts(c)?;
-                if cursor_fp != fp {
-                    if settle && catalog.settle() {
-                        continue;
-                    }
-                    return Err(cursor::mismatch());
-                }
-                offset
+                let state = if cursor_fp == fp {
+                    CursorState::Current
+                } else {
+                    CursorState::Stale
+                };
+                (state, offset)
             }
-            None => 0,
+            None => (CursorState::Absent, 0),
+        };
+        let offset = match cursor_step(state, settle, || catalog.settle()) {
+            CursorStep::Start => 0,
+            CursorStep::Resume => named,
+            CursorStep::PlanAgain => continue,
+            CursorStep::Refuse => return Err(cursor::mismatch()),
         };
         match read_page(&engine, prepared, offset, max_rows, max_bytes).await {
             Ok(page) => {
@@ -317,8 +370,8 @@ pub fn page_json(page: &Page, fp: u64, markdown_rows: usize, catalog: &Catalog) 
         "markdown": md,
         "warnings": warnings,
     });
-    if page.more {
-        out["next"] = json!({"cursor": cursor::encode(fp, page.offset + page.rows.len() as u64)});
+    if let Some(next) = next_offset(page.offset, page.rows.len() as u64, page.more) {
+        out["next"] = json!({"cursor": cursor::encode(fp, next)});
     }
     out
 }
