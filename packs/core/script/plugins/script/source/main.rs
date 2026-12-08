@@ -1,5 +1,7 @@
 use std::io::{Read, Write};
 
+#[cfg(target_arch = "wasm32")]
+use script::HostCode;
 use script::HostError;
 
 #[cfg(target_arch = "wasm32")]
@@ -13,23 +15,19 @@ extern "C" {
 fn invoke(request: String) -> Result<String, HostError> {
     // SAFETY: the host reads the request buffer while it is alive and writes
     // at most the capacity of the result buffer in this module's memory.
-    let length = unsafe { host_call(request.as_ptr(), request.len()) };
-    // The host answers -2 only when the invocation has stopped; its other
-    // negative codes refuse this one request.
-    if length == -2 {
-        return Err(HostError::Stopped);
-    }
-    if length == -4 {
-        return Err(HostError::Failed(
-            "TOO_LARGE: host call request exceeds the 1 MiB limit".into(),
-        ));
-    }
-    if length < 0 {
-        return Err(HostError::Failed("host call exceeded its bounds".into()));
-    }
-    let mut bytes = vec![0; length as usize];
+    let length = match script::host_code(unsafe { host_call(request.as_ptr(), request.len()) }) {
+        HostCode::Stopped => return Err(HostError::Stopped),
+        HostCode::TooLarge => {
+            return Err(HostError::Failed(
+                "TOO_LARGE: host call request exceeds the 1 MiB limit".into(),
+            ));
+        }
+        HostCode::Refused => return Err(HostError::Failed("host call exceeded its bounds".into())),
+        HostCode::Answer(length) => length,
+    };
+    let mut bytes = vec![0; length];
     let written = unsafe { read_result(bytes.as_mut_ptr(), bytes.len()) };
-    if written != length {
+    if usize::try_from(written) != Ok(length) {
         return Err(HostError::Failed("incomplete host result".into()));
     }
     String::from_utf8(bytes).map_err(|e| HostError::Failed(e.to_string()))

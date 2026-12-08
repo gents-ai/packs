@@ -1,0 +1,43 @@
+{
+  "case_id": "help_tools_topic",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "help",
+      "prompt": "Do not run any JavaScript and do not guess. Call the script tool's help for its tools topic, then answer from that text: how many results does searchTools return when no limit is given, and how many consecutive calls to read-only tools, started before being awaited, run together as one batch?",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "script"
+            ],
+            "forbidden": [
+              "bash",
+              "process"
+            ],
+            "max_calls": 3,
+            "route_reason": "The prompt asks for the script tool's own help topic."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              {
+                "matches": "(?i)\\b(8|eight)\\b"
+              },
+              {
+                "matches": "(?i)\\b(4|four)\\b"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ]
+    }
+  ]
+}

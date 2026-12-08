@@ -23,5 +23,26 @@
         ]
       }
     }
+  ],
+  "eval_definitions": [
+    {
+      "definition_id": "script-core",
+      "comparability_version": 1,
+      "title": "Script: sealed compute, help and caller-tool composition",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "engineer"
+        ],
+        "core_packs": [
+          "gents/script"
+        ]
+      },
+      "cases": [
+        "./evals/cases/compute_sealed.json",
+        "./evals/cases/help_tools_topic.json",
+        "./evals/cases/compose_caller_tools.json"
+      ]
+    }
   ]
 }

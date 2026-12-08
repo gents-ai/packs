@@ -16,6 +16,8 @@ mod case_files_tests;
 pub mod cli;
 pub mod cols;
 pub mod common;
+#[cfg(test)]
+mod conformance_tests;
 pub mod csvio;
 pub mod ctx;
 pub mod dates;

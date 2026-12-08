@@ -1,0 +1,55 @@
+{
+  "case_id": "help_types_limits",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "help",
+      "prompt": "Do not draw anything and do not guess. Look it up in the charts tool's help topic on chart types, then answer: past how many slices does a pie chart group the smallest into Other, and what is the largest number of bins a histogram accepts?",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "charts"
+            ],
+            "max_calls": 3,
+            "route_reason": "The prompt asks for the charts tool's own help topic."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "tool_result_matches",
+          "params": {
+            "expect": [
+              {
+                "field": "response.help",
+                "equals": "types"
+              },
+              {
+                "field": "response.text",
+                "contains": "more than 12 slices"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              {
+                "matches": "\\b12\\b"
+              },
+              {
+                "matches": "\\b200\\b"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ]
+    }
+  ]
+}

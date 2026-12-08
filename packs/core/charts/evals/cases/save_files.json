@@ -1,0 +1,90 @@
+{
+  "case_id": "save_files",
+  "split": "validation",
+  "reducer": "all",
+  "fixtures": {
+    "files": [
+      {
+        "path": "latency.csv",
+        "contents": "day,p95_ms\nMon,212\nTue,198\nWed,305\nThu,187\nFri,240\n"
+      }
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "save",
+      "prompt": "latency.csv in the workspace root has the columns day and p95_ms. I want to keep this chart: with the charts tool draw a bar chart of p95_ms by day from that file and save it in the workspace as out/latency (both the SVG and the PNG). Tell me the files that were written, exactly as the tool reports them, and the worst day.",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "charts"
+            ],
+            "max_calls": 4,
+            "route_reason": "The prompt asks for the charts tool's save."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "tool_result_matches",
+          "params": {
+            "expect": [
+              {
+                "field": "response.chart",
+                "equals": "bar"
+              },
+              {
+                "field": "response.alt",
+                "contains": "highest 305 at Wed"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "captured_files_match",
+          "params": {
+            "name": "saved",
+            "expect": [
+              {
+                "path": "out/latency.svg",
+                "exists": true
+              },
+              {
+                "path": "out/latency.svg",
+                "contains": "<svg"
+              },
+              {
+                "path": "out/latency.png",
+                "exists": true
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "out/latency.svg",
+              "out/latency.png",
+              {
+                "matches": "(?i)\\bWed"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ],
+      "capture": [
+        {
+          "kind": "file",
+          "name": "saved",
+          "glob": "out/*"
+        }
+      ]
+    }
+  ]
+}

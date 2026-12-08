@@ -1,6 +1,8 @@
 {
   "install": {
-    "documents": [],
+    "documents": [
+      "EvalDefinition/charts-core"
+    ],
     "plugins": [
       "charts"
     ],

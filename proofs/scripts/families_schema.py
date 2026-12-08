@@ -7,7 +7,10 @@
 The schema lists every conformance family key with its wire shape, in the
 layout Gents's `gents_lean_vocab::family::render_family_schema` writes, so
 `tla_check.py --schema` and the Gents family tools read it as they read
-Gents's own.
+Gents's own. Each family also carries its `cases`, the model's answer on
+every input of its domain: a pack plugin's `cargo test` runs without Lean, so
+its conformance test replays the cases checked in here, and `--check` keeps
+them the ones the model emits.
 """
 import json
 import sys
@@ -32,7 +35,8 @@ def render(contract):
         return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
     kinds = {
-        "functions": {key: {"input": family["input"], "output": family["output"]}
+        "functions": {key: {"input": family["input"], "output": family["output"],
+                            "cases": family["cases"]}
                       for key, family in contract["families"].items()},
         "vocabularies": contract["family_vocabularies"],
     }

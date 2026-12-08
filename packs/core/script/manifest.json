@@ -62,6 +62,9 @@
   "assets": [
     "README.md",
     "pack_config.json",
+    "evals/cases/compose_caller_tools.json",
+    "evals/cases/compute_sealed.json",
+    "evals/cases/help_tools_topic.json",
     "plugins/script.afb",
     "plugins/script/TOOL.md",
     "plugins/script/tests/compute.json",

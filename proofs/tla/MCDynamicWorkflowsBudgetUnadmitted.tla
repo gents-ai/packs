@@ -1,0 +1,3 @@
+---- MODULE MCDynamicWorkflowsBudgetUnadmitted ----
+EXTENDS DynamicWorkflowsBudget
+====
