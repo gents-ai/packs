@@ -9,6 +9,8 @@ mod chain;
 mod codes;
 #[cfg(test)]
 mod codes_tests;
+#[cfg(test)]
+mod conformance_tests;
 mod cursor;
 mod cx;
 mod decode;

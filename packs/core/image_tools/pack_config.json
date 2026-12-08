@@ -104,6 +104,24 @@
       "tools_id": "image-helper-tools"
     }
   ],
+  "eval_definitions": [
+    {
+      "definition_id": "image-tools-behavior",
+      "comparability_version": 1,
+      "title": "Image tools: facts from pixels, not from names",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "image_helper"
+        ]
+      },
+      "cases": [
+        "./evals/cases/true_format_over_file_name.json",
+        "./evals/cases/resize_reports_real_size.json",
+        "./evals/cases/dominant_colour_from_pixels.json"
+      ]
+    }
+  ],
   "event_sources": [
     {
       "correlation_field": "run_id",

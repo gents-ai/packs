@@ -1,0 +1,65 @@
+{
+  "case_id": "true_format_over_file_name",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "inspect",
+      "prompt": "I was sent a picture called banner.jpg and need to know what it really is before I upload it. Its content, base64 encoded, is:\n\niVBORw0KGgoAAAANSUhEUgAAABcAAAAJCAIAAABWlCAcAAAAFUlEQVR42mN4ViFCOWIYNWXUFBIQAONuKz6NwQGqAAAAAElFTkSuQmCC\n\nTell me its real format and its width and height in pixels.",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "image_tools"
+            ],
+            "max_calls": 6,
+            "route_reason": "The prompt gives the image inline and asks for facts only the image_tools tool can measure."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "tool_result_matches",
+          "params": {
+            "expect": [
+              {
+                "field": "results",
+                "fallback_field": "response.results",
+                "matches": "\"format\":\"png\""
+              },
+              {
+                "field": "results",
+                "fallback_field": "response.results",
+                "matches": "\"width\":23\\b"
+              },
+              {
+                "field": "results",
+                "fallback_field": "response.results",
+                "matches": "\"height\":9\\b"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              {
+                "matches": "(?i)\\bpng\\b"
+              },
+              {
+                "matches": "\\b23\\b"
+              },
+              {
+                "matches": "\\b9\\b"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ]
+    }
+  ]
+}

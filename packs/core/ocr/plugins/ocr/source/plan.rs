@@ -18,8 +18,8 @@ const MAX_CHUNKS: u32 = 64;
 const UNITS_PER_CHUNK: u32 = 20;
 
 #[derive(Serialize)]
-struct Chunk {
-    pages: String,
+pub(crate) struct Chunk {
+    pub(crate) pages: String,
 }
 
 #[derive(Serialize)]
@@ -56,7 +56,7 @@ fn is_zero(n: &usize) -> bool {
 }
 
 /// Ranges of `per` units that cover `1..=count` once each, widened so there are at most [`MAX_CHUNKS`].
-fn ranges(count: u32, per: u32) -> Vec<Chunk> {
+pub(crate) fn ranges(count: u32, per: u32) -> Vec<Chunk> {
     let per = per.max(count.div_ceil(MAX_CHUNKS)).max(1);
     (1..=count)
         .step_by(per as usize)

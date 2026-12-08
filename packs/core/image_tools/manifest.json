@@ -2,6 +2,9 @@
   "assets": [
     "README.md",
     "agent_behaviors/image_helper/system_prompt.md",
+    "evals/cases/dominant_colour_from_pixels.json",
+    "evals/cases/resize_reports_real_size.json",
+    "evals/cases/true_format_over_file_name.json",
     "notice.md",
     "pack_config.json",
     "plugins/image_tools.afb",

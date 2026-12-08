@@ -219,6 +219,25 @@ test time only. The expected output of each plugin case was produced by the
 plugin and then read field by field; what it means is asserted independently by
 the native tests above, and the WebAssembly host must reproduce the same bytes.
 
+## Model and evals
+
+The decisions that need no pixels have a Lean model, `proofs/Packs/ImageTools.lean`
+at the repository root: which sizes are admitted, the size a fit, a fill or a
+view resamples to, which steps a chain may hold and in what order, which format
+a name means, and whether a save may replace a file. It proves, among others,
+that no resize is planned to a size over the pixel cap, that an admitted chain
+holds 1 to 16 steps with the image-producing step last, and that an existing
+file is replaced only with `overwrite`. `source/conformance_tests.rs` runs the
+model's contract program (`lake exe contracts` in `proofs/`, so `cargo test`
+needs the Lean toolchain) and replays every case it emits against the functions
+that make the decision.
+
+`evals/cases/` holds the behavioral eval `image-tools-behavior`: the helper
+must take a picture's format from its content when its name says otherwise,
+report the size a resize really produced, and name a swatch's dominant colour
+from its pixels. Each case sends its picture inline, so a trial needs no files.
+Check a case with `gents utils eval checks --validate-case <file>`.
+
 ## Licences
 
 The plugin embeds no model or data file; its Rust dependencies are all

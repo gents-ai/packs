@@ -543,3 +543,25 @@ Chandra for what was read and what was not).
   commits.
 - To refresh a case's expectation after an intended change, run the plugin on
   the fixture with `gents config pack plugin run` and review the diff before committing it.
+
+## Model and evals
+
+The decisions that need no document have a Lean model, `proofs/Packs/Ocr.lean`
+at the repository root: which options a call accepts, which page a selection
+reads next, how a plan splits a file into ranges, when OCR runs, whether a page
+may go to the remote backend, and what a call does with a unit that does not
+fit its output budget. It proves, among others, that reading follows the
+selected pages in order without skipping one, that a plan lists at most 64
+ranges and covers every page, that nothing is sent to a remote backend without
+the host's offer, and that the first unit of a call is never left for the next
+call. `proofs/tla/OcrPageBudget.tla` checks the same reading across calls: no
+call passes its budget, every call that stops has delivered something, and
+each selected page arrives whole, once and in order.
+`source/conformance_tests.rs` runs the model's contract program
+(`lake exe contracts` in `proofs/`, so `cargo test` needs the Lean toolchain)
+and replays every case it emits against the functions that make the decision.
+
+`evals/cases/` holds the behavioral eval `ocr-document-reading`: the reader
+must answer from a CSV it read, list a folder with plan mode instead of reading
+it, and report a missing file in one sentence instead of inventing its content.
+Check a case with `gents utils eval checks --validate-case <file>`.

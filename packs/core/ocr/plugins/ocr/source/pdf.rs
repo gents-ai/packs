@@ -831,11 +831,7 @@ fn page<'a>(
     }
     let visual = col.any_image || col.paths > 0;
     let scanned = (!text_ok && visual) || (col.background && col.mapped < STAMP_CHARS);
-    let want_ocr = match ctx.opts.ocr {
-        OcrMode::Always => true,
-        OcrMode::Never => false,
-        OcrMode::Auto => scanned,
-    };
+    let want_ocr = ctx.opts.ocr.wants(scanned);
     if !want_ocr && !text_ok && visual && ctx.opts.ocr == OcrMode::Never {
         acc.warn(format!(
             "page {n}: no usable text layer and ocr is never, so the page was not read"
