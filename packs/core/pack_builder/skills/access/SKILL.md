@@ -7,6 +7,7 @@ Access control has two layers: **Tools grants** (which collections an agent can 
 For new collections or sharing boundaries, list who reads, who writes, and who must never see each collection (common shapes: private to owner, shared by named app agents, per-record owner, or append-only log).
 
 - Grant each agent only the minimum `defra_query_collections` and `write_collections` (or narrow `DatastoreToolSurface` entries) its role needs.
+- Select an enabled `DatastoreToolSurface` in `Tools.datastore.datastore_tool_surface_ids` to grant its typed reads/writes directly — these work without enabling `enable_defra_query` or `write_collections` (which only gate raw `db query`/`db mutate`).
 - Avoid granting broad `db` writes or `config` grants to a routine worker agent when a scoped surface suffices.
 
 ## Per-document ACP invariants
