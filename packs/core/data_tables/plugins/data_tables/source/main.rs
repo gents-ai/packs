@@ -4,9 +4,7 @@
 use std::io::{Read, Write};
 use std::sync::Arc;
 
-mod bounded;
 mod catalog;
-mod checked;
 #[cfg(test)]
 mod conformance_tests;
 mod csv;
@@ -36,8 +34,8 @@ mod query_tests;
 mod render;
 #[cfg(test)]
 mod rules_tests;
-mod serial;
 mod sheet;
+mod sql;
 mod table;
 mod tables;
 #[cfg(test)]
@@ -92,24 +90,6 @@ pub fn run(raw: &str) -> Res<String> {
 
 /// Runs a checked input.
 pub fn call(input: &Input) -> Res<serde_json::Value> {
-    block_on(call_async(input))
-}
-
-/// Drives `future` to its end on this thread. The plugin is one thread with no timers and no
-/// I/O readiness to wait for: its scans are synchronous iterators and every plan is made to
-/// spawn no task (see `serial`), so a future that is not ready has only yielded and is polled
-/// again.
-pub fn block_on<F: Future>(future: F) -> F::Output {
-    let mut future = std::pin::pin!(future);
-    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-    loop {
-        if let std::task::Poll::Ready(value) = future.as_mut().poll(&mut context) {
-            return value;
-        }
-    }
-}
-
-async fn call_async(input: &Input) -> Res<serde_json::Value> {
     // A query may read no table at all (`SELECT 1 + 1`); every other mode needs data to look at.
     let mode = input.mode()?;
     if input.path.is_none() && input.tables.is_none() && mode != Mode::Query {
@@ -123,9 +103,9 @@ async fn call_async(input: &Input) -> Res<serde_json::Value> {
     )?);
     match mode {
         Mode::Tables => tables::list(input, &catalog),
-        Mode::Describe => tables::describe(input, &catalog).await,
-        Mode::Query => query::query(input, &catalog).await,
-        Mode::Export => export::export(input, &catalog).await,
+        Mode::Describe => tables::describe(input, &catalog),
+        Mode::Query => query::query(input, &catalog),
+        Mode::Export => export::export(input, &catalog),
     }
 }
 

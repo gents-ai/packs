@@ -7,7 +7,7 @@
 //! rows and a few sample rows, and says when it only saw a sample.
 use std::sync::Arc;
 
-use arrow::datatypes::DataType;
+use arrow_schema::DataType;
 use serde_json::{Value, json};
 
 use crate::Res;
@@ -212,7 +212,7 @@ fn countable(t: &DataType) -> bool {
 }
 
 /// The `describe` mode.
-pub async fn describe(input: &Input, catalog: &Arc<Catalog>) -> Res<Value> {
+pub fn describe(input: &Input, catalog: &Arc<Catalog>) -> Res<Value> {
     let specs = selected(input, catalog)?;
     let sample = input.sample_rows()?;
     let extra = [
@@ -228,7 +228,7 @@ pub async fn describe(input: &Input, catalog: &Arc<Catalog>) -> Res<Value> {
     let (mut tables, mut markdown_parts) = (Vec::new(), Vec::new());
     for spec in page {
         let mut entry = header(spec);
-        match describe_one(spec, input, catalog, sample).await {
+        match describe_one(spec, input, catalog, sample) {
             Ok((fields, md)) => {
                 entry.extend(fields);
                 markdown_parts.push(md);
@@ -248,7 +248,7 @@ pub async fn describe(input: &Input, catalog: &Arc<Catalog>) -> Res<Value> {
     Ok(out)
 }
 
-async fn describe_one(
+fn describe_one(
     spec: &Spec,
     input: &Input,
     catalog: &Arc<Catalog>,
@@ -296,7 +296,7 @@ async fn describe_one(
         "SELECT {} FROM (SELECT * FROM {tname} LIMIT {sample})",
         select.join(", ")
     );
-    let (stats, _) = run_page(catalog, "describe", &stats_sql, None, false, 1, 1_000_000).await?;
+    let (stats, _) = run_page(catalog, "describe", &stats_sql, None, false, 1, 1_000_000)?;
     let row = stats.rows.first().ok_or("the table could not be read")?;
     let at = |name: &str| {
         stats
@@ -352,8 +352,7 @@ async fn describe_one(
         false,
         SAMPLE_ROWS_SHOWN,
         1_000_000,
-    )
-    .await?;
+    )?;
     let mut fields = serde_json::Map::new();
     fields.insert("row_count".into(), total.map_or(Value::Null, |n| json!(n)));
     fields.insert("rows_scanned".into(), json!(scanned));

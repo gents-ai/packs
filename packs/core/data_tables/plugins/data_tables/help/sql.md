@@ -1,4 +1,4 @@
-The engine is Apache DataFusion (PostgreSQL-like). Table and column names keep their case: `Sales` and `sales`
+The dialect is PostgreSQL-like read-only SQL. Table and column names keep their case: `Sales` and `sales`
 are different, and a name with spaces or other characters is written in double quotes (`"Order Date"`). String
 literals use single quotes. Dates are `DATE '2024-01-31'`, timestamps `TIMESTAMP '2024-01-31 12:00:00'`.
 Useful: `date_trunc`, `extract`, `to_timestamp`, `cast(x AS DECIMAL(18,2))`, `coalesce`, `nullif`, `regexp_like`,

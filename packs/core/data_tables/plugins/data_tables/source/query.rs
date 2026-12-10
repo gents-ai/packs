@@ -7,14 +7,12 @@
 //! nothing because the query is run again, in the same order, from the top.
 use std::sync::Arc;
 
-use datafusion::common::DataFusionError;
-use futures::StreamExt;
 use serde_json::{Value, json};
 
 use crate::Res;
 use crate::catalog::Catalog;
 use crate::cursor;
-use crate::engine::{Engine, Order, Prepared, explain, plain, scan_error};
+use crate::engine::{Engine, EngineError, Order, Prepared, explain, plain, scan_error};
 use crate::input::Input;
 use crate::render::{cell_json, cut_at, markdown_capped, type_name};
 use crate::table::{Fnv, ScanError};
@@ -132,15 +130,15 @@ pub fn fingerprint(kind: &str, sql: &str, catalog: &Catalog, order: Order) -> u6
     h.0
 }
 
-async fn read_page(
+fn read_page(
     engine: &Engine,
     prepared: Prepared,
     offset: u64,
     max_rows: usize,
     max_bytes: usize,
-) -> Result<Page, DataFusionError> {
+) -> Result<Page, EngineError> {
     let order = prepared.order;
-    let mut stream = engine.stream(prepared).await?;
+    let mut stream = engine.stream(prepared)?;
     let schema = stream.schema();
     let columns: Vec<(String, String)> = schema
         .fields()
@@ -151,7 +149,7 @@ async fn read_page(
     let mut rows: Vec<Vec<Value>> = Vec::new();
     let (mut cut, mut non_finite, mut big_ints, mut shortened) = (0u64, 0u64, 0u64, 0u64);
     let mut more = false;
-    'outer: while let Some(batch) = stream.next().await {
+    'outer: for batch in &mut stream {
         let batch = plain(&batch?)?;
         let n = batch.num_rows();
         let mut start = 0;
@@ -236,7 +234,7 @@ async fn read_page(
 /// a next page first reads the sampled tables in full to settle their types, so that every page
 /// of the chain has the same column types; a later page of that chain does the same on seeing
 /// the first page's cursor.
-pub async fn run_page(
+pub fn run_page(
     catalog: &Arc<Catalog>,
     kind: &str,
     sql: &str,
@@ -247,7 +245,7 @@ pub async fn run_page(
 ) -> Res<(Page, u64)> {
     loop {
         let engine = Engine::new(Arc::clone(catalog), POOL_BYTES)?;
-        let prepared = engine.prepare(sql).await?;
+        let prepared = engine.prepare(sql)?;
         let fp = fingerprint(kind, sql, catalog, prepared.order);
         let (state, named) = match cursor_in {
             Some(c) => {
@@ -267,7 +265,7 @@ pub async fn run_page(
             CursorStep::PlanAgain => continue,
             CursorStep::Refuse => return Err(cursor::mismatch()),
         };
-        match read_page(&engine, prepared, offset, max_rows, max_bytes).await {
+        match read_page(&engine, prepared, offset, max_rows, max_bytes) {
             Ok(page) => {
                 if settle && page.more && catalog.settle() {
                     continue;
@@ -293,7 +291,7 @@ pub async fn run_page(
 }
 
 /// The `query` mode.
-pub async fn query(input: &Input, catalog: &Arc<Catalog>) -> Res<Value> {
+pub fn query(input: &Input, catalog: &Arc<Catalog>) -> Res<Value> {
     let sql = input.sql()?;
     let (page, fp) = run_page(
         catalog,
@@ -303,8 +301,7 @@ pub async fn query(input: &Input, catalog: &Arc<Catalog>) -> Res<Value> {
         true,
         input.max_rows()?,
         input.max_bytes()?,
-    )
-    .await?;
+    )?;
     fit(page, fp, input.markdown_rows()?, catalog)
 }
 
