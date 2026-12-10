@@ -15,7 +15,6 @@ reproduced in full at the end of this file; CC0-1.0 (tiny-keccak) is a public-do
 (https://creativecommons.org/publicdomain/zero/1.0/legalcode).
 
 Main components
-  Apache DataFusion (datafusion and its datafusion-* crates)  Apache-2.0  https://github.com/apache/datafusion
   Apache Arrow for Rust (arrow-*), Parquet (parquet)          Apache-2.0  https://github.com/apache/arrow-rs
   sqlparser                                                   Apache-2.0  https://github.com/apache/datafusion-sqlparser-rs
   ruzstd (zstd decoding and encoding)                         MIT         https://github.com/KillingSpark/zstd-rs
@@ -32,225 +31,96 @@ zstd library (BSD-3-Clause or GPL-2.0, library not distributed) to check the dec
 Crates linked into the plugin
 
   adler2 2.0.1  0BSD OR MIT OR Apache-2.0
-  ahash 0.8.12  MIT OR Apache-2.0
+  ahash 0.8.17  MIT OR Apache-2.0
   aho-corasick 1.1.5  Unlicense OR MIT
   alloc-no-stdlib 2.0.4  BSD-3-Clause
   alloc-stdlib 0.2.4  BSD-3-Clause
-  allocator-api2 0.2.21  MIT OR Apache-2.0
-  arrow 59.3.0  Apache-2.0
-  arrow-arith 59.3.0  Apache-2.0
-  arrow-array 59.3.0  Apache-2.0 AND MIT
-  arrow-buffer 59.3.0  Apache-2.0
-  arrow-cast 59.3.0  Apache-2.0
-  arrow-csv 59.3.0  Apache-2.0
-  arrow-data 59.3.0  Apache-2.0
-  arrow-ipc 59.3.0  Apache-2.0
-  arrow-json 59.3.0  Apache-2.0
-  arrow-ord 59.3.0  Apache-2.0
-  arrow-row 59.3.0  Apache-2.0
-  arrow-schema 59.3.0  Apache-2.0
-  arrow-select 59.3.0  Apache-2.0
-  arrow-string 59.3.0  Apache-2.0
-  async-trait 0.1.92  MIT OR Apache-2.0
+  arrow-array 59.3.3  Apache-2.0 AND MIT
+  arrow-buffer 59.3.3  Apache-2.0
+  arrow-cast 59.3.3  Apache-2.0
+  arrow-data 59.3.3  Apache-2.0
+  arrow-ipc 59.3.3  Apache-2.0
+  arrow-ord 59.3.3  Apache-2.0
+  arrow-schema 59.3.3  Apache-2.0
+  arrow-select 59.3.3  Apache-2.0
   atoi 2.0.0  MIT
   base64 0.22.1  MIT OR Apache-2.0
   base64 0.23.1  MIT OR Apache-2.0
-  bigdecimal 0.4.11  MIT/Apache-2.0
   bitflags 2.13.2  MIT OR Apache-2.0
   brotli 8.0.4  BSD-3-Clause AND MIT
   brotli-decompressor 5.0.3  BSD-3-Clause/MIT
-  bumpalo 3.20.3  MIT OR Apache-2.0
-  bytes 1.12.1  MIT
+  bumpalo 3.20.4  MIT OR Apache-2.0
+  bytes 1.12.2  MIT
   cfg-if 1.0.5  MIT OR Apache-2.0
-  chrono 0.4.45  MIT OR Apache-2.0
+  chrono 0.4.46  MIT OR Apache-2.0
   chrono-tz 0.10.4  MIT OR Apache-2.0
-  comfy-table 7.2.2  MIT
-  const-random 0.1.18  MIT OR Apache-2.0
-  const-random-macro 0.1.16  MIT OR Apache-2.0
-  crc32fast 1.5.2  MIT OR Apache-2.0
-  crossbeam-utils 0.8.23  MIT OR Apache-2.0
+  const-random 0.1.20  MIT OR Apache-2.0
+  const-random-macro 0.1.18  MIT OR Apache-2.0
+  crc32fast 1.5.6  MIT OR Apache-2.0
   crunchy 0.2.4  MIT
-  csv 1.4.0  Unlicense/MIT
-  csv-core 0.1.13  Unlicense/MIT
-  dashmap 6.2.1  MIT
-  datafusion 55.1.0  Apache-2.0
-  datafusion-catalog 55.1.0  Apache-2.0
-  datafusion-catalog-listing 55.1.0  Apache-2.0
-  datafusion-common 55.1.0  Apache-2.0
-  datafusion-common-runtime 55.1.0  Apache-2.0
-  datafusion-datasource 55.1.0  Apache-2.0
-  datafusion-datasource-arrow 55.1.0  Apache-2.0
-  datafusion-datasource-csv 55.1.0  Apache-2.0
-  datafusion-datasource-json 55.1.0  Apache-2.0
-  datafusion-doc 55.1.0  Apache-2.0
-  datafusion-execution 55.1.0  Apache-2.0
-  datafusion-expr 55.1.0  Apache-2.0
-  datafusion-expr-common 55.1.0  Apache-2.0
-  datafusion-functions 55.1.0  Apache-2.0
-  datafusion-functions-aggregate 55.1.0  Apache-2.0
-  datafusion-functions-aggregate-common 55.1.0  Apache-2.0
-  datafusion-functions-nested 55.1.0  Apache-2.0
-  datafusion-functions-table 55.1.0  Apache-2.0
-  datafusion-functions-window 55.1.0  Apache-2.0
-  datafusion-functions-window-common 55.1.0  Apache-2.0
-  datafusion-macros 55.1.0  Apache-2.0
-  datafusion-optimizer 55.1.0  Apache-2.0
-  datafusion-physical-expr 55.1.0  Apache-2.0
-  datafusion-physical-expr-adapter 55.1.0  Apache-2.0
-  datafusion-physical-expr-common 55.1.0  Apache-2.0
-  datafusion-physical-optimizer 55.1.0  Apache-2.0
-  datafusion-physical-plan 55.1.0  Apache-2.0
-  datafusion-pruning 55.1.0  Apache-2.0
-  datafusion-session 55.1.0  Apache-2.0
-  datafusion-sql 55.1.0  Apache-2.0
-  displaydoc 0.2.7  MIT OR Apache-2.0
-  either 1.18.0  MIT OR Apache-2.0
-  equivalent 1.0.2  Apache-2.0 OR MIT
-  errno 0.3.14  MIT OR Apache-2.0
-  fastrand 2.5.0  Apache-2.0 OR MIT
-  fixedbitset 0.5.7  MIT OR Apache-2.0
+  equivalent 1.0.3  Apache-2.0 OR MIT
   flatbuffers 25.12.19  Apache-2.0
-  flate2 1.1.10  MIT OR Apache-2.0
-  foldhash 0.1.5  Zlib
+  flate2 1.1.11  MIT OR Apache-2.0
   foldhash 0.2.0  Zlib
-  form_urlencoded 1.2.2  MIT OR Apache-2.0
-  futures 0.3.34  MIT OR Apache-2.0
-  futures-channel 0.3.34  MIT OR Apache-2.0
-  futures-core 0.3.34  MIT OR Apache-2.0
-  futures-executor 0.3.34  MIT OR Apache-2.0
-  futures-io 0.3.34  MIT OR Apache-2.0
-  futures-macro 0.3.34  MIT OR Apache-2.0
-  futures-sink 0.3.34  MIT OR Apache-2.0
-  futures-task 0.3.34  MIT OR Apache-2.0
-  futures-util 0.3.34  MIT OR Apache-2.0
-  getrandom 0.2.17  MIT OR Apache-2.0
-  getrandom 0.3.4  MIT OR Apache-2.0
-  getrandom 0.4.3  MIT OR Apache-2.0
-  glob 0.3.4  MIT OR Apache-2.0
+  getrandom 0.4.4  MIT OR Apache-2.0
   half 2.7.1  MIT OR Apache-2.0
-  hashbrown 0.14.5  MIT OR Apache-2.0
-  hashbrown 0.15.5  MIT OR Apache-2.0
-  hashbrown 0.17.1  MIT OR Apache-2.0
-  hex 0.4.3  MIT OR Apache-2.0
-  http 1.5.0  MIT OR Apache-2.0
-  humantime 2.4.0  MIT OR Apache-2.0
-  icu_collections 2.3.0  Unicode-3.0
-  icu_locale_core 2.3.0  Unicode-3.0
-  icu_normalizer 2.3.0  Unicode-3.0
-  icu_normalizer_data 2.3.0  Unicode-3.0
-  icu_properties 2.3.0  Unicode-3.0
-  icu_properties_data 2.3.0  Unicode-3.0
-  icu_provider 2.3.1  Unicode-3.0
-  idna 1.1.0  MIT OR Apache-2.0
-  idna_adapter 1.2.2  Apache-2.0 OR MIT
+  hashbrown 0.17.2  MIT OR Apache-2.0
   indexmap 2.14.2  Apache-2.0 OR MIT
-  itertools 0.14.0  MIT OR Apache-2.0
-  itertools 0.15.0  MIT OR Apache-2.0
-  itoa 1.0.18  MIT OR Apache-2.0
+  itoa 1.0.19  MIT OR Apache-2.0
   lexical-core 1.0.6  MIT/Apache-2.0
   lexical-parse-float 1.0.6  MIT/Apache-2.0
   lexical-parse-integer 1.0.6  MIT/Apache-2.0
   lexical-util 1.0.7  MIT/Apache-2.0
   lexical-write-float 1.0.6  MIT/Apache-2.0
   lexical-write-integer 1.0.6  MIT/Apache-2.0
-  libc 0.2.190  MIT OR Apache-2.0
+  libc 0.2.191  MIT OR Apache-2.0
   libm 0.2.16  MIT
-  litemap 0.8.3  Unicode-3.0
-  lock_api 0.4.14  MIT OR Apache-2.0
-  log 0.4.34  MIT OR Apache-2.0
-  lz4_flex 0.14.0  MIT
-  memchr 2.8.3  Unlicense OR MIT
+  log 0.4.35  MIT OR Apache-2.0
+  lz4_flex 0.14.2  MIT
+  memchr 2.8.4  Unlicense OR MIT
   miniz_oxide 0.9.1  MIT OR Zlib OR Apache-2.0
-  num-bigint 0.4.8  MIT OR Apache-2.0
   num-bigint 0.5.1  MIT OR Apache-2.0
   num-complex 0.4.6  MIT OR Apache-2.0
   num-integer 0.1.47  MIT OR Apache-2.0
   num-traits 0.2.19  MIT OR Apache-2.0
-  object_store 0.13.2  MIT/Apache-2.0
   once_cell 1.21.4  MIT OR Apache-2.0
-  parking_lot 0.12.5  MIT OR Apache-2.0
-  parking_lot_core 0.9.12  MIT OR Apache-2.0
-  parquet 59.3.0  Apache-2.0
-  percent-encoding 2.3.2  MIT OR Apache-2.0
-  petgraph 0.8.3  MIT OR Apache-2.0
+  parquet 59.3.3  Apache-2.0
   phf 0.12.1  MIT
   phf_shared 0.12.1  MIT
-  pin-project 1.1.13  Apache-2.0 OR MIT
-  pin-project-internal 1.1.13  Apache-2.0 OR MIT
-  pin-project-lite 0.2.17  Apache-2.0 OR MIT
-  potential_utf 0.1.6  Unicode-3.0
-  ppv-lite86 0.2.21  MIT OR Apache-2.0
   proc-macro2 1.0.107  MIT OR Apache-2.0
   quick-xml 0.42.0  MIT
   quote 1.0.47  MIT OR Apache-2.0
-  rand 0.9.5  MIT OR Apache-2.0
-  rand_chacha 0.9.0  MIT OR Apache-2.0
-  rand_core 0.9.5  MIT OR Apache-2.0
-  regex 1.13.1  MIT OR Apache-2.0
-  regex-automata 0.4.18  MIT OR Apache-2.0
-  regex-syntax 0.8.11  MIT OR Apache-2.0
-  rustix 1.1.5  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+  regex 1.13.2  MIT OR Apache-2.0
+  regex-automata 0.4.19  MIT OR Apache-2.0
+  regex-syntax 0.8.12  MIT OR Apache-2.0
   ruzstd 0.8.3  MIT
   ryu 1.0.23  Apache-2.0 OR BSL-1.0
-  same-file 1.0.6  Unlicense/MIT
-  scopeguard 1.2.0  MIT OR Apache-2.0
   seq-macro 0.3.6  MIT OR Apache-2.0
-  serde 1.0.229  MIT OR Apache-2.0
-  serde_core 1.0.229  MIT OR Apache-2.0
-  serde_derive 1.0.229  MIT OR Apache-2.0
-  serde_json 1.0.151  MIT OR Apache-2.0
+  serde 1.0.230  MIT OR Apache-2.0
+  serde_core 1.0.230  MIT OR Apache-2.0
+  serde_derive 1.0.230  MIT OR Apache-2.0
+  serde_json 1.0.157  MIT OR Apache-2.0
   simd-adler32 0.3.10  MIT
-  simdutf8 0.1.5  MIT OR Apache-2.0
-  siphasher 1.0.4  MIT OR Apache-2.0
-  slab 0.4.12  MIT
-  smallvec 1.16.2  MIT OR Apache-2.0
+  siphasher 1.0.5  MIT OR Apache-2.0
   snap 1.1.2  BSD-3-Clause
   sqlparser 0.62.0  Apache-2.0
   sqlparser_derive 0.5.0  Apache-2.0
-  stable_deref_trait 1.2.1  MIT OR Apache-2.0
   syn 2.0.119  MIT OR Apache-2.0
-  syn 3.0.6  MIT OR Apache-2.0
-  synstructure 0.14.0  MIT
-  tempfile 3.27.0  MIT OR Apache-2.0
-  thiserror 2.0.21  MIT OR Apache-2.0
-  thiserror-impl 2.0.21  MIT OR Apache-2.0
+  syn 3.0.10  MIT OR Apache-2.0
   tiny-keccak 2.0.2  CC0-1.0
-  tinystr 0.8.4  Unicode-3.0
-  tokio 1.53.2  MIT
-  tokio-macros 2.7.2  MIT
-  tokio-stream 0.1.19  MIT
-  tokio-util 0.7.19  MIT
-  tracing 0.1.44  MIT
-  tracing-attributes 0.1.31  MIT
-  tracing-core 0.1.36  MIT
   twox-hash 2.1.5  MIT
-  typed-path 0.12.3  MIT OR Apache-2.0
-  unicode-ident 1.0.26  (MIT OR Apache-2.0) AND Unicode-3.0
-  unicode-segmentation 1.13.3  MIT OR Apache-2.0
-  unicode-width 0.2.2  MIT OR Apache-2.0
-  url 2.5.8  MIT OR Apache-2.0
-  utf8_iter 1.0.4  Apache-2.0 OR MIT
-  uuid 1.27.0  Apache-2.0 OR MIT
-  walkdir 2.5.0  Unlicense/MIT
-  web-time 1.1.0  MIT OR Apache-2.0
-  writeable 0.6.4  Unicode-3.0
-  yoke 0.8.3  Unicode-3.0
-  yoke-derive 0.8.4  Unicode-3.0
-  zerocopy 0.8.59  BSD-2-Clause OR Apache-2.0 OR MIT
-  zerocopy-derive 0.8.59  BSD-2-Clause OR Apache-2.0 OR MIT
-  zerofrom 0.1.8  Unicode-3.0
-  zerofrom-derive 0.1.8  Unicode-3.0
-  zerotrie 0.2.5  Unicode-3.0
-  zerovec 0.11.8  Unicode-3.0
-  zerovec-derive 0.11.6  Unicode-3.0
+  typed-path 0.12.4  MIT OR Apache-2.0
+  unicode-ident 1.0.27  (MIT OR Apache-2.0) AND Unicode-3.0
+  zerocopy 0.8.66  BSD-2-Clause OR Apache-2.0 OR MIT
+  zerocopy-derive 0.8.66  BSD-2-Clause OR Apache-2.0 OR MIT
   zip 8.6.0  MIT
-  zlib-rs 0.6.8  Zlib
+  zlib-rs 0.6.9  Zlib
   zmij 1.0.23  MIT
-  zopfli 0.8.3  Apache-2.0
+  zopfli 0.8.4  Apache-2.0
   zstd 0.13.3  Apache-2.0
 
 
-===== Unicode-3.0 (icu_*, litemap, potential_utf, tinystr, writeable, yoke, zerofrom, zerotrie, zerovec) =====
+===== Unicode-3.0 (unicode-ident) =====
 
 UNICODE LICENSE V3
 

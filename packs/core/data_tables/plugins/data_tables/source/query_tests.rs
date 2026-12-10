@@ -241,7 +241,13 @@ fn plans_over_several_inputs_run_without_a_runtime() {
         &d,
         "EXPLAIN ANALYZE SELECT (SELECT count(*) FROM (SELECT region FROM sales UNION ALL SELECT region FROM regions))",
     );
-    assert!(r["rows"][0][1].as_str().unwrap().contains("ScalarSubqueryExec"), "{r}");
+    assert!(
+        r["rows"][0][1]
+            .as_str()
+            .unwrap()
+            .contains("ScalarSubqueryExec"),
+        "{r}"
+    );
     // An EXPLAIN ANALYZE of an EXPLAIN ANALYZE leaves DataFusion's operator below the root.
     for sql in [
         "EXPLAIN ANALYZE EXPLAIN ANALYZE SELECT region FROM sales UNION ALL SELECT region FROM regions",
@@ -254,7 +260,10 @@ fn plans_over_several_inputs_run_without_a_runtime() {
         assert!(plan.contains("output_rows="), "{sql}: {r}");
     }
     assert_eq!(
-        q(&d, "EXPLAIN ANALYZE VERBOSE EXPLAIN ANALYZE VERBOSE SELECT region FROM sales")["rows"][2],
+        q(
+            &d,
+            "EXPLAIN ANALYZE VERBOSE EXPLAIN ANALYZE VERBOSE SELECT region FROM sales"
+        )["rows"][2],
         json!(["Output Rows", "4"])
     );
     // The plan comes in the format the statement names, or the statement is refused.
@@ -270,7 +279,10 @@ fn plans_over_several_inputs_run_without_a_runtime() {
             &d,
             &format!("EXPLAIN (ANALYZE, FORMAT {format}) SELECT region FROM sales"),
         );
-        assert!(e.contains(&format!("FORMAT {format} is not supported")), "{e}");
+        assert!(
+            e.contains(&format!("FORMAT {format} is not supported")),
+            "{e}"
+        );
     }
 }
 
@@ -668,25 +680,21 @@ fn a_query_that_does_not_fit_in_memory_is_refused_with_what_to_narrow() {
     let catalog =
         Arc::new(Catalog::discover(Some(&d.s()), None, None, Options::default()).unwrap());
     let engine = Engine::new(catalog, 1024 * 1024).unwrap();
-    let message = crate::block_on(async {
+    let message = {
         let prepared = engine
             .prepare("SELECT * FROM big ORDER BY pad DESC, id")
-            .await
             .unwrap();
-        match engine.stream(prepared).await {
+        match engine.stream(prepared) {
             Err(e) => explain(&e),
-            Ok(mut stream) => {
-                use futures::StreamExt;
-                loop {
-                    match stream.next().await {
-                        Some(Err(e)) => break explain(&e),
-                        Some(Ok(_)) => {}
-                        None => panic!("the sort fit in 1 MiB"),
-                    }
+            Ok(mut stream) => loop {
+                match stream.next() {
+                    Some(Err(e)) => break explain(&e),
+                    Some(Ok(_)) => {}
+                    None => panic!("the sort fit in 1 MiB"),
                 }
-            }
+            },
         }
-    });
+    };
     assert_eq!(
         message,
         "the query needs more memory than this tool may use; narrow it with WHERE or LIMIT, select fewer columns, or aggregate before joining"

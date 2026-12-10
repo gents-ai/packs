@@ -7,7 +7,7 @@ rows, and returns `{"response": {...}}`: `response` holds `columns`, `rows`, `ma
 - `{"path": "reports"}` lists tables and columns.
 - `{"path": "reports/book.xlsx", "mode": "describe"}` gives column statistics and sample rows.
 - `{"path": "reports", "sql": "SELECT region, sum(units) AS units FROM sales GROUP BY region"}` runs one
-  SELECT (Apache DataFusion; names keep their case, quote `"Order Date"`).
+  SELECT (PostgreSQL-like SQL; names keep their case, quote `"Order Date"`).
 - `tables` sends inline rows (or a `data_tables` result as it is) instead of `path`.
 
 Read `warnings` (`response.warnings`): cut values, skipped files and short pages are said there. A result

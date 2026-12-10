@@ -3,7 +3,7 @@
 SQL over the data files people actually have: CSV, TSV, JSON (an array of records, or one record per line),
 Parquet, and XLSX and ODS spreadsheets, a folder of them, or rows another tool produced. Results keep exact
 types, page deterministically and come with a Markdown table the model can read. The pack ships the
-`data_tables` plugin (a WebAssembly module running Apache DataFusion, so it behaves the same on every
+`data_tables` plugin (a pure-Rust WebAssembly module, so it behaves the same on every
 operating system gents runs on), which also saves a result as a file.
 
 | Input | Notes |

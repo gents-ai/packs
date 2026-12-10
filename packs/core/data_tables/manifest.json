@@ -32,7 +32,7 @@
           "output"
         ]
       },
-      "description": "Runs SQL (Apache DataFusion) over CSV, TSV, JSON, NDJSON, Parquet, XLSX and ODS files, a folder of them, or inline rows: lists tables, describes columns with statistics, returns query results with exact types, stable paging and a Markdown table, and with output writes the whole result as a CSV or Parquet file in the folder.",
+      "description": "Runs read-only SQL over CSV, TSV, JSON, NDJSON, Parquet, XLSX and ODS files, a folder of them, or inline rows: lists tables, describes columns with statistics, returns query results with exact types, stable paging and a Markdown table, and with output writes the whole result as a CSV or Parquet file in the folder.",
       "input_schema": {
         "additionalProperties": false,
         "properties": {

@@ -7,12 +7,14 @@
 //! back to the same value; NaN and the infinities, which JSON cannot hold,
 //! are the strings `"NaN"`, `"Infinity"` and `"-Infinity"`. A SQL NULL is
 //! `null` and an empty string is `""`. Dates and timestamps are ISO-8601.
-use arrow::array::{Array, ArrayRef, AsArray, BinaryArray, LargeBinaryArray, StructArray};
-use arrow::datatypes::{
-    DataType, Float32Type, Float64Type, Int8Type, Int16Type, Int32Type, Int64Type, UInt8Type,
-    UInt16Type, UInt32Type, UInt64Type,
+use arrow_array::cast::AsArray;
+use arrow_array::types::{
+    Float32Type, Float64Type, Int8Type, Int16Type, Int32Type, Int64Type, UInt8Type, UInt16Type,
+    UInt32Type, UInt64Type,
 };
-use arrow::util::display::{ArrayFormatter, FormatOptions};
+use arrow_array::{Array, ArrayRef, BinaryArray, LargeBinaryArray, StructArray};
+use arrow_cast::display::{ArrayFormatter, FormatOptions};
+use arrow_schema::DataType;
 use serde_json::{Map, Value, json};
 
 /// The largest integer a JSON reader holds exactly as a double.
@@ -326,11 +328,11 @@ fn cell_text(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arrow::array::{
+    use arrow_array::types::Int32Type;
+    use arrow_array::{
         BinaryArray, Date32Array, Decimal128Array, Float32Array, Float64Array, Int64Array,
         ListArray, StringArray, TimestampMicrosecondArray, UInt64Array,
     };
-    use arrow::datatypes::Int32Type;
     use std::sync::Arc;
 
     fn arr(a: impl Array + 'static) -> ArrayRef {
@@ -446,14 +448,14 @@ mod tests {
         assert_eq!(type_name(&DataType::Boolean), "bool");
         assert_eq!(
             type_name(&DataType::Timestamp(
-                arrow::datatypes::TimeUnit::Nanosecond,
+                arrow_schema::TimeUnit::Nanosecond,
                 None
             )),
             "timestamp"
         );
         assert_eq!(
             type_name(&DataType::Timestamp(
-                arrow::datatypes::TimeUnit::Nanosecond,
+                arrow_schema::TimeUnit::Nanosecond,
                 Some("UTC".into())
             )),
             "timestamp_tz"

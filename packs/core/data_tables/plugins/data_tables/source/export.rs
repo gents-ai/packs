@@ -11,10 +11,11 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::Arc;
 
-use arrow::array::{Array, ArrayRef, AsArray, RecordBatch};
-use arrow::datatypes::{DataType, Float32Type, Float64Type};
-use arrow::util::display::{ArrayFormatter, FormatOptions};
-use futures::StreamExt;
+use arrow_array::cast::AsArray;
+use arrow_array::types::{Float32Type, Float64Type};
+use arrow_array::{Array, ArrayRef, RecordBatch};
+use arrow_cast::display::{ArrayFormatter, FormatOptions};
+use arrow_schema::DataType;
 use parquet::arrow::ArrowWriter;
 use parquet::basic::Compression;
 use parquet::file::properties::WriterProperties;
@@ -218,17 +219,16 @@ pub fn publish(tmp: &Path, target: &Path, overwrite: bool) -> std::io::Result<()
     }
 }
 
-async fn write_all(
+fn write_all(
     catalog: &Arc<Catalog>,
     sql: &str,
     format: ExportFormat,
     file: File,
 ) -> Result<u64, Stop> {
     let engine = Engine::new(Arc::clone(catalog), POOL_BYTES).map_err(Stop::Fail)?;
-    let prepared = engine.prepare(sql).await.map_err(Stop::Fail)?;
+    let prepared = engine.prepare(sql).map_err(Stop::Fail)?;
     let mut stream = engine
         .stream(prepared)
-        .await
         .map_err(|e| Stop::Fail(explain(&e)))?;
     let schema = stream.schema();
     let names: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
@@ -255,7 +255,7 @@ async fn write_all(
         }
     };
     let (mut rows, mut blanked) = (0u64, 0u64);
-    while let Some(batch) = stream.next().await {
+    for batch in &mut stream {
         let batch = match batch {
             Ok(b) => b,
             Err(e) => {
@@ -294,7 +294,7 @@ async fn write_all(
 }
 
 /// The `export` mode.
-pub async fn export(input: &Input, catalog: &Arc<Catalog>) -> Res<Value> {
+pub fn export(input: &Input, catalog: &Arc<Catalog>) -> Res<Value> {
     let sql = input.sql()?;
     // Export is chosen by `output`, so it is set; an empty name is refused below.
     let name = input.output.as_deref().unwrap_or_default();
@@ -326,7 +326,7 @@ pub async fn export(input: &Input, catalog: &Arc<Catalog>) -> Res<Value> {
     }
     let (tmp, mut file) = temp_file(dir)?;
     let rows = loop {
-        let failed = match write_all(catalog, sql, format, file).await {
+        let failed = match write_all(catalog, sql, format, file) {
             Ok(rows) => break rows,
             // Our own temporary file: start it again.
             Err(Stop::Retry) => match File::create(&tmp) {

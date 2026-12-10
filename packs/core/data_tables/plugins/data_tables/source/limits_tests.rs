@@ -1,10 +1,9 @@
 //! Limits: what one result may hold, what a call may build, and the exact edges of both. Every
 //! number in an assertion is written out, so a limit that moves by one fails here.
 #![cfg(test)]
-use datafusion::common::DataFusionError;
 use serde_json::{Value, json};
 
-use crate::engine::explain;
+use crate::engine::{EngineError, explain};
 use crate::query::{MAX_CELL_BYTES, OUTPUT_BUDGET};
 use crate::testkit::{Dir, query, rows, run};
 
@@ -331,13 +330,13 @@ fn an_engine_allocation_failure_is_the_plain_narrow_it_sentence() {
         "capacity overflow",
     ] {
         assert_eq!(
-            explain(&DataFusionError::Execution(text.into())),
+            explain(&EngineError::Execution(text.into())),
             narrow,
             "{text}"
         );
     }
     assert_eq!(
-        explain(&DataFusionError::ResourcesExhausted("pool".into())),
+        explain(&EngineError::ResourcesExhausted("pool".into())),
         narrow
     );
 }

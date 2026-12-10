@@ -215,10 +215,8 @@ fn replay_read_page(input: &Value) -> Value {
     );
     let sql = "SELECT v FROM t";
     let read = |cursor: Option<&str>| {
-        crate::block_on(run_page(
-            &catalog, "query", sql, cursor, false, max_rows, max_bytes,
-        ))
-        .unwrap_or_else(|e| panic!("{input}: {e}"))
+        run_page(&catalog, "query", sql, cursor, false, max_rows, max_bytes)
+            .unwrap_or_else(|e| panic!("{input}: {e}"))
     };
     let (page, fp) = if offset == 0 {
         read(None)
