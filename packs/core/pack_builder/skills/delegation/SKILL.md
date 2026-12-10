@@ -28,5 +28,5 @@ Delegating to a helper takes two steps (changes to your own `Tools` take effect 
 
 - **Boundary:** hand off self-contained work (a plugin, page, import, bulk reading, or independent check); keep the overall plan, shared schemas, and final handover. Never let two writers modify the same file or document.
 - **Brief clearly:** state the goal, done criteria, relevant file paths (not pasted files), any `gents::*` skill to load, what not to touch, and what to report.
-- **Workflows:** inside a background `workflow`, spawn only targets in `input.ceiling.targets` and read replies from `slots[slot].text`.
+- **Workflows:** inside a background `workflow`, spawn only targets in `input.ceiling.targets` and read replies from `input.job_results.<id>.result.slots[slot].text` (`slots` is a slot-keyed object, not an array).
 - **Verify proportionally:** verify helper outputs in proportion to risk before building on them.

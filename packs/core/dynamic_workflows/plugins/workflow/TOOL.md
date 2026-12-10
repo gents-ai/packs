@@ -17,15 +17,22 @@ Return exactly one of:
   start or steer children. Only these effects keys; `target` must be in
   `ceiling.targets`. The host stamps progress. With live children and nothing
   new to do, return `{effects: {}}`.
-- `{job_calls: {requests: [...]}}`: read text. Each request is exactly
-  `{id, child_output: {slots: [...], offset: 0, limit: input.ceiling.result_bytes}}`
-  for completed children, or `{id, result: {row_doc_id, offset, limit}}` for
-  another job's result. Child text is not in `children`: read it at
-  `input.job_results.<id>.result.slots[slot].text`. Never request failed or
-  interrupted children. The host immediately calls the step with
-  `job_results`; it exists only on the step after a read, so use it then or
-  carry what you need in `effects.state`. That round must return `effects`, `result`, `suspend` or
-  `fail`, not another read request.
+- `{job_calls: {requests: [...]}}`: read text. Each request is
+  `{id, child_output: {slots: ["scan"], offset: 0, limit: input.ceiling.result_bytes}}`
+  (string slot names, completed children only) or
+  `{id, result: {row_doc_id, offset, limit}}` (another job's result). Child text
+  is not in `children`: read `input.job_results.<id>.result.slots[slot].text` —
+  `slots` is a slot-keyed object, not an array (`slots[0]` is `undefined`,
+  `Array.isArray(slots)` is `false`); a refused read returns `{error}`:
+  ```js
+  // req: {id: "r1", child_output: {slots: ["scan"], offset: 0, limit: input.ceiling.result_bytes}}
+  // ans: {"r1": {"result": {"slots": {"scan": {"text": "..."}}}}}
+  // get: input.job_results.r1.result.slots["scan"].text
+  ```
+  Never request failed or interrupted children. The host immediately calls the
+  step with `job_results`; it exists only on the step after a read, so use it
+  then or carry what you need in `effects.state`. That round must return
+  `effects`, `result`, `suspend` or `fail`, not another read request.
 - `{result: <any JSON>}` to finish. `slots[slot].text` is always a string, so
   parse numeric or structured values (`Number(...)` / `JSON.parse(...)`) before
   returning them in `{result}`.
