@@ -27,6 +27,12 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
   RUST_MIN_STACK: "16777216"
+  SCCACHE_GHA_ENABLED: "true"
+  SCCACHE_GHA_RW_MODE: >-
+    ${{ (github.event_name == 'pull_request' &&
+    github.event.pull_request.head.repo.full_name != github.repository) && 'READ_ONLY' || 'READ_WRITE' }}
+  SCCACHE_IDLE_TIMEOUT: "0"
+  SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
 
 jobs:
   resolve:
@@ -36,22 +42,49 @@ jobs:
     outputs:
       sha: ${{ steps.main.outputs.sha }}
       packs: ${{ steps.packs.outputs.packs }}
+      gents_os: ${{ steps.packs.outputs.gents_os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
-      - name: List packs
+      - name: Select packs
         id: packs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          # One entry per pack: its name, its tier (core or experimental) and
-          # its directory. A pack is published by name, so a name is in one tier.
-          packs="$(find packs/core packs/experimental -mindepth 2 -maxdepth 2 -name manifest.json -printf '%h\n' \
-            | sort | jq -Rsc 'split("\n") | map(select(. != "") | split("/")
-                | {name: .[2], tier: .[1], path: join("/")}) | sort_by(.name)')"
-          [[ "$packs" != "[]" ]] || { echo "::error::No packs under packs/core or packs/experimental."; exit 1; }
-          duplicates="$(jq -r '[.[].name] | group_by(.) | map(select(length > 1) | .[0]) | join(" ")' <<<"$packs")"
-          [[ -z "$duplicates" ]] || { echo "::error::Packs in both tiers: $duplicates."; exit 1; }
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            if [[ -z "$BASE_SHA" ]]; then
+              echo "::warning::pull_request base SHA is empty; running full pack matrix."
+              packs="$(scripts/select-packs.sh --all)"
+            else
+              if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+                git fetch --no-tags origin "$BASE_SHA" || true
+              fi
+              if git merge-base "$BASE_SHA" HEAD >/dev/null 2>&1; then
+                changed="$(mktemp)"
+                trap 'rm -f "$changed"' EXIT
+                git diff --name-only --no-renames -z "${BASE_SHA}...HEAD" > "$changed"
+                changed_count="$(tr -dc '\0' < "$changed" | wc -c | tr -d ' ')"
+                echo "Changed paths: ${changed_count}"
+                packs="$(scripts/select-packs.sh --changed-files "$changed" --nul)"
+              else
+                echo "::warning::Could not find merge-base with ${BASE_SHA}; running full pack matrix."
+                packs="$(scripts/select-packs.sh --all)"
+              fi
+            fi
+          else
+            packs="$(scripts/select-packs.sh --all)"
+          fi
+          if [[ "$packs" == "[]" ]]; then
+            gents_os='["ubuntu-latest"]'
+          else
+            gents_os='["ubuntu-latest","ubuntu-24.04-arm","macos-latest"]'
+          fi
           echo "packs=$packs" >> "$GITHUB_OUTPUT"
+          echo "gents_os=$gents_os" >> "$GITHUB_OUTPUT"
 
       - name: Resolve gents ref
         id: main
@@ -70,11 +103,11 @@ jobs:
     name: Build gents CLI (${{ matrix.os }})
     needs: resolve
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 105
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        os: ${{ fromJSON(needs.resolve.outputs.gents_os) }}
     steps:
       - name: Restore gents CLI
         id: cache
@@ -123,11 +156,18 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup target add wasm32-unknown-unknown
 
+      - name: Setup sccache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: "v0.21.0"
+
       - name: Build gents CLI
         if: steps.cache.outputs.cache-hit != 'true'
         working-directory: gents
         env:
           GENTS_BUILD_GIT_SHA: ${{ needs.resolve.outputs.sha }}
+          RUSTC_WRAPPER: sccache
         run: |
           set -euo pipefail
           # Hosted macOS runners spent >55 minutes optimizing gents-* workspace
@@ -241,6 +281,7 @@ jobs:
   pack:
     name: ${{ matrix.pack.tier }}/${{ matrix.pack.name }} (${{ matrix.os }})
     needs: [resolve, gents]
+    if: needs.resolve.outputs.packs != '[]'
     runs-on: ${{ matrix.os }}
     # The ocr pack links two OCR models and a PDF renderer: its wasm build and
     # native tests need more than the 20 minutes every other pack fits in.
@@ -258,9 +299,20 @@ jobs:
           name: gents-cli-${{ runner.os }}-${{ runner.arch }}
           path: gents-bin
 
+      - name: Setup sccache
+        if: matrix.pack.has_rust
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: "v0.21.0"
+
+      - name: Enable sccache for Rust plugin builds
+        if: matrix.pack.has_rust
+        run: echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+
       - name: Test ${{ matrix.pack.name }} against gents ${{ needs.resolve.outputs.sha }}
         env:
           GENTS: ${{ github.workspace }}/gents-bin/gents
+          PACK_PATH: ${{ matrix.pack.path }}
         run: |
           chmod +x "$GENTS"
           # macOS ships /bin/bash 3.2; run the stock shell there so this suite
@@ -269,7 +321,7 @@ jobs:
           if [[ "${{ runner.os }}" == "macOS" ]]; then
             shell_bin="/bin/bash"
           fi
-          "$shell_bin" scripts/test-pack.sh "${{ matrix.pack.path }}"
+          "$shell_bin" scripts/test-pack.sh "$PACK_PATH"
 
       # The .pack to publish: built here, where the toolchain and paths are
       # fixed, so a plugin-bearing pack keeps one digest across builds.
@@ -279,10 +331,12 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         env:
           GENTS: ${{ github.workspace }}/gents-bin/gents
+          PACK_NAME: ${{ matrix.pack.name }}
+          PACK_PATH: ${{ matrix.pack.path }}
         run: |
           mkdir -p dist
-          "$GENTS" config pack build "${{ matrix.pack.path }}" --out "dist/gents.${{ matrix.pack.name }}.pack"
-          "$GENTS" config pack verify "dist/gents.${{ matrix.pack.name }}.pack"
+          "$GENTS" config pack build "$PACK_PATH" --out "dist/gents.${PACK_NAME}.pack"
+          "$GENTS" config pack verify "dist/gents.${PACK_NAME}.pack"
 
       - uses: actions/upload-artifact@v7
         if: matrix.os == 'ubuntu-latest'
