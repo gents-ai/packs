@@ -6,6 +6,7 @@ Focused `gents::*` platform skills for The Engineer:
 - `gents::access` — least-privilege `Tools` grants and per-document ACP policies
 - `gents::pages` — desktop UI pages with `@gents/ux-sdk`, sandbox rules, theme tokens, live queries, and preview
 - `gents::plugins` — deterministic WASM plugins (`plugin build`, `data_calls`, `writes`)
+- `gents::source` — on-node source workspaces (`config source`) for multi-file plugins, lenses, TSX/TS pages, and tested views
 - `gents::automation` — event sources, schedules, triggers, tasks, routing, and loop prevention
 - `gents::delegation` — deciding when to delegate, `AgentTarget` wiring, and helper agent briefs
 - `gents::troubleshoot` — live runtime evidence (`trigger explain`, `sessions`, resolved `Tools`) before static guesses

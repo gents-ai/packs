@@ -10,6 +10,7 @@
     "skills/packs/SKILL.md",
     "skills/pages/SKILL.md",
     "skills/plugins/SKILL.md",
+    "skills/source/SKILL.md",
     "skills/troubleshoot/SKILL.md",
     "tests/install.json"
   ],
@@ -18,7 +19,7 @@
   ],
   "config": "pack_config.json",
   "dependencies": [],
-  "description": "Focused Gents platform authoring and operations skills (gents::*) for data, access, pages, WASM plugins, automation, delegation, troubleshooting, node admin, and packs.",
+  "description": "Focused Gents platform authoring and operations skills (gents::*) for data, access, pages, WASM plugins, source workspaces, automation, delegation, troubleshooting, node admin, and packs.",
   "inference_slots": [],
   "manifest_version": 1,
   "name": "pack_builder",

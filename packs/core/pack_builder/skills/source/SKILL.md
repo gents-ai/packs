@@ -1,0 +1,17 @@
+# Gents Source Workspaces (`gents::source`)
+
+Use `config source` (`config help source`, `config help source <plugin|lens|page|view>`) whenever you author multi-file plugins, migration or view lenses, `.tsx`/`.ts`/`.jsx`/`.mts` pages with relative imports, or tested views directly on the node. Lenses (presets or `.wat`/WASM), pages (`oxc`), and views compile and test **in-process with zero bash, `cargo`, `rustup`, `base64`, or `lens-host`**.
+
+## Standard loop
+
+1. **Save and build in one call:** `config ["source","build",ID]` with `set: { kind, spec, files }` (`source create`/`update` also manage headers).
+2. **Edit files:** `source file read|write|edit|delete` (`set.text` or `set.base64`). Any write after a build invalidates it—rebuild before installing.
+3. **Inspect and try:** `source show ID` (files, current build/install status), `source receipts ID` (build/install history), and `source run ID` (`options.input`; `options.inverse: true` runs a lens backwards) to test a verified plugin or lens without installing.
+4. **Install:** `source preview install ID` -> `source install ID` with `options.digest` from the preview (or pass `options.install: true` on `source build` to install a verified plugin/page immediately, or preview a view install).
+
+## Per-kind rules
+
+- **`plugin`:** `spec: { language, entry?, description?, input_schema?, data? }`. Put modules under `src/` (default entry `src/main.EXT`) and **at least one** `tests/*.json` (`{"input": JSON, "expect": JSON}`); JS/TS compile in-process without external `javy` and accept `module.exports`, `export default`, or `export function main`. Needs `self_config.enable_pack_authority` to build and `self_config.enable_pack_install` to install; after install, select it with `pack wire node/ID` (**install ≠ wire**).
+- **`lens`:** `spec: { mode: "preset"|"module", use: "migration"|"view", preset?, entry?, arguments?, inverse? }`. Presets: `copy` / `rename` (`{src, dst}`, ship inverse), `remove` (`{target}`), `set_default` (`{dst, value}`), `filter` (`{src, value}`, view only); custom modules default to `src/lens.wat` (text `.wat` or binary WASM via `set.base64`). Add `tests/*.json` (`{"input": [DOC], "expect": [DOC], "roundtrip"?: true}`); migration cases run per document and **must preserve each document and its `_docID`**. **Never call `source install` on a lens**—bind a view lens in a view's `spec.lens: { source, cid }` (using the build receipt's `artifact_digest`) or apply a migration lens via `db schema collection preview update` with `options.migration: {"Lenses":[{"Source":ID}]}` (needs `patch-collection` + `set-migration`).
+- **`page`:** `spec: { entry, css?, display_name?, data? }`. Entry (`.tsx`/`.ts`/`.jsx`/`.mts`/`.js`) plus relative imports compile in-process via `oxc` into one `Page` document (≤ 1 MiB); default export `{ id, name, register }`, bare imports limited to `@gents/ux-sdk`, `react`, and `react/jsx-runtime`. No `tests/*.json` required; `source build` with `options.install: true` publishes immediately.
+- **`view`:** `spec: { query, sdl, lens?: { source, cid } }` (with lens built for `use: "view"`) and `tests/*.json` (`{"documents": {COLLECTION: [DOC]}, "expect": [DOC]}`). Install publishes the lens and view atomically (needs `add-view` and `add-lens`). **View ACP rules:** views and `@downsample` cannot declare `@policy`; over `@policy`-protected sources, only virtual views (`@materialized(if: false)`, inheriting source ACP) are allowed.
