@@ -1,6 +1,6 @@
 # Gents Pages (`gents::pages`)
 
-A page is a document on this node: create and edit it with `config` (`help page`) and the desktop loads it immediately (open Packs once, then sidebar; note desktop app needed in terminal). No file or pack is needed.
+A page is a document on this node: create and edit it with `config` (`help page`) and the desktop loads it immediately (open Packs once, then sidebar; note desktop app needed in terminal). No file or pack is needed. For `.tsx`/`.ts`/`.jsx`/`.mts` or multi-file pages compiled in-process on this node, load `gents::source` and use `config source` with `kind: "page"`.
 
 ## Sandbox and data
 

@@ -9,6 +9,7 @@
       "Skill/gents::packs",
       "Skill/gents::pages",
       "Skill/gents::plugins",
+      "Skill/gents::source",
       "Skill/gents::troubleshoot"
     ],
     "slots": [],

@@ -1,6 +1,6 @@
 # Gents Packs (`gents::packs`)
 
-A pack bundles collections, agents, tools, surfaces, tasks, triggers, pages, and optional plugins for one-step install. Build and test live first, then export when packaging. Command reference: `config help pack`.
+A pack bundles collections, agents, tools, surfaces, tasks, triggers, pages, and optional plugins for one-step install. Build and test live first (for multi-file plugins, lenses, `.tsx`/`.ts` pages, or tested views on-node, load `gents::source`), then export when packaging. Command reference: `config help pack`.
 
 ## Export a live app
 

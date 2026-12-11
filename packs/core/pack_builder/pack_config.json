@@ -55,6 +55,19 @@
     },
     {
       "covers": [
+        "config source",
+        "config source plugin",
+        "config source lens",
+        "config source page",
+        "config source view"
+      ],
+      "description": "Author, test, and install on-node source workspaces (`config source`) for multi-file plugins, migration/view lenses, TSX/TS pages, and tested views.",
+      "instructions": "./skills/source/SKILL.md",
+      "name": "gents::source",
+      "skill_id": "gents::source"
+    },
+    {
+      "covers": [
         "config automation",
         "config event-source",
         "config schedule",

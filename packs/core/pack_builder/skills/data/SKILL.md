@@ -9,7 +9,8 @@ DefraDB is what you build apps from. Reach for collections, datastore tools, and
 | Key lookup / deduplication | Ordered and unique indexes (`@index(unique: true)`) | `indexes` |
 | Linked records | Relationships | `relationships` |
 | Text or vector search | `@fulltext` (`db query search`), embeddings | `indexes fulltext`, `embeddings` |
-| Computed results / rollups | Live views (`@materialized(if: false)`, inherits source ACP), `@downsample` (unprotected sources only) | `views`, `collections downsample` |
+| Computed results / rollups | Virtual views (`@materialized(if: false)`, inherits source ACP), `@downsample` (unprotected sources only) | `views`, `collections downsample` |
+| Schema migrations & lens-backed views | In-process lenses (`config help source lens`), `collection update options.migration` — load `gents::source` | `collection update`, `views` |
 | Defaults, merge rules, ACP | `@default`, `@crdt`, `@immutable`, `@branchable`, `@policy` | `fields`, `collections` |
 
 ## Shape each collection

@@ -1,6 +1,6 @@
 # Gents WASM Plugins (`gents::plugins`)
 
-Use a sealed WASM plugin whenever a rule, calculation, or validation must be deterministic across agents and pages. Build live with `config plugin build NAME` (`help plugin`, `help plugin-source`) — sealed JavaScript and TypeScript compile in-process (`oxc` + embedded QuickJS-in-WASM, no external `javy` toolchain) and are the shortest path (`module.exports = (input) => ({ ok: true })`). Keep plugins pure (pass any randomness seed in input).
+Use a sealed WASM plugin whenever a rule, calculation, or validation must be deterministic across agents and pages. Build live with `config plugin build NAME` (`help plugin`, `help plugin-source`) — sealed JavaScript and TypeScript compile in-process (`oxc` + embedded QuickJS-in-WASM, no external `javy` toolchain) and are the shortest path (`module.exports = (input) => ({ ok: true })`, `export default`, or `export function main`). For multi-file plugins, lenses, or tested workspaces on this node, load `gents::source` (`config source`). Keep plugins pure (pass any randomness seed in input).
 
 ## Contract
 
@@ -32,4 +32,4 @@ To write, attach `"writes"` to the final output (max **100 writes** per call, co
 
 - Include `tests` (`input`/`expect` pairs) in `plugin build` covering rules and refusals (any failure aborts install), and exercise the installed artifact with `plugin run node/NAME` when runtime data/host behavior matters.
 - **Install ≠ wire:** wire `node/NAME` into each caller's `Tools` via `pack wire node/NAME` (or preserve existing `integrations.plugins` on `tools update`, effective next turn); rebuilds automatically move existing pins (`selections_moved`).
-- To ship in a pack, use `pack export --plugin-source NAME` (or `manifest.json` `plugins`) and select `<namespace>/NAME` — **never pin `node/NAME`** in `pack_config.json`.
+- To ship in a pack, use `pack export --plugin-source NAME` (for `PluginSource` builds; or `manifest.json` `plugins`) and select `<namespace>/NAME` — **never pin `node/NAME`** in `pack_config.json`.
