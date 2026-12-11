@@ -1,6 +1,6 @@
 # Gents WASM Plugins (`gents::plugins`)
 
-Use a sealed WASM plugin whenever a rule, calculation, or validation must be deterministic across agents and pages. Build live with `config plugin build NAME` (`help plugin`, `help plugin-source`) — JavaScript is the shortest path (`module.exports = (input) => ({ ok: true })`). Keep plugins pure (pass any randomness seed in input).
+Use a sealed WASM plugin whenever a rule, calculation, or validation must be deterministic across agents and pages. Build live with `config plugin build NAME` (`help plugin`, `help plugin-source`) — sealed JavaScript and TypeScript compile in-process (`oxc` + embedded QuickJS-in-WASM, no external `javy` toolchain) and are the shortest path (`module.exports = (input) => ({ ok: true })`). Keep plugins pure (pass any randomness seed in input).
 
 ## Contract
 
