@@ -36,7 +36,8 @@
     },
     {
       "covers": [
-        "config page"
+        "config page",
+        "config ux"
       ],
       "description": "Author desktop UI pages on this node with @gents/ux-sdk: sandbox rules, theme tokens, live queries, and preview.",
       "instructions": "./skills/pages/SKILL.md",

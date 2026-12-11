@@ -1,0 +1,47 @@
+{
+  "input": {
+    "help": "topics"
+  },
+  "tools": {
+    "definitions": [
+      {
+        "name": "db",
+        "description": "Unified DefraDB tool.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "argv": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "argv"
+          ]
+        }
+      },
+      {
+        "name": "read",
+        "description": "Read a UTF-8 file.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    ],
+    "calls": []
+  },
+  "expect": {
+    "help": "topics",
+    "text": "Call with {\"help\": \"<topic>\"} for one of these topics (granted tools: db, read):\n- tools: listing, describing and batching tool calls, and their errors\n- files: reading files as data and writing them\n"
+  }
+}

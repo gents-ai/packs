@@ -1,6 +1,6 @@
 # Gents WASM Plugins (`gents::plugins`)
 
-Use a sealed WASM plugin whenever a rule, calculation, or validation must be deterministic across agents and pages. Build live with `config plugin build NAME` (`help plugin`, `help plugin-source`) — sealed JavaScript and TypeScript compile in-process (`oxc` + embedded QuickJS-in-WASM, no external `javy` toolchain) and are the shortest path (`module.exports = (input) => ({ ok: true })`, `export default`, or `export function main`). For multi-file plugins, lenses, or tested workspaces on this node, load `gents::source` (`config source`). Keep plugins pure (pass any randomness seed in input).
+Use a sealed WASM plugin whenever a rule, calculation, or validation must be deterministic across agents and pages. Plugin IDs must be `snake_case` (lowercase letters, digits, underscores, starting with a letter). Build live with `config plugin build NAME` (`help plugin`, `help plugin-source`) — sealed JavaScript and TypeScript compile offline without an external `javy` toolchain (via `oxc` + embedded QuickJS-in-WASM) and are the shortest path (`module.exports = (input) => ({ ok: true })`, `export default`, or `export function main`). For multi-file plugins, lenses, or tested workspaces on this node, load `gents::source` (`config source`). Keep plugins pure (pass any randomness seed in input).
 
 ## Contract
 
@@ -31,5 +31,5 @@ To write, attach `"writes"` to the final output (max **100 writes** per call, co
 ## Testing and wiring
 
 - Include `tests` (`input`/`expect` pairs) in `plugin build` covering rules and refusals (any failure aborts install), and exercise the installed artifact with `plugin run node/NAME` when runtime data/host behavior matters.
-- **Install ≠ wire:** wire `node/NAME` into each caller's `Tools` via `pack wire node/NAME` (or preserve existing `integrations.plugins` on `tools update`, effective next turn); rebuilds automatically move existing pins (`selections_moved`).
+- **Install ≠ wire:** wire `node/NAME` into each caller's `Tools` via `pack wire node/NAME` (or preserve existing `integrations.plugins` on `tools update`); own `Tools` changes take effect on your **next top-level tool call, not later lines in the same `script`** (return from the script and call the plugin next without ending your reply). Rebuilds automatically move existing pins (`selections_moved`).
 - To ship in a pack, use `pack export --plugin-source NAME` (for `PluginSource` builds; or `manifest.json` `plugins`) and select `<namespace>/NAME` — **never pin `node/NAME`** in `pack_config.json`.

@@ -2,6 +2,10 @@
 
 DefraDB is what you build apps from. Reach for collections, datastore tools, and views before writing custom code. Reference syntax with `db help schema` and `config help datastore`.
 
+## Query and mutate syntax
+
+- `db` query/mutate pass `options.collection` (never in `argv`): `{argv: ["query", "find"], options: {collection, fields: [...]}}`. Explicit `options.fields: [...]` is required on `find`/`search`/`explain` (no `"*"`; discover with `["query", "fields"]`). Mutate previews `["mutate", "preview", "create"|"update"|"delete"]`, then applies `next_call.args` with its `digest`.
+
 ## DefraDB features
 
 | Need | Feature | `db help schema` topic |
@@ -24,4 +28,4 @@ DefraDB is what you build apps from. Reach for collections, datastore tools, and
 
 - **Idempotent writes:** upsert by stable unique key. On import changes, verify that re-running preserves affected keys, values, and side effects rather than only counting rows.
 - **Validate before writing:** check required columns and parse types first; on malformed input, write nothing, preserve existing data, and report why. Log one run document (source, time, counts, status) and notify via mailbox on failures.
-- **Proportional verification:** verify affected filters and sort order on schema or query changes, and delete any synthetic test documents before finishing unless the user asked to keep sample data. Skip synthetic writes on read-only tasks or watched collections that would fire triggers.
+- **Proportional verification:** verify affected filters and sort order on schema or query changes, and delete any synthetic test documents before finishing unless the user asked to keep sample data. Skip synthetic writes on read-only tasks or watched collections that would fire triggers. Because DefraDB derives content-addressed `_docID`s from field values, never reuse real or example payloads for synthetic rows you plan to delete, and prefer `mutate update` over delete-and-recreate (identical re-inserts fail permanently with `DOCUMENT_DELETED`).
