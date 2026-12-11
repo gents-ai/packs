@@ -4,7 +4,7 @@ A page is a document on this node: create and edit it with `config` (`help page`
 
 ## Sandbox and data
 
-- A page is one plain ES module with no build step in a sandboxed frame: import only `@gents/ux-sdk`, `react`, and `react/jsx-runtime` (write elements with `jsx` and `jsxs`); it cannot reach the app's DOM or Tailwind CSS.
+- A `Page` document stores one plain ES module (≤ 1 MiB) in a sandboxed frame: bare imports are limited to `@gents/ux-sdk`, `react`, and `react/jsx-runtime`; it cannot reach the app's DOM or Tailwind CSS. When authoring from files (`pack build`/`check`, `ux lint`, `ux preview`), `.tsx`, `.ts`, `.jsx`, and `.mts` entries plus relative imports compile in-process via `oxc` (no dynamic `import()`, cycles, or top-level `await`); direct `page create`/`update` stores `set.module` as given (plain ESM using `jsx`/`jsxs`).
 - Prefer `@gents/ux-sdk` blocks over custom CSS (use CSS for layout only). Inspect available blocks, props, and tokens with `config help page sdk` and `config help page sdk <NAME|tokens>`.
 - A page runs only the datastore tools granted in its `data` field. Read with `useQuery(ctx, surface, tool, { args, pages: 'all' })`; rows live at `data.results` and refresh automatically. Derive totals and computed values from rows rather than storing them twice.
 

@@ -13,5 +13,5 @@ For new collections or sharing boundaries, list who reads, who writes, and who m
 ## Per-document ACP invariants
 
 1. Check `db help schema collections policy` and `db help p2p scope` before promising sharing limits; if a requested node-sharing boundary cannot be enforced, say so upfront.
-2. Bind `@policy(id: "...", resource: "...")` when creating the collection: **policy binding is fixed at creation**, and **materialized views cannot carry ACP policies**. Create policies with `config policy create` and manage per-document access with `config policy grant` / `revoke`.
+2. Bind `@policy(id: "...", resource: "...")` when creating the collection: **policy binding is fixed at creation**. Materialized and `@downsample` views cannot reach `@policy`-protected collections, and views cannot declare their own `@policy`; use a virtual view (`@materialized(if: false)`) over a protected collection so reads inherit the source's ACP. Create policies with `config policy create` and manage per-document access with `config policy grant` / `revoke`.
 3. **A document belongs to the identity that creates it.** Never claim a restriction is verified until you test it with **both an allowed identity and a denied identity** — an allowed read proves only half.

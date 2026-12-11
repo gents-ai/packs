@@ -17,4 +17,4 @@ A pack bundles collections, agents, tools, surfaces, tasks, triggers, pages, and
 
 ## Layout
 
-Only files listed in `manifest.json` `assets` travel with the pack: `schemas/*.graphql` (collections), `pack_config.json` (`config`: agents, tools, surfaces, tasks, triggers, prompt/skill/page references), `pages/<name>/page.js` (`config` + `assets`, with datastore tools under each page's `data`), and `plugins/` (`plugins` + `assets`).
+Only files listed in `manifest.json` `assets` travel with the pack: `schemas/*.graphql` (collections), `pack_config.json` (`config`: agents, tools, surfaces, tasks, triggers, prompt/skill/page references), `pages/<name>/page.js` (`config` + `assets`; a sibling `page.tsx`/`.ts`/`.jsx`/`.mts` and its relative imports compile to `page.js` on `pack build`, with datastore tools under each page's `data`), and `plugins/` (`plugins` + `assets`).
