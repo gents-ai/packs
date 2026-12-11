@@ -64,7 +64,63 @@ const PROBE: &str = r#"{"sleep_ms":0}"#;
 pub const CONSOLE_CHARS: usize = 64 * 1024;
 
 pub(crate) const UNKNOWN_TOOL_HINT: &str = "If this was a tools.NAME call, NAME is not on this request's tool surface; use listTools(), searchTools(query), or Object.keys(tools) to see available tools.";
-const REQUIRE_UNAVAILABLE_HINT: &str = "Hint: Node's require()/fs are unavailable in the script sandbox; use await tools.read({path: ...}), tools.write(...), or tools.list_files({}).";
+const TOOLS_TDZ_HINT: &str = "Hint: 'tools' is already a pre-bound global inside script; do not redeclare it (e.g. `const tools = ...` shadows the global and triggers a TDZ ReferenceError). Use another variable name like `const res = await tools....`.";
+
+fn require_unavailable_hint(enabled: bool, granted: &[String]) -> String {
+    if !enabled {
+        return "Hint: Node's require()/fs are unavailable in the script sandbox, and tool calls are disabled on this compute-only request (tools is undefined). Pass data in input instead.".to_owned();
+    }
+    let has = |name: &str| granted.iter().any(|tool| tool == name);
+    let mut primary = Vec::new();
+    if has("read") {
+        primary.push("await tools.read({path: ...})");
+    }
+    if has("write") {
+        primary.push("tools.write(...)");
+    }
+    if has("list_files") {
+        primary.push("tools.list_files({})");
+    }
+    if !primary.is_empty() {
+        return format!(
+            "Hint: Node's require()/fs are unavailable in the script sandbox; use {}.",
+            join_or(&primary)
+        );
+    }
+    let secondary: Vec<String> = ["edit", "glob", "grep"]
+        .iter()
+        .filter(|tool| has(tool))
+        .map(|tool| format!("tools.{tool}(...)"))
+        .collect();
+    if !secondary.is_empty() {
+        let refs: Vec<&str> = secondary.iter().map(String::as_str).collect();
+        return format!(
+            "Hint: Node's require()/fs are unavailable in the script sandbox; use {}.",
+            join_or(&refs)
+        );
+    }
+    if granted.is_empty() {
+        "Hint: Node's require()/fs are unavailable in the script sandbox, and no tools are granted on this request.".to_owned()
+    } else {
+        format!(
+            "Hint: Node's require()/fs are unavailable in the script sandbox, and no file tools are granted on this request (granted tools: {}).",
+            granted.join(", ")
+        )
+    }
+}
+
+fn join_or(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first, second] => format!("{first} or {second}"),
+        many => format!(
+            "{}, or {}",
+            many[..many.len() - 1].join(", "),
+            many[many.len() - 1]
+        ),
+    }
+}
 
 const API: &str = r#"
 const __failed = answer => Object.prototype.hasOwnProperty.call(answer, 'error');
@@ -145,9 +201,11 @@ const sleep = async milliseconds => {
 };
 let __last_missing_tool = null;
 let __last_missing_member = null;
+let __last_discovery_call = null;
 Object.defineProperty(globalThis, '__gents_last_missing', {value: () => JSON.stringify({
     tool: __last_missing_tool,
     member: __last_missing_member,
+    discovery: __last_discovery_call,
 })});
 const __PROTO_PROPS = new Set([
     'toString', 'valueOf', 'toLocaleString',
@@ -196,19 +254,25 @@ const __stripDuplicatePrefix = (toolName, items, prefix) => {
 const listTools = __tools_enabled ? (filter) => {
     if (filter !== undefined && filter !== null && typeof filter !== 'string')
         throw new TypeError('listTools expects an optional string filter');
-    return __discover({op: 'list', filter: filter ?? null});
+    const res = __discover({op: 'list', filter: filter ?? null});
+    __last_discovery_call = 'listTools';
+    return res;
 } : undefined;
 const searchTools = __tools_enabled ? (query, limit = 8) => {
     if (typeof query !== 'string')
         throw new TypeError('searchTools expects a string query');
     if (!Number.isSafeInteger(limit) || limit <= 0)
         throw new TypeError('searchTools expects limit as a positive integer');
-    return __discover({op: 'search', query, limit});
+    const res = __discover({op: 'search', query, limit});
+    __last_discovery_call = 'searchTools';
+    return res;
 } : undefined;
 const describeTool = __tools_enabled ? (name) => {
     if (typeof name !== 'string' || name.trim() === '')
         throw new TypeError('describeTool expects a non-empty tool name string');
-    return __discover({op: 'describe_tool', name});
+    const res = __discover({op: 'describe_tool', name});
+    __last_discovery_call = 'describeTool';
+    return res;
 } : undefined;
 const __DISCOVERY_HELPERS = Object.assign(Object.create(null), {listTools, searchTools, describeTool});
 const tools = __tools_enabled ? (() => {
@@ -258,6 +322,7 @@ const tools = __tools_enabled ? (() => {
             const call = async (...callArgs) => {
                 __last_missing_tool = null;
                 __last_missing_member = null;
+                __last_discovery_call = null;
                 if (callArgs.length === 0 || (callArgs.length === 1 && callArgs[0] === undefined)) {
                     return invoke({tool_name: name, arguments: {}});
                 }
@@ -330,12 +395,22 @@ const tools = __tools_enabled ? (() => {
                         if (prop === 'valueOf') return () => target;
                         if (__PROTO_PROPS.has(prop)) return Reflect.get(target, prop);
                         if (__TOOL_META_KEYS.includes(prop)) return metaValue(prop, displayName);
+                        if (prop === 'argv' || prop === 'options') {
+                            __last_missing_member = [name, prop];
+                            __last_missing_tool = null;
+                            __last_discovery_call = null;
+                            return undefined;
+                        }
+                        __last_missing_tool = null;
+                        __last_missing_member = null;
+                        __last_discovery_call = null;
                         const nextSegment = prefix.length > 1 && prefix.includes('help')
                             ? prop
                             : __normalizeChainSegment(name, prop);
                         return makeChain([...prefix, nextSegment]);
                     },
                     has(target, prop) {
+                        if (prop === 'argv' || prop === 'options') return false;
                         return __TOOL_META_KEYS.includes(prop) || Reflect.has(target, prop);
                     },
                     ownKeys() {
@@ -354,7 +429,7 @@ const tools = __tools_enabled ? (() => {
                 const info = describe();
                 if (info.command && Array.isArray(info.subcommands)) {
                     for (const sub of info.subcommands) {
-                        if (!keys.includes(sub) && !__RESERVED_PROPS.has(sub)) keys.push(sub);
+                        if (!keys.includes(sub) && !__RESERVED_PROPS.has(sub) && sub !== 'argv' && sub !== 'options') keys.push(sub);
                     }
                 }
                 return keys;
@@ -368,16 +443,29 @@ const tools = __tools_enabled ? (() => {
                     if (__PROTO_PROPS.has(prop)) return Reflect.get(target, prop);
                     if (__TOOL_META_KEYS.includes(prop)) return metaValue(prop, name);
                     const info = describe();
-                    if (info.command) return makeChain([__normalizeChainSegment(name, prop, info.subcommands)]);
+                    if (info.command) {
+                        if (prop === 'argv' || prop === 'options') {
+                            __last_missing_member = [name, prop];
+                            __last_missing_tool = null;
+                            __last_discovery_call = null;
+                            return undefined;
+                        }
+                        __last_missing_tool = null;
+                        __last_missing_member = null;
+                        __last_discovery_call = null;
+                        return makeChain([__normalizeChainSegment(name, prop, info.subcommands)]);
+                    }
                     const found = Reflect.get(target, prop);
                     if (found === undefined && typeof prop === 'string' && !__RESERVED_PROPS.has(prop)) {
                         __last_missing_member = [name, prop];
                         __last_missing_tool = null;
+                        __last_discovery_call = null;
                     }
                     return found;
                 },
                 has(target, prop) {
                     if (__TOOL_META_KEYS.includes(prop)) return true;
+                    if (prop === 'argv' || prop === 'options') return false;
                     const info = describe();
                     if (info.command && Array.isArray(info.subcommands) && info.subcommands.includes(prop)) return true;
                     return Reflect.has(target, prop);
@@ -390,7 +478,7 @@ const tools = __tools_enabled ? (() => {
                         return {value: metaValue(prop, name), enumerable: true, configurable: true, writable: false};
                     }
                     const info = describe();
-                    if (info.command && Array.isArray(info.subcommands) && info.subcommands.includes(prop)) {
+                    if (info.command && prop !== 'argv' && prop !== 'options' && Array.isArray(info.subcommands) && info.subcommands.includes(prop)) {
                         return {value: makeChain([prop]), enumerable: true, configurable: true, writable: false};
                     }
                     return Reflect.getOwnPropertyDescriptor(target, prop);
@@ -405,6 +493,7 @@ const tools = __tools_enabled ? (() => {
             if (known(name)) {
                 __last_missing_tool = null;
                 __last_missing_member = null;
+                __last_discovery_call = null;
                 return tool(name);
             }
             if (typeof name === 'string' && Object.prototype.hasOwnProperty.call(__DISCOVERY_HELPERS, name)) {
@@ -415,6 +504,7 @@ const tools = __tools_enabled ? (() => {
             if (typeof name === 'string' && !__RESERVED_PROPS.has(name)) {
                 __last_missing_tool = name;
                 __last_missing_member = null;
+                __last_discovery_call = null;
             }
             return undefined;
         },
@@ -562,10 +652,16 @@ pub fn run<F>(request: &Value, host: F) -> Result<Value, String>
 where
     F: Fn(String) -> Result<String, HostError> + 'static,
 {
-    if let Some(topic) = request["help"].as_str() {
-        return help::answer(topic);
-    }
     let enabled = request["tool_calls"] == true && request["with_tools"] != false;
+    if let Some(topic) = request["help"].as_str() {
+        let granted = if enabled {
+            let mut catalog = discover::Catalog::default();
+            catalog.names(&host).map_err(|e| e.into_message())?
+        } else {
+            Vec::new()
+        };
+        return help::answer(topic, enabled, &granted);
+    }
     if let Some(discover_val) = request.get("discover").filter(|v| !v.is_null()) {
         let query = discover_val.as_str().ok_or(
             r#"discover must be a string: "list", "list <filter>", "search <query>", or "describe <name>""#,
@@ -574,7 +670,7 @@ where
     }
     let source = request["script"]
         .as_str()
-        .ok_or(r#"script must be a JavaScript string; {"help": "topics"} lists the help topics"#)?;
+        .ok_or(r#"script must be a JavaScript string; call with {"script": "..."}, {"discover": "list"|"search <q>"|"describe <name>"}, or {"help": "topics"}"#)?;
     let runtime = Runtime::new().map_err(|e| e.to_string())?;
     let host = Rc::new(host);
     let catalog = Rc::new(RefCell::new(discover::Catalog::default()));
@@ -643,17 +739,17 @@ where
                 .and_then(|printed| printed.call(()))
                 .unwrap_or_default()
         };
-        let last_missing = || -> (Option<String>, Option<(String, String)>) {
+        let last_missing = || -> (Option<String>, Option<(String, String)>, Option<String>) {
             let raw: Option<String> = ctx
                 .globals()
                 .get::<_, Function>("__gents_last_missing")
                 .and_then(|f| f.call(()))
                 .ok();
             let Some(raw) = raw else {
-                return (None, None);
+                return (None, None, None);
             };
             let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
-                return (None, None);
+                return (None, None, None);
             };
             let tool = parsed["tool"].as_str().map(str::to_owned);
             let member = parsed["member"].as_array().and_then(|pair| {
@@ -662,7 +758,8 @@ where
                     pair.get(1)?.as_str()?.to_owned(),
                 ))
             });
-            (tool, member)
+            let discovery = parsed["discovery"].as_str().map(str::to_owned);
+            (tool, member, discovery)
         };
         // Host calls made while the job queue drains wait in the guest and go
         // to the host together once it is empty, so calls a script starts
@@ -702,19 +799,48 @@ where
                         .unwrap_or_else(|_| error.to_string());
                     let stack = object.get::<_, String>("stack").unwrap_or_default();
                     if enabled && message == "not a function" {
-                        let (missing_tool, missing_member) = last_missing();
-                        let member_ref = missing_member
-                            .as_ref()
-                            .map(|(t, p)| (t.as_str(), p.as_str()));
-                        hint = Some(catalog.borrow_mut().unknown_call_hint_with_host(
-                            missing_tool.as_deref(),
-                            member_ref,
-                            &*host,
-                        ));
+                        let (missing_tool, missing_member, discovery_call) = last_missing();
+                        if missing_tool.is_some() || missing_member.is_some() {
+                            let member_ref = missing_member
+                                .as_ref()
+                                .map(|(t, p)| (t.as_str(), p.as_str()));
+                            hint = Some(catalog.borrow_mut().unknown_call_hint_with_host(
+                                missing_tool.as_deref(),
+                                member_ref,
+                                &*host,
+                            ));
+                        } else if let Some(helper) = discovery_call {
+                            let cleaned = strip_js_strings_and_comments(source);
+                            if cleaned.contains(".catch")
+                                || cleaned.contains(".then")
+                                || cleaned.contains(".finally")
+                            {
+                                hint = Some(format!(
+                                    "Hint: {helper}() is synchronous (returns data directly, not a Promise); call it without await, .catch(), or .then()."
+                                ));
+                            }
+                        }
                     } else if message.contains("require is not defined")
                         || message.contains("'require' is not defined")
                     {
-                        hint = Some(REQUIRE_UNAVAILABLE_HINT.to_owned());
+                        let granted = if enabled {
+                            match catalog.borrow_mut().names(&*host) {
+                                Ok(names) => names,
+                                Err(discover::DiscoverError::Stopped) => {
+                                    stopped.set(true);
+                                    return CANCELLED.into();
+                                }
+                                Err(_) => Vec::new(),
+                            }
+                        } else {
+                            Vec::new()
+                        };
+                        hint = Some(require_unavailable_hint(enabled, &granted));
+                    } else if message == "tools is not initialized"
+                        || message.contains("'tools' is not initialized")
+                        || message.contains("Cannot access 'tools' before initialization")
+                    {
+                        hint = Some(TOOLS_TDZ_HINT.to_owned());
                     } else if enabled {
                         hint = kebab_dot_chain_hint(source, &message);
                     }

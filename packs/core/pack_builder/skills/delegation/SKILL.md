@@ -10,7 +10,7 @@ Delegate when a separate context, concurrent execution, or a recurring permissio
 
 ## Wire delegation before calling `agent`
 
-Delegating to a helper takes two steps (changes to your own `Tools` take effect on your **next turn**):
+Delegating to a helper takes two steps (changes to your own `Tools` take effect on your **next top-level tool call, not later lines in the same `script`**; return from the script and call `agent` next without ending your reply):
 
 1. Create an `AgentTarget` (`name` is the alias passed to `agent new`; `agent_did` is the exact DID from `agent list` or the creation receipt; omit `target_node_did` for local helpers):
 

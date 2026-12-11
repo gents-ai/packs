@@ -840,15 +840,325 @@ fn js_reserved_proxy_props_match_discover_constant() {
 
 #[test]
 fn require_is_not_defined_surfaces_sandbox_hint() {
+    // Compute-only call must not advertise ungranted tools.read/write/list_files.
     let error = run(
         &json!({"script": "const fs = require('fs'); return fs;"}),
         |_| panic!("unexpected host call"),
     )
     .unwrap_err();
     assert!(
-            error.contains("Hint: Node's require()/fs are unavailable in the script sandbox; use await tools.read({path: ...}), tools.write(...), or tools.list_files({})."),
-            "{error}"
+        error.contains("tool calls are disabled on this compute-only request"),
+        "{error}"
+    );
+    assert!(!error.contains("tools.read"), "{error}");
+
+    // Full file surface names read, write, list_files.
+    let (_, host) = surface(&["read", "write", "list_files"], |_, _| {
+        panic!("unexpected tool call")
+    });
+    let error = run(
+        &json!({"tool_calls": true, "script": "const fs = require('fs'); return fs;"}),
+        host,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("Hint: Node's require()/fs are unavailable in the script sandbox; use await tools.read({path: ...}), tools.write(...), or tools.list_files({})."),
+        "{error}"
+    );
+
+    // Partial file surface names only granted file tools.
+    let (_, host) = surface(&["read", "db"], |_, _| panic!("unexpected tool call"));
+    let error = run(
+        &json!({"tool_calls": true, "script": "const fs = require('fs'); return fs;"}),
+        host,
+    )
+    .unwrap_err();
+    assert!(error.contains("await tools.read({path: ...})"), "{error}");
+    assert!(!error.contains("tools.write"), "{error}");
+    assert!(!error.contains("tools.list_files"), "{error}");
+
+    // Surface without file tools states no file tools are granted and lists granted tools.
+    let (_, host) = surface(&["db", "config"], |_, _| panic!("unexpected tool call"));
+    let error = run(
+        &json!({"tool_calls": true, "script": "const fs = require('fs'); return fs;"}),
+        host,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("no file tools are granted on this request (granted tools: db, config)"),
+        "{error}"
+    );
+    assert!(!error.contains("tools.read"), "{error}");
+}
+
+#[test]
+fn argv_and_options_are_reserved_on_command_proxies() {
+    let defs = vec![
+        json!({
+            "name": "db",
+            "description": "Unified DefraDB tool.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "argv": {"type": "array", "items": {"type": "string"}},
+                    "options": {"type": "object"}
+                },
+                "required": ["argv"]
+            }
+        }),
+        json!({
+            "name": "config",
+            "description": "Manage config.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "argv": {"type": "array", "items": {"type": "string"}},
+                    "options": {"type": "object"}
+                },
+                "required": ["argv"]
+            }
+        }),
+    ];
+    let (calls, host) = rich_surface(defs.clone(), |_, _| panic!("unexpected host call"));
+    let inspection = run(
+        &json!({"tool_calls": true, "script": r#"
+            return {
+                dbArgv: typeof tools.db.argv,
+                dbOptions: typeof tools.db.options,
+                chainArgv: typeof tools.db.query.argv,
+                chainOptions: typeof tools.db.query.options,
+                hasArgv: 'argv' in tools.db,
+                hasOptions: 'options' in tools.db,
+                hasChainArgv: 'argv' in tools.db.query,
+                keys: Object.keys(tools.db),
+            };
+        "#}),
+        host,
+    )
+    .unwrap();
+    assert_eq!(
+        inspection,
+        json!({
+            "dbArgv": "undefined",
+            "dbOptions": "undefined",
+            "chainArgv": "undefined",
+            "chainOptions": "undefined",
+            "hasArgv": false,
+            "hasOptions": false,
+            "hasChainArgv": false,
+            "keys": ["name", "description", "parameters", "signature", "example"],
+        })
+    );
+    assert!(calls.borrow().is_empty());
+
+    for script in [
+        "return await tools.db.argv(['schema', 'collection', 'list']);",
+        "return await tools.db.options({collection: 'Order'});",
+        "return await tools.db.query.argv(['find']);",
+        "return await tools.config.argv(['agent', 'list']);",
+    ] {
+        let (calls, host) = rich_surface(defs.clone(), |_, _| panic!("unexpected host call"));
+        let err = run(&json!({"tool_calls": true, "script": script}), host).unwrap_err();
+        assert!(calls.borrow().is_empty(), "{script} hit host");
+        assert!(err.contains("not a function"), "{script}: {err}");
+        assert!(
+            err.contains("is an argument key, not a subcommand"),
+            "{script}: {err}"
         );
+    }
+}
+
+#[test]
+fn discovery_helper_promise_methods_do_not_emit_unknown_tool_hint() {
+    let defs = vec![json!({
+        "name": "db",
+        "description": "Unified DefraDB tool.",
+        "parameters": {
+            "type": "object",
+            "properties": {"argv": {"type": "array", "items": {"type": "string"}}},
+            "required": ["argv"]
+        }
+    })];
+    for script in [
+        "return await tools.listTools().catch(e => []);",
+        "return await listTools().catch(e => []);",
+        "return await searchTools('db').catch(e => []);",
+        "return await describeTool('db').then(d => d);",
+    ] {
+        let (_, host) = rich_surface(defs.clone(), |_, _| panic!("unexpected tool call"));
+        let err = run(&json!({"tool_calls": true, "script": script}), host).unwrap_err();
+        assert!(err.contains("not a function"), "{script}: {err}");
+        assert!(
+            !err.contains("tools.NAME"),
+            "{script} leaked UNKNOWN_TOOL_HINT: {err}"
+        );
+        assert!(err.contains("is synchronous"), "{script}: {err}");
+    }
+}
+
+#[test]
+fn missing_script_and_tools_tdz_errors_surface_clear_hints() {
+    let err = run(&json!({"with_tools": true}), |_| {
+        panic!("unexpected host call")
+    })
+    .unwrap_err();
+    assert!(
+        err.starts_with("script must be a JavaScript string"),
+        "{err}"
+    );
+    assert!(err.contains("\"script\""), "{err}");
+    assert!(err.contains("\"discover\""), "{err}");
+    assert!(err.contains("\"help\""), "{err}");
+
+    let (_, host) = surface(&["config"], |_, _| panic!("unexpected tool call"));
+    let err = run(
+        &json!({"tool_calls": true, "script": "const tools = await tools.config({argv: ['agent', 'list']}); return tools;"}),
+        host,
+    )
+    .unwrap_err();
+    assert!(err.contains("tools is not initialized"), "{err}");
+    assert!(err.contains("already a pre-bound global"), "{err}");
+    assert!(err.contains("TDZ"), "{err}");
+}
+
+#[test]
+fn help_answers_filter_to_enabled_and_granted_tools() {
+    // Compute-only help does not touch host or leak file/run/background tools.
+    let topics = run(&json!({"help": "topics"}), |_| {
+        panic!("unexpected host call")
+    })
+    .unwrap();
+    let topics_text = topics["text"].as_str().unwrap();
+    assert!(topics_text.contains("compute-only"), "{topics_text}");
+    assert!(!topics_text.contains("tools.read"), "{topics_text}");
+
+    for topic in ["tools", "files", "runs", "background"] {
+        let res = run(&json!({"help": topic}), |_| panic!("unexpected host call")).unwrap();
+        assert!(
+            res["text"].as_str().unwrap().contains("compute-only"),
+            "{topic}: {res}"
+        );
+    }
+
+    // Restricted surface with only db and read: topics shows tools + files, omits runs + background.
+    let (_, host) = surface(&["db", "read"], |_, _| panic!("unexpected tool call"));
+    let restricted_topics = run(&json!({"tool_calls": true, "help": "topics"}), host).unwrap();
+    let text = restricted_topics["text"].as_str().unwrap();
+    assert!(text.contains("- tools:"), "{text}");
+    assert!(text.contains("- files:"), "{text}");
+    assert!(!text.contains("- runs:"), "{text}");
+    assert!(!text.contains("- background:"), "{text}");
+    assert!(text.contains("db, read"), "{text}");
+
+    let (_, host) = surface(&["db", "read"], |_, _| panic!("unexpected tool call"));
+    let tools_help = run(&json!({"tool_calls": true, "help": "tools"}), host).unwrap();
+    let tools_text = tools_help["text"].as_str().unwrap();
+    assert!(
+        tools_text.contains("Granted tools on this request: db, read"),
+        "{tools_text}"
+    );
+    assert!(tools_text.contains("tools.db"), "{tools_text}");
+    assert!(!tools_text.contains("tools.config"), "{tools_text}");
+    assert!(!tools_text.contains("tools.sessions"), "{tools_text}");
+    assert!(!tools_text.contains("`agent`"), "{tools_text}");
+    assert!(!tools_text.contains("`process`"), "{tools_text}");
+
+    let (_, host) = surface(&["db", "read"], |_, _| panic!("unexpected tool call"));
+    let files_help = run(&json!({"tool_calls": true, "help": "files"}), host).unwrap();
+    let files_text = files_help["text"].as_str().unwrap();
+    assert!(files_text.contains("tools.read"), "{files_text}");
+    assert!(!files_text.contains("tools.write"), "{files_text}");
+    assert!(!files_text.contains("tools.edit"), "{files_text}");
+    assert!(!files_text.contains("tools.list_files"), "{files_text}");
+
+    let (_, host) = surface(&["db", "read"], |_, _| panic!("unexpected tool call"));
+    let runs_help = run(&json!({"tool_calls": true, "help": "runs"}), host).unwrap();
+    let runs_text = runs_help["text"].as_str().unwrap();
+    assert!(
+        runs_text.contains("No run-waiting tools are granted"),
+        "{runs_text}"
+    );
+    assert!(!runs_text.contains("`agent`"), "{runs_text}");
+    assert!(!runs_text.contains("`process`"), "{runs_text}");
+
+    let (_, host) = surface(&["db", "read"], |_, _| panic!("unexpected tool call"));
+    let bg_help = run(&json!({"tool_calls": true, "help": "background"}), host).unwrap();
+    let bg_text = bg_help["text"].as_str().unwrap();
+    assert!(
+        bg_text.contains("Background script execution is not granted"),
+        "{bg_text}"
+    );
+    assert!(!bg_text.contains("`process`"), "{bg_text}");
+
+    // Process-only grants runs + background without mentioning agent or config.
+    let (_, host) = surface(&["process"], |_, _| panic!("unexpected tool call"));
+    let proc_runs = run(&json!({"tool_calls": true, "help": "runs"}), host).unwrap();
+    let proc_runs_text = proc_runs["text"].as_str().unwrap();
+    assert!(proc_runs_text.contains("`process`"), "{proc_runs_text}");
+    assert!(!proc_runs_text.contains("`agent`"), "{proc_runs_text}");
+    assert!(!proc_runs_text.contains("`config`"), "{proc_runs_text}");
+
+    let (_, host) = surface(&["process"], |_, _| panic!("unexpected tool call"));
+    let proc_bg = run(&json!({"tool_calls": true, "help": "background"}), host).unwrap();
+    assert!(proc_bg["text"]
+        .as_str()
+        .unwrap()
+        .contains("[\"spawn\",\"script\"]"));
+
+    // Full surface exposes all 4 topics and keeps searchTools limit 8 + batch limit 4.
+    const ALL: &[&str] = &[
+        "agent",
+        "config",
+        "db",
+        "edit",
+        "glob",
+        "grep",
+        "list_files",
+        "process",
+        "read",
+        "sessions",
+        "write",
+    ];
+    let (_, host) = surface(ALL, |_, _| panic!("unexpected tool call"));
+    let full_tools = run(&json!({"tool_calls": true, "help": "tools"}), host).unwrap();
+    let full_tools_text = full_tools["text"].as_str().unwrap();
+    assert!(
+        full_tools_text.contains("default limit 8"),
+        "{full_tools_text}"
+    );
+    assert!(
+        full_tools_text.contains("up to four consecutive calls"),
+        "{full_tools_text}"
+    );
+    assert!(
+        full_tools_text.contains("tools.config.agent.list()"),
+        "{full_tools_text}"
+    );
+    assert!(
+        full_tools_text.contains("tools.sessions.transcript"),
+        "{full_tools_text}"
+    );
+    assert!(
+        full_tools_text.contains("tools.db.query.find"),
+        "{full_tools_text}"
+    );
+
+    let (_, host) = surface(ALL, |_, _| panic!("unexpected tool call"));
+    let full_files = run(&json!({"tool_calls": true, "help": "files"}), host).unwrap();
+    let full_files_text = full_files["text"].as_str().unwrap();
+    for tool in [
+        "tools.read",
+        "tools.write",
+        "tools.edit",
+        "tools.list_files",
+        "tools.glob",
+        "tools.grep",
+    ] {
+        assert!(
+            full_files_text.contains(tool),
+            "missing {tool}: {full_files_text}"
+        );
+    }
 }
 
 #[test]

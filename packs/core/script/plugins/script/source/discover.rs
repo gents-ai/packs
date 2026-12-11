@@ -143,6 +143,11 @@ impl Catalog {
                 let sig = render_signature(&def.name, &def.parameters);
                 let ex = render_example(&def.name, &def.description, &def.parameters);
                 let tool_ref = format_tool_ref(tool_name);
+                if is_command_schema(&def.parameters) {
+                    return format!(
+                        "{tool_ref} has no .{prop} method ('{prop}' is an argument key, not a subcommand). Call await {tool_ref}({{ argv: [...] }}) or chain a subcommand. Expected: {sig}. Example: {ex}."
+                    );
+                }
                 return format!(
                     "{tool_ref} has no method '{prop}' ({tool_name} is a flat tool, not a chained command tool). Expected: {sig}. Example: {ex}."
                 );
@@ -349,7 +354,7 @@ fn command_subcommand_note(tool_name: &str, rest: &[&str]) -> String {
         [] => format!(
             "{tool_name} is a single command tool; for subcommand help run script: return await {tool_ref}.help();"
         ),
-        [single] if !is_reserved_proxy_prop(single) => {
+        [single] if !is_reserved_proxy_prop(single) && !matches!(*single, "argv" | "options") => {
             let quoted = serde_json::to_string(single).unwrap_or_else(|_| format!("\"{single}\""));
             let chained = format_chained_call(tool_name, &[single, "help"]);
             format!(

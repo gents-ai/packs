@@ -4,6 +4,6 @@
   },
   "expect": {
     "help": "topics",
-    "text": "Call with {\"help\": \"<topic>\"} for one of these topics:\n- tools: listing, describing and batching tool calls, and their errors\n- files: reading files as data and writing them\n- runs: starting a run and waiting for its result\n- background: running a script in the background\n"
+    "text": "Tool calls are disabled on this compute-only script call (`tools`, `listTools`, `searchTools`, and `describeTool` are undefined; no tools are granted). Pass data in `input` and return a JSON value.\n"
   }
 }
