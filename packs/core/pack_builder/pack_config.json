@@ -47,9 +47,9 @@
     {
       "covers": [
         "config plugin",
-        "config plugin-source"
+        "config source plugin"
       ],
-      "description": "Author, test, and build Gents WASM plugins (plugin build, data_calls, writes) for deterministic rules or calculations.",
+      "description": "Author, test, and build Gents WASM plugins (config source plugin, data_calls, writes) for deterministic rules or calculations.",
       "instructions": "./skills/plugins/SKILL.md",
       "name": "gents::plugins",
       "skill_id": "gents::plugins"
@@ -57,7 +57,6 @@
     {
       "covers": [
         "config source",
-        "config source plugin",
         "config source lens",
         "config source page",
         "config source view"
