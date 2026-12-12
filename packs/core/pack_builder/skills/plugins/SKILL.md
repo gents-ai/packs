@@ -1,6 +1,6 @@
 # Gents WASM Plugins (`gents::plugins`)
 
-Use a sealed WASM plugin whenever a rule, calculation, or validation must be deterministic across agents and pages. Plugin IDs must be `snake_case` (lowercase letters, digits, underscores, starting with a letter). Build live with `config plugin build NAME` (`help plugin`, `help plugin-source`) — sealed JavaScript and TypeScript compile offline without an external `javy` toolchain (via `oxc` + embedded QuickJS-in-WASM) and are the shortest path (`module.exports = (input) => ({ ok: true })`, `export default`, or `export function main`). For multi-file plugins, lenses, or tested workspaces on this node, load `gents::source` (`config source`). Keep plugins pure (pass any randomness seed in input).
+Use a sealed WASM plugin whenever a rule, calculation, or validation must be deterministic across agents and pages. Plugin IDs must be `snake_case` (lowercase letters, digits, underscores, starting with a letter). Author and build plugins with `config source` (`kind: "plugin"`, `config help source plugin`; load `gents::source` for workspace lifecycle and receipts). **JavaScript and TypeScript plugins compile in-process without `enable_pack_authority`** (via `oxc` + embedded QuickJS-in-WASM, no external `javy` toolchain) and accept `module.exports = (input) => ({ ok: true })`, `export default`, or `export function main`. Only native plugins (`rust`, `go`, `c`, `python`) require `self_config.enable_pack_authority` (compiled offline in the command sandbox). Use `config plugin` (`list`, `get`, `run`) for runtime inspection and execution of installed plugins. Keep plugins pure (pass any randomness seed in input).
 
 ## Contract
 
@@ -8,7 +8,7 @@ One JSON value in, one out. Return refusals as structured data, e.g. `{ "ok": fa
 
 ## Reading (`data_calls`) and writing (`writes`)
 
-Declare collection access on `PluginSource.data` — **without `data`, the plugin cannot read and the host silently ignores `"writes"` and returns it as plain JSON output**:
+Declare collection access on `spec.data` in the `config source` workspace (**without `spec.data`, the plugin cannot read and the host silently ignores `"writes"` and returns it as plain JSON output**):
 
 ```json
 "data": { "collections": ["GameEvent"], "ops": ["query", "insert"], "stamped": {} }
@@ -28,8 +28,8 @@ To write, attach `"writes"` to the final output (max **100 writes** per call, co
 { "ok": true, "writes": [{ "op": "insert", "collection": "GameEvent", "fields": { "seq": 12 } }] }
 ```
 
-## Testing and wiring
+## Testing, wiring, and export
 
-- Include `tests` (`input`/`expect` pairs) in `plugin build` covering rules and refusals (any failure aborts install), and exercise the installed artifact with `plugin run node/NAME` when runtime data/host behavior matters.
+- Build via `config source build ID` (`set: { kind: "plugin", spec, files }` with `src/main.EXT` and at least one `tests/*.json` `{"input": JSON, "expect": JSON}`; any failure prevents install), dry-run with `source run ID`, install with `source preview install ID` -> `source install ID` (`options.digest`; needs `self_config.enable_pack_install`), and exercise runtime data/host behavior on the installed artifact with `config plugin run node/NAME` (`options.input`; inspect with `config plugin list` / `config plugin get node/NAME`).
 - **Install ≠ wire:** wire `node/NAME` into each caller's `Tools` via `pack wire node/NAME` (or preserve existing `integrations.plugins` on `tools update`); own `Tools` changes take effect on your **next top-level tool call, not later lines in the same `script`** (return from the script and call the plugin next without ending your reply). Rebuilds automatically move existing pins (`selections_moved`).
-- To ship in a pack, use `pack export --plugin-source NAME` (for `PluginSource` builds; or `manifest.json` `plugins`) and select `<namespace>/NAME` — **never pin `node/NAME`** in `pack_config.json`.
+- To ship in a pack, `config pack export` automatically exports the `SourceWorkspace` backing wired `node/NAME` plugins under the pack's namespace (or pass `options.source` / `--source ID`, or declare `manifest.json` `plugins`) and selects `<namespace>/NAME`: **never pin `node/NAME`** in `pack_config.json`.

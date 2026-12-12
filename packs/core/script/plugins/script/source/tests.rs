@@ -1317,7 +1317,7 @@ fn chain_normalizes_camel_and_snake_subresources_and_strips_duplicate_prefixes()
             await tools.config.agentTarget.create("my_target", {display_name: "Helper"});
             await tools.config.agent_target.get("my_target");
             await tools.config.mcpService.list();
-            await tools.config.pluginSource.get("my_plugin");
+            await tools.config.source.get("my_plugin");
             await tools.config.datastoreSurface.list();
             await tools.db.p2p.enrollment.renewalPolicy({auto_renew: true});
             await tools.db.help.query.field_page();
@@ -1349,7 +1349,7 @@ fn chain_normalizes_camel_and_snake_subresources_and_strips_duplicate_prefixes()
             json!({"tool_name": "config", "arguments": {"argv": ["agent-target", "create", "my_target"], "options": {"display_name": "Helper"}}}),
             json!({"tool_name": "config", "arguments": {"argv": ["agent-target", "get", "my_target"]}}),
             json!({"tool_name": "config", "arguments": {"argv": ["mcp-service", "list"]}}),
-            json!({"tool_name": "config", "arguments": {"argv": ["plugin-source", "get", "my_plugin"]}}),
+            json!({"tool_name": "config", "arguments": {"argv": ["source", "get", "my_plugin"]}}),
             json!({"tool_name": "config", "arguments": {"argv": ["datastore-surface", "list"]}}),
             json!({"tool_name": "db", "arguments": {"argv": ["p2p", "enrollment", "renewal-policy"], "options": {"auto_renew": true}}}),
             json!({"tool_name": "db", "arguments": {"argv": ["help", "query", "field_page"]}}),
