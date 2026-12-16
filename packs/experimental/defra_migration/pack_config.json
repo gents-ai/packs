@@ -449,6 +449,18 @@
               }
             },
             {
+              "name": "base_sha",
+              "fill": {
+                "source_field": "base_sha"
+              }
+            },
+            {
+              "name": "changed_files",
+              "fill": {
+                "source_field": "changed_files"
+              }
+            },
+            {
               "name": "writer_seal_hash",
               "fill": {
                 "source_field": "seal_hash"

@@ -80,9 +80,13 @@ gents utils data document create DefraMigrationApproval --home "$GENTS_HOME" --j
 An approval triggers workspace creation. The writer checks the request, plan
 and approval before work, and records `DefraMigrationImplementation`. The
 reviewer reads the sealed writer workspace and emits `DefraMigrationReview`.
-Match its receipt ID and seal hash to the host's writer receipt before using
-the diff. Reject a missing or mismatched receipt, failed tests or unverified
-semantics. A failed workspace callback is visible in the host's callback
+Match its receipt ID, seal hash, base SHA and changed paths to the host's
+writer receipt before using the diff. The writer's sealed changes are
+identified by the pinned base and seal. Apply them manually to that base
+after checking the recorded test outcomes, deployment and recovery steps.
+Require a fresh review if the base or sealed changes differ. Reject a missing
+or mismatched receipt, failed tests or unverified semantics. A failed
+workspace callback is visible in the host's callback
 records. Use a new reviewed attempt for repairs. There is no automatic
 merge, application deployment, or access to installed users' data.
 

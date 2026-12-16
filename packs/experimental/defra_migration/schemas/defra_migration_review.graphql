@@ -3,6 +3,8 @@ type DefraMigrationReview {
   plan_id: String @immutable
   workspace_id: String @immutable
   writer_receipt_id: String @immutable
+  base_sha: String @immutable
+  changed_files: String @immutable
   writer_seal_hash: String @immutable
   status: String @index @immutable
   findings: String @immutable
