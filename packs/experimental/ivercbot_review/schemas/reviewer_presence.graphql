@@ -1,0 +1,7 @@
+type ReviewerPresence {
+  presence_id: String @index
+  node_did: String @index
+  active: Boolean
+  heartbeat_at: String
+  pack_version: String
+}

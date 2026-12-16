@@ -1,0 +1,10 @@
+{
+  "install": {
+    "documents": [
+      "DatastoreToolSurface/ivercbot_review",
+      "Page/ivercbot_review"
+    ],
+    "slots": [],
+    "dependencies": []
+  }
+}

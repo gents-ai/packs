@@ -1,0 +1,83 @@
+{
+  "datastore_tool_surfaces": [
+    {
+      "surface_id": "ivercbot_review",
+      "display_name": "Local Review",
+      "tags": [
+        "review"
+      ],
+      "entries": [
+        {
+          "kind": "query",
+          "tool_name": "get_presence",
+          "collection": "ReviewerPresence",
+          "description": "Read the local review presence record for a node.",
+          "fields": [
+            "presence_id",
+            "node_did",
+            "active",
+            "heartbeat_at",
+            "pack_version"
+          ],
+          "filter_fields": [
+            {
+              "name": "presence_id"
+            },
+            {
+              "name": "node_did"
+            }
+          ]
+        },
+        {
+          "kind": "upsert",
+          "tool_name": "set_presence",
+          "collection": "ReviewerPresence",
+          "key_fields": [
+            "presence_id",
+            "node_did"
+          ],
+          "description": "Keep this node's local review presence record current.",
+          "fields": [
+            {
+              "name": "presence_id",
+              "required": true
+            },
+            {
+              "name": "node_did",
+              "required": true
+            },
+            {
+              "name": "active",
+              "required": true
+            },
+            {
+              "name": "heartbeat_at",
+              "required": true
+            },
+            {
+              "name": "pack_version",
+              "required": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "page_id": "ivercbot_review",
+      "display_name": "Review",
+      "description": "Local pull-request review presence.",
+      "module": "./ux/review/plugin.js",
+      "data": [
+        {
+          "surface": "ivercbot_review",
+          "tools": [
+            "get_presence",
+            "set_presence"
+          ]
+        }
+      ]
+    }
+  ]
+}

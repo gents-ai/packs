@@ -1,0 +1,29 @@
+{
+  "manifest_version": 1,
+  "name": "ivercbot_review",
+  "namespace": "gents",
+  "version": "0.1.0",
+  "description": "Local pull-request review presence for an installed ivercbot.",
+  "authors": [
+    "gents contributors"
+  ],
+  "tags": [
+    "review",
+    "local",
+    "ivercbot"
+  ],
+  "config": "pack_config.json",
+  "dependencies": [],
+  "schemas": [
+    "schemas/reviewer_presence.graphql"
+  ],
+  "assets": [
+    "README.md",
+    "pack_config.json",
+    "schemas/reviewer_presence.graphql",
+    "tests/contract.json",
+    "tests/install.json",
+    "tests/plugin_test.mjs",
+    "ux/review/plugin.js"
+  ]
+}
