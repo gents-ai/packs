@@ -1,0 +1,36 @@
+{
+  "install": {
+    "documents": [
+      "Agent/defra-migration-planner",
+      "Agent/defra-migration-reviewer",
+      "Agent/defra-migration-writer",
+      "AgentContext/defra-migration-planner-context",
+      "AgentContext/defra-migration-reviewer-context",
+      "AgentContext/defra-migration-writer-context",
+      "Callback/defra-migration-workspace",
+      "CallbackBinding/defra-migration-workspace",
+      "DatastoreToolSurface/defra-migration-planner-io",
+      "DatastoreToolSurface/defra-migration-reviewer-io",
+      "DatastoreToolSurface/defra-migration-writer-io",
+      "EventSource/defra-migration-planner",
+      "EventSource/defra-migration-reviewer",
+      "EventSource/defra-migration-workspace",
+      "EventSource/defra-migration-writer",
+      "RepositoryPlacement/defra-migration-repository",
+      "Task/defra-migration-planner-task",
+      "Task/defra-migration-reviewer-task",
+      "Task/defra-migration-writer-task",
+      "Tools/defra-migration-planner-tools",
+      "Tools/defra-migration-reviewer-tools",
+      "Tools/defra-migration-writer-tools",
+      "Trigger/defra-migration-planner",
+      "Trigger/defra-migration-reviewer",
+      "Trigger/defra-migration-writer"
+    ],
+    "slots": [
+      "planner",
+      "reviewer",
+      "writer"
+    ]
+  }
+}

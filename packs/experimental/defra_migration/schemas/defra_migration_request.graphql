@@ -1,0 +1,11 @@
+type DefraMigrationRequest {
+  work_unit_id: String @index(unique: true) @immutable
+  repository_id: String @immutable
+  base_sha: String @immutable
+  instructions: String @immutable
+  fixture_paths: String @immutable
+  handoff_id: String @immutable
+  reply_session_id: String @immutable
+  attempt: Int @immutable
+  status: String @index @immutable
+}

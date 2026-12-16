@@ -1,0 +1,4 @@
+module CDefra [system] {
+    header "../../Vendor/DefraMac/defra.h"
+    export *
+}

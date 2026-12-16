@@ -1,0 +1,722 @@
+{
+  "agents": [
+    {
+      "agent_slot": "defra-migration-planner",
+      "context_id": "defra-migration-planner-context",
+      "display_name": "Plan DefraDB Migration",
+      "description": "Inventories the pinned repository and records an exact-path migration plan for developer approval.",
+      "inference_profile_id": "gents:inference-slot:planner"
+    },
+    {
+      "agent_slot": "defra-migration-writer",
+      "context_id": "defra-migration-writer-context",
+      "display_name": "Implement Approved Migration",
+      "description": "Implements an approved migration in a host-sealed isolated workspace.",
+      "inference_profile_id": "gents:inference-slot:writer"
+    },
+    {
+      "agent_slot": "defra-migration-reviewer",
+      "context_id": "defra-migration-reviewer-context",
+      "display_name": "Review Sealed Migration",
+      "description": "Independently reviews the sealed workspace and records a developer handoff.",
+      "inference_profile_id": "gents:inference-slot:reviewer"
+    }
+  ],
+  "callback_bindings": [
+    {
+      "binding_id": "defra-migration-workspace",
+      "callback_id": "defra-migration-workspace",
+      "event_source_id": "defra-migration-workspace",
+      "agent_did": "gents:agent-slot:defra-migration-writer",
+      "input_fields": [
+        "work_unit_id",
+        "repository_id",
+        "base_sha",
+        "branch",
+        "owned_files",
+        "handoff_id",
+        "reply_session_id",
+        "caused_by_correlation",
+        "attempt",
+        "adapter"
+      ]
+    }
+  ],
+  "callbacks": [
+    {
+      "callback_id": "defra-migration-workspace",
+      "display_name": "Create Approved Migration Workspace",
+      "capabilities": [
+        "create_workspace",
+        "observe_dirty_base"
+      ],
+      "handler": {
+        "kind": "built_in",
+        "emitter": "create_workspace",
+        "workspace_agents": {
+          "writer_agent_did": "gents:agent-slot:defra-migration-writer",
+          "integrator_agent_did": "gents:agent-slot:defra-migration-planner",
+          "readers": [
+            {
+              "agent_did": "gents:agent-slot:defra-migration-reviewer"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "contexts": [
+    {
+      "context_id": "defra-migration-planner-context",
+      "display_name": "Plan DefraDB Migration",
+      "system_prompt": "./agent_behaviors/defra_migration_planner/system_prompt.md",
+      "tools_id": "defra-migration-planner-tools"
+    },
+    {
+      "context_id": "defra-migration-writer-context",
+      "display_name": "Implement Approved Migration",
+      "system_prompt": "./agent_behaviors/defra_migration_writer/system_prompt.md",
+      "tools_id": "defra-migration-writer-tools"
+    },
+    {
+      "context_id": "defra-migration-reviewer-context",
+      "display_name": "Review Sealed Migration",
+      "system_prompt": "./agent_behaviors/defra_migration_reviewer/system_prompt.md",
+      "tools_id": "defra-migration-reviewer-tools"
+    }
+  ],
+  "datastore_tool_surfaces": [
+    {
+      "surface_id": "defra-migration-planner-io",
+      "display_name": "Plan DefraDB Migration",
+      "entries": [
+        {
+          "collection": "DefraMigrationRequest",
+          "description": "Read the migration request for this work unit.",
+          "fields": [
+            "work_unit_id",
+            "repository_id",
+            "base_sha",
+            "instructions",
+            "fixture_paths",
+            "handoff_id",
+            "reply_session_id",
+            "attempt",
+            "status"
+          ],
+          "filter_fields": [
+            {
+              "name": "work_unit_id",
+              "fill": "correlation"
+            }
+          ],
+          "kind": "query",
+          "tool_name": "read_migration_request"
+        },
+        {
+          "collection": "DefraMigrationPlan",
+          "description": "Record the migration plan for this work unit.",
+          "fields": [
+            {
+              "name": "plan_id",
+              "required": true
+            },
+            {
+              "name": "work_unit_id",
+              "fill": {
+                "source_field": "work_unit_id"
+              }
+            },
+            {
+              "name": "repository_id",
+              "fill": {
+                "source_field": "repository_id"
+              }
+            },
+            {
+              "name": "base_sha",
+              "fill": {
+                "source_field": "base_sha"
+              }
+            },
+            {
+              "name": "attempt",
+              "fill": {
+                "source_field": "attempt"
+              }
+            },
+            {
+              "name": "status",
+              "required": true
+            },
+            {
+              "name": "owned_files",
+              "required": true
+            },
+            {
+              "name": "inventory",
+              "required": true
+            },
+            {
+              "name": "mapping",
+              "required": true
+            },
+            {
+              "name": "baseline_checks",
+              "required": true
+            },
+            {
+              "name": "implementation_steps",
+              "required": true
+            },
+            {
+              "name": "upgrade_checks",
+              "required": true
+            },
+            {
+              "name": "blockers",
+              "required": true
+            }
+          ],
+          "output_obligation": {
+            "minimum_writes": 1,
+            "scope": "trigger"
+          },
+          "tool_name": "write_migration_plan"
+        }
+      ]
+    },
+    {
+      "surface_id": "defra-migration-writer-io",
+      "display_name": "Implement Approved Migration",
+      "entries": [
+        {
+          "collection": "DefraMigrationRequest",
+          "description": "Read the migration request for this work unit.",
+          "fields": [
+            "work_unit_id",
+            "repository_id",
+            "base_sha",
+            "instructions",
+            "fixture_paths",
+            "handoff_id",
+            "reply_session_id",
+            "attempt",
+            "status"
+          ],
+          "filter_fields": [
+            {
+              "name": "work_unit_id",
+              "fill": "correlation"
+            }
+          ],
+          "kind": "query",
+          "tool_name": "read_migration_request"
+        },
+        {
+          "collection": "DefraMigrationPlan",
+          "description": "Read the migration plan for this work unit.",
+          "fields": [
+            "plan_id",
+            "work_unit_id",
+            "repository_id",
+            "base_sha",
+            "attempt",
+            "status",
+            "owned_files",
+            "inventory",
+            "mapping",
+            "baseline_checks",
+            "implementation_steps",
+            "upgrade_checks",
+            "blockers"
+          ],
+          "filter_fields": [
+            {
+              "name": "work_unit_id",
+              "fill": "correlation"
+            }
+          ],
+          "kind": "query",
+          "tool_name": "read_migration_plan"
+        },
+        {
+          "collection": "DefraMigrationApproval",
+          "description": "Read the migration approval for this work unit.",
+          "fields": [
+            "work_unit_id",
+            "plan_id",
+            "repository_id",
+            "base_sha",
+            "branch",
+            "owned_files",
+            "handoff_id",
+            "reply_session_id",
+            "caused_by_correlation",
+            "attempt",
+            "adapter",
+            "status"
+          ],
+          "filter_fields": [
+            {
+              "name": "work_unit_id",
+              "fill": "correlation"
+            }
+          ],
+          "kind": "query",
+          "tool_name": "read_migration_approval"
+        },
+        {
+          "collection": "DefraMigrationImplementation",
+          "description": "Record the migration implementation for this work unit.",
+          "fields": [
+            {
+              "name": "work_unit_id",
+              "fill": {
+                "source_field": "work_unit_id"
+              }
+            },
+            {
+              "name": "plan_id",
+              "required": true
+            },
+            {
+              "name": "workspace_id",
+              "fill": {
+                "source_field": "workspace_id"
+              }
+            },
+            {
+              "name": "status",
+              "required": true
+            },
+            {
+              "name": "changed_files",
+              "required": true
+            },
+            {
+              "name": "baseline_tests",
+              "required": true
+            },
+            {
+              "name": "target_tests",
+              "required": true
+            },
+            {
+              "name": "upgrade_evidence",
+              "required": true
+            },
+            {
+              "name": "summary",
+              "required": true
+            }
+          ],
+          "output_obligation": {
+            "minimum_writes": 1,
+            "scope": "trigger"
+          },
+          "tool_name": "write_migration_implementation"
+        }
+      ]
+    },
+    {
+      "surface_id": "defra-migration-reviewer-io",
+      "display_name": "Review Sealed Migration",
+      "entries": [
+        {
+          "collection": "DefraMigrationRequest",
+          "description": "Read the migration request for this work unit.",
+          "fields": [
+            "work_unit_id",
+            "repository_id",
+            "base_sha",
+            "instructions",
+            "fixture_paths",
+            "handoff_id",
+            "reply_session_id",
+            "attempt",
+            "status"
+          ],
+          "filter_fields": [
+            {
+              "name": "work_unit_id",
+              "fill": "correlation"
+            }
+          ],
+          "kind": "query",
+          "tool_name": "read_migration_request"
+        },
+        {
+          "collection": "DefraMigrationPlan",
+          "description": "Read the migration plan for this work unit.",
+          "fields": [
+            "plan_id",
+            "work_unit_id",
+            "repository_id",
+            "base_sha",
+            "attempt",
+            "status",
+            "owned_files",
+            "inventory",
+            "mapping",
+            "baseline_checks",
+            "implementation_steps",
+            "upgrade_checks",
+            "blockers"
+          ],
+          "filter_fields": [
+            {
+              "name": "work_unit_id",
+              "fill": "correlation"
+            }
+          ],
+          "kind": "query",
+          "tool_name": "read_migration_plan"
+        },
+        {
+          "collection": "DefraMigrationApproval",
+          "description": "Read the migration approval for this work unit.",
+          "fields": [
+            "work_unit_id",
+            "plan_id",
+            "repository_id",
+            "base_sha",
+            "branch",
+            "owned_files",
+            "handoff_id",
+            "reply_session_id",
+            "caused_by_correlation",
+            "attempt",
+            "adapter",
+            "status"
+          ],
+          "filter_fields": [
+            {
+              "name": "work_unit_id",
+              "fill": "correlation"
+            }
+          ],
+          "kind": "query",
+          "tool_name": "read_migration_approval"
+        },
+        {
+          "collection": "DefraMigrationImplementation",
+          "description": "Read the migration implementation for this work unit.",
+          "fields": [
+            "work_unit_id",
+            "plan_id",
+            "workspace_id",
+            "status",
+            "changed_files",
+            "baseline_tests",
+            "target_tests",
+            "upgrade_evidence",
+            "summary"
+          ],
+          "filter_fields": [
+            {
+              "name": "work_unit_id",
+              "fill": "correlation"
+            }
+          ],
+          "kind": "query",
+          "tool_name": "read_migration_implementation"
+        },
+        {
+          "collection": "DefraMigrationReview",
+          "description": "Record the migration review for this work unit.",
+          "fields": [
+            {
+              "name": "work_unit_id",
+              "fill": {
+                "source_field": "work_unit_id"
+              }
+            },
+            {
+              "name": "plan_id",
+              "required": true
+            },
+            {
+              "name": "workspace_id",
+              "fill": {
+                "source_field": "workspace_id"
+              }
+            },
+            {
+              "name": "writer_receipt_id",
+              "fill": {
+                "source_field": "receipt_id"
+              }
+            },
+            {
+              "name": "base_sha",
+              "fill": {
+                "source_field": "base_sha"
+              }
+            },
+            {
+              "name": "changed_files",
+              "fill": {
+                "source_field": "changed_files"
+              }
+            },
+            {
+              "name": "writer_seal_hash",
+              "fill": {
+                "source_field": "seal_hash"
+              }
+            },
+            {
+              "name": "status",
+              "required": true
+            },
+            {
+              "name": "findings",
+              "required": true
+            },
+            {
+              "name": "handoff",
+              "required": true
+            }
+          ],
+          "output_obligation": {
+            "minimum_writes": 1,
+            "scope": "trigger"
+          },
+          "tool_name": "write_migration_review"
+        }
+      ]
+    }
+  ],
+  "event_sources": [
+    {
+      "event_source_id": "defra-migration-planner",
+      "display_name": "Plan DefraDB Migration",
+      "event_kind": "created",
+      "source_collection": "DefraMigrationRequest",
+      "correlation_field": "work_unit_id",
+      "filter": "{ work_unit_id: { _like: \"defra-migration:%\" }, status: { _eq: \"requested\" }, repository_id: { _eq: \"defra-migration-repository\" } }"
+    },
+    {
+      "event_source_id": "defra-migration-workspace",
+      "display_name": "Create Approved Migration Workspace",
+      "event_kind": "created",
+      "source_collection": "DefraMigrationApproval",
+      "correlation_field": "work_unit_id",
+      "filter": "{ work_unit_id: { _like: \"defra-migration:%\" }, status: { _eq: \"approved\" }, repository_id: { _eq: \"defra-migration-repository\" }, handoff_id: { _like: \"defra-migration:%\" }, reply_session_id: { _neq: \"\" }, adapter: { _eq: \"git_worktree\" } }"
+    },
+    {
+      "event_source_id": "defra-migration-writer",
+      "display_name": "Implement Approved Migration",
+      "event_kind": "created",
+      "source_collection": "CallbackResult",
+      "correlation_field": "work_unit_id",
+      "filter": "{ work_unit_id: { _like: \"defra-migration:%\" }, binding_id: { _eq: \"defra-migration-workspace\" } }",
+      "workspace_authority": "readWrite"
+    },
+    {
+      "event_source_id": "defra-migration-reviewer",
+      "display_name": "Review Sealed Migration",
+      "event_kind": "created",
+      "source_collection": "WorkspaceReceipt",
+      "correlation_field": "work_unit_id",
+      "filter": "{ work_unit_id: { _like: \"defra-migration:%\" }, kind: { _eq: \"writer\" } }",
+      "workspace_authority": "readOnly"
+    }
+  ],
+  "repository_placements": [
+    {
+      "repository_id": "defra-migration-repository",
+      "host_path": "${GENTS_DEFRA_MIGRATION_ROOT:-}",
+      "readers": [
+        {
+          "agent_did": "gents:agent-slot:defra-migration-planner"
+        },
+        {
+          "agent_did": "gents:agent-slot:defra-migration-writer"
+        },
+        {
+          "agent_did": "gents:agent-slot:defra-migration-reviewer"
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "task_id": "defra-migration-planner-task",
+      "display_name": "Plan DefraDB Migration",
+      "agent_did": "gents:agent-slot:defra-migration-planner",
+      "prompt_template": "./tasks/defra_migration_planner/prompt.md",
+      "emit_outcome": true
+    },
+    {
+      "task_id": "defra-migration-writer-task",
+      "display_name": "Implement Approved Migration",
+      "agent_did": "gents:agent-slot:defra-migration-writer",
+      "prompt_template": "./tasks/defra_migration_writer/prompt.md",
+      "emit_outcome": true
+    },
+    {
+      "task_id": "defra-migration-reviewer-task",
+      "display_name": "Review Sealed Migration",
+      "agent_did": "gents:agent-slot:defra-migration-reviewer",
+      "prompt_template": "./tasks/defra_migration_reviewer/prompt.md",
+      "emit_outcome": true
+    }
+  ],
+  "tools": [
+    {
+      "tools_id": "defra-migration-planner-tools",
+      "display_name": "Plan DefraDB Migration",
+      "built_ins": {
+        "enable_context_budget": true
+      },
+      "datastore": {
+        "datastore_tool_surface_ids": [
+          "defra-migration-planner-io"
+        ]
+      },
+      "host": {
+        "root": "${GENTS_DEFRA_MIGRATION_ROOT:-}",
+        "bash": {
+          "mode": "ReadOnly",
+          "execution_mode": "read_only",
+          "network_mode": "disabled",
+          "allowed_argv_prefixes": [
+            [
+              "git",
+              "status"
+            ],
+            [
+              "git",
+              "rev-parse"
+            ],
+            [
+              "git",
+              "diff"
+            ],
+            [
+              "git",
+              "ls-files"
+            ],
+            [
+              "git",
+              "ls-tree"
+            ],
+            [
+              "git",
+              "show"
+            ]
+          ]
+        },
+        "files": {
+          "mode": "ReadOnly"
+        }
+      }
+    },
+    {
+      "tools_id": "defra-migration-writer-tools",
+      "display_name": "Implement Approved Migration",
+      "built_ins": {
+        "enable_context_budget": true
+      },
+      "datastore": {
+        "datastore_tool_surface_ids": [
+          "defra-migration-writer-io"
+        ]
+      },
+      "host": {
+        "root": "${GENTS_DEFRA_MIGRATION_ROOT:-}",
+        "bash": {
+          "mode": "Unrestricted",
+          "execution_mode": "workspace_write",
+          "network_mode": "disabled"
+        },
+        "files": {
+          "mode": "ReadWrite"
+        }
+      }
+    },
+    {
+      "tools_id": "defra-migration-reviewer-tools",
+      "display_name": "Review Sealed Migration",
+      "built_ins": {
+        "enable_context_budget": true
+      },
+      "datastore": {
+        "datastore_tool_surface_ids": [
+          "defra-migration-reviewer-io"
+        ]
+      },
+      "host": {
+        "root": "${GENTS_DEFRA_MIGRATION_ROOT:-}",
+        "bash": {
+          "mode": "ReadOnly",
+          "execution_mode": "read_only",
+          "network_mode": "disabled",
+          "allowed_argv_prefixes": [
+            [
+              "git",
+              "status"
+            ],
+            [
+              "git",
+              "rev-parse"
+            ],
+            [
+              "git",
+              "diff"
+            ],
+            [
+              "git",
+              "ls-files"
+            ],
+            [
+              "git",
+              "ls-tree"
+            ],
+            [
+              "git",
+              "show"
+            ]
+          ]
+        },
+        "files": {
+          "mode": "ReadOnly"
+        }
+      }
+    }
+  ],
+  "triggers": [
+    {
+      "trigger_id": "defra-migration-planner",
+      "display_name": "Plan DefraDB Migration",
+      "task_id": "defra-migration-planner-task",
+      "source": {
+        "kind": "event",
+        "event_source_id": "defra-migration-planner"
+      },
+      "concurrency": "parallel"
+    },
+    {
+      "trigger_id": "defra-migration-writer",
+      "display_name": "Implement Approved Migration",
+      "task_id": "defra-migration-writer-task",
+      "source": {
+        "kind": "event",
+        "event_source_id": "defra-migration-writer"
+      },
+      "concurrency": "parallel"
+    },
+    {
+      "trigger_id": "defra-migration-reviewer",
+      "display_name": "Review Sealed Migration",
+      "task_id": "defra-migration-reviewer-task",
+      "source": {
+        "kind": "event",
+        "event_source_id": "defra-migration-reviewer"
+      },
+      "concurrency": "parallel"
+    }
+  ]
+}
