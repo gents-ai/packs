@@ -13,9 +13,9 @@ Multi-backend decision-model wrapper with typed `schema` decoding, deterministic
 
 | `provider` | Default `model` | Endpoint / Origin | API key (`api_key_env`) | Multimodal `images` |
 | --- | --- | --- | --- | --- |
-| `d3_mini` (default) | `vllm-sr/d3-mini` | `endpoint` (`/v1/systemone`) | None | Yes |
-| `systemone` | server default | `endpoint` (`/v1/systemone`) | None | Yes |
-| `nemotron` | `nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4` | `endpoint` (`/v1/systemone`) | None | No (text-only) |
+| `d3_mini` (default) | server loaded (`vllm-sr/d3` / `d3-mini`) | `endpoint` (`/v1/systemone`) | None | Yes |
+| `systemone` | server loaded | `endpoint` (`/v1/systemone`) | None | Yes |
+| `nemotron` | server loaded (e.g. Nemotron-3.5-Decision) | `endpoint` (`/v1/systemone`) | None | No (text-only) |
 | `typesafe` | `jev-latest` | `https://api.typesafe.ai/v1/systemone` | `TYPESAFE_API_KEY` | Yes |
 | `openrouter` | `typesafe/jev-1.14` | `https://openrouter.ai/api/v1/decisions` | `OPENROUTER_API_KEY` | Yes |
 | `openai` | `gpt-6-luna` | `https://api.openai.com/v1/decisions` | `OPENAI_API_KEY` | Yes |

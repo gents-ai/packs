@@ -64,9 +64,15 @@ fn defaults_to_d3_mini_local_and_maps_context_to_state() {
     assert_eq!(request["method"], "POST");
     assert_eq!(request["url"], "http://127.0.0.1:8000/v1/systemone");
     let body: Value = serde_json::from_str(request["body"].as_str().unwrap()).unwrap();
-    assert_eq!(body["model"], "vllm-sr/d3-mini");
+    assert!(body.get("model").is_none(), "self-hosted defaults omit model so server picks its loaded model");
     assert_eq!(body["state"], input()["context"]);
     assert_eq!(body["questions"], input()["questions"]);
+
+    let mut with_model = input();
+    with_model["model"] = json!("vllm-sr/d3");
+    let out2 = run_with_env(&with_model, |_| None).unwrap();
+    let body2: Value = serde_json::from_str(out2["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
+    assert_eq!(body2["model"], "vllm-sr/d3");
 }
 
 #[test]

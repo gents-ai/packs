@@ -104,9 +104,10 @@ impl Provider {
 
     pub fn default_model(self) -> Option<&'static str> {
         match self {
-            Self::D3Mini => Some("vllm-sr/d3-mini"),
-            Self::SystemOne => None,
-            Self::Nemotron => Some("nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4"),
+            // Self-hosted /v1/systemone servers (spark-1/spark-2 vllm-sr/d3,
+            // local vllm-sr/d3-mini, local Nemotron) resolve their loaded model
+            // when `model` is omitted, avoiding 404 alias mismatches.
+            Self::D3Mini | Self::SystemOne | Self::Nemotron => None,
             Self::TypeSafe => Some("jev-latest"),
             Self::OpenRouter => Some("typesafe/jev-1.14"),
             Self::OpenAi => Some("gpt-6-luna"),
