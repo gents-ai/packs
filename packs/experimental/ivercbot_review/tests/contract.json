@@ -23,7 +23,7 @@
     },
     {
       "name": "the page starts off while the document remains loadable",
-      "expr": "(.assets[\"ux/review/plugin.js\"] | contains(\"defaultEnabled: false\") and contains(\"ctx.data.supportsExpectedNode\") and contains(\"ctx.data.call(SURFACE, 'set_presence'\") and contains(\"ctx.onEvent('data-node-available'\") and contains(\"ctx.onDispose\"))"
+      "expr": "(.config.pages[0].enabled != false) and (.assets[\"ux/review/plugin.js\"] | contains(\"defaultEnabled: false\") and contains(\"ctx.data.supportsExpectedNode\") and contains(\"ctx.data.call(SURFACE, 'set_presence'\") and contains(\"ctx.onEvent('data-node-available'\") and contains(\"ctx.onDispose\"))"
     }
   ]
 }
