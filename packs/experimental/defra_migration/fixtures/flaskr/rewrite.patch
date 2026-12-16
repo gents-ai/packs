@@ -1,0 +1,176 @@
+diff --git a/examples/tutorial/flaskr/auth.py b/examples/tutorial/flaskr/auth.py
+index 34c03a2..12b99e3 100644
+--- a/examples/tutorial/flaskr/auth.py
++++ b/examples/tutorial/flaskr/auth.py
+@@ -0,0 +1 @@
++from .store import DuplicateUsername
+@@ -41,3 +42 @@ def load_logged_in_user():
+-        g.user = (
+-            get_db().execute("SELECT * FROM user WHERE id = ?", (user_id,)).fetchone()
+-        )
++        g.user = get_db().user(uid=user_id)
+@@ -66,8 +65,2 @@ def register():
+-                db.execute(
+-                    "INSERT INTO user (username, password) VALUES (?, ?)",
+-                    (username, generate_password_hash(password)),
+-                )
+-                db.commit()
+-            except db.IntegrityError:
+-                # The username was already taken, which caused the
+-                # commit to fail. Show a validation error.
++                db.register(username, generate_password_hash(password))
++            except DuplicateUsername:
+@@ -92,3 +85 @@ def login():
+-        user = db.execute(
+-            "SELECT * FROM user WHERE username = ?", (username,)
+-        ).fetchone()
++        user = db.user(username=username)
+diff --git a/examples/tutorial/flaskr/blog.py b/examples/tutorial/flaskr/blog.py
+index be0d92c..dfdd766 100644
+--- a/examples/tutorial/flaskr/blog.py
++++ b/examples/tutorial/flaskr/blog.py
+@@ -20,5 +20 @@ def index():
+-    posts = db.execute(
+-        "SELECT p.id, title, body, created, author_id, username"
+-        " FROM post p JOIN user u ON p.author_id = u.id"
+-        " ORDER BY created DESC"
+-    ).fetchall()
++    posts = db.posts()
+@@ -40,10 +36 @@ def get_post(id, check_author=True):
+-    post = (
+-        get_db()
+-        .execute(
+-            "SELECT p.id, title, body, created, author_id, username"
+-            " FROM post p JOIN user u ON p.author_id = u.id"
+-            " WHERE p.id = ?",
+-            (id,),
+-        )
+-        .fetchone()
+-    )
++    post = get_db().post(id)
+@@ -76,5 +63 @@ def create():
+-            db.execute(
+-                "INSERT INTO post (title, body, author_id) VALUES (?, ?, ?)",
+-                (title, body, g.user["id"]),
+-            )
+-            db.commit()
++            db.create(title, body, g.user["id"])
+@@ -104,4 +87 @@ def update(id):
+-            db.execute(
+-                "UPDATE post SET title = ?, body = ? WHERE id = ?", (title, body, id)
+-            )
+-            db.commit()
++            db.update(id, title, body)
+@@ -123,2 +103 @@ def delete(id):
+-    db.execute("DELETE FROM post WHERE id = ?", (id,))
+-    db.commit()
++    db.delete(id)
+diff --git a/examples/tutorial/flaskr/db.py b/examples/tutorial/flaskr/db.py
+index dec22fd..536d068 100644
+--- a/examples/tutorial/flaskr/db.py
++++ b/examples/tutorial/flaskr/db.py
+@@ -1,2 +1,2 @@
+-import sqlite3
+-from datetime import datetime
++from pathlib import Path
++from .store import Store
+@@ -10,4 +9,0 @@ def get_db():
+-    """Connect to the application's configured database. The connection
+-    is unique for each request and will be reused if this is called
+-    again.
+-    """
+@@ -15,4 +11 @@ def get_db():
+-        g.db = sqlite3.connect(
+-            current_app.config["DATABASE"], detect_types=sqlite3.PARSE_DECLTYPES
+-        )
+-        g.db.row_factory = sqlite3.Row
++        g.db = Store(Path(current_app.config["DATABASE"]))
+@@ -34,5 +27 @@ def init_db():
+-    """Clear existing data and create new tables."""
+-    db = get_db()
+-
+-    with current_app.open_resource("schema.sql") as f:
+-        db.executescript(f.read().decode("utf8"))
++    get_db()
+@@ -43 +32 @@ def init_db_command():
+-    """Clear existing data and create new tables."""
++    """Ensure the schema exists without dropping existing data."""
+@@ -48,3 +36,0 @@ def init_db_command():
+-sqlite3.register_converter("timestamp", lambda v: datetime.fromisoformat(v.decode()))
+-
+-
+diff --git a/examples/tutorial/tests/conftest.py b/examples/tutorial/tests/conftest.py
+index 6bf62f0..29a6f11 100644
+--- a/examples/tutorial/tests/conftest.py
++++ b/examples/tutorial/tests/conftest.py
+@@ -1,2 +1 @@
+-import os
+-import tempfile
++from werkzeug.security import generate_password_hash
+@@ -10,5 +8,0 @@ from flaskr.db import init_db
+-# read in SQL for populating test data
+-with open(os.path.join(os.path.dirname(__file__), "data.sql"), "rb") as f:
+-    _data_sql = f.read().decode("utf8")
+-
+-
+@@ -16,8 +10,2 @@ with open(os.path.join(os.path.dirname(__file__), "data.sql"), "rb") as f:
+-def app():
+-    """Create and configure a new app instance for each test."""
+-    # create a temporary file to isolate the database for each test
+-    db_fd, db_path = tempfile.mkstemp()
+-    # create the app with common test config
+-    app = create_app({"TESTING": True, "DATABASE": db_path})
+-
+-    # create the database and load test data
++def app(tmp_path):
++    app = create_app({"TESTING": True, "DATABASE": str(tmp_path / "db")})
+@@ -26,2 +14,4 @@ def app():
+-        get_db().executescript(_data_sql)
+-
++        db = get_db()
++        db.register("test", generate_password_hash("test"))
++        db.register("other", generate_password_hash("other"))
++        db.create("test title", "test\nbody", 1, created="2018-01-01 00:00:00")
+@@ -30,4 +19,0 @@ def app():
+-    # close and remove the temporary database
+-    os.close(db_fd)
+-    os.unlink(db_path)
+-
+diff --git a/examples/tutorial/tests/test_auth.py b/examples/tutorial/tests/test_auth.py
+index 76db62f..a1c2e33 100644
+--- a/examples/tutorial/tests/test_auth.py
++++ b/examples/tutorial/tests/test_auth.py
+@@ -18,4 +18 @@ def test_register(client, app):
+-        assert (
+-            get_db().execute("SELECT * FROM user WHERE username = 'a'").fetchone()
+-            is not None
+-        )
++        assert get_db().user(username="a") is not None
+diff --git a/examples/tutorial/tests/test_blog.py b/examples/tutorial/tests/test_blog.py
+index 55c769d..7be3f04 100644
+--- a/examples/tutorial/tests/test_blog.py
++++ b/examples/tutorial/tests/test_blog.py
+@@ -29,2 +29 @@ def test_author_required(app, client, auth):
+-        db.execute("UPDATE post SET author_id = 2 WHERE id = 1")
+-        db.commit()
++        db.query("mutation {rows:update_BlogPost(filter:{legacyId:{_eq:1}},input:{author:2}){_docID}}")
+@@ -53 +52 @@ def test_create(client, auth, app):
+-        count = db.execute("SELECT COUNT(id) FROM post").fetchone()[0]
++        count = len(db.posts())
+@@ -64 +63 @@ def test_update(client, auth, app):
+-        post = db.execute("SELECT * FROM post WHERE id = 1").fetchone()
++        post = db.post(1)
+@@ -82 +81 @@ def test_delete(client, auth, app):
+-        post = db.execute("SELECT * FROM post WHERE id = 1").fetchone()
++        post = db.post(1)
+diff --git a/examples/tutorial/tests/test_db.py b/examples/tutorial/tests/test_db.py
+index 2363bf8..f3e8a19 100644
+--- a/examples/tutorial/tests/test_db.py
++++ b/examples/tutorial/tests/test_db.py
+@@ -1 +0,0 @@
+-import sqlite3
+@@ -13,2 +12,2 @@ def test_get_close_db(app):
+-    with pytest.raises(sqlite3.ProgrammingError) as e:
+-        db.execute("SELECT 1")
++    with pytest.raises(RuntimeError) as e:
++        db.users()

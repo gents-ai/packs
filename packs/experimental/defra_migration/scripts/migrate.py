@@ -31,17 +31,52 @@ ALIAS = STORE + "AppStore.swift"
 CONTRACT = ("Package.swift", ALIAS, STORE + "Models.swift", STORE + "SQLiteStore.swift",
             "Sources/CSQLite/module.modulemap", "Sources/CSQLite/shim.h")
 EXCLUDE = {".git", ".build", ".swiftpm", "DerivedData", "node_modules", "target", ".venv"}
-SOURCE = {".swift", ".m", ".mm", ".c", ".h", ".cpp", ".sql", ".kt", ".java",
-          ".dart", ".ts", ".tsx", ".js", ".py", ".rs", ".go", ".gradle", ".toml", ".json"}
-BUILD_FILES = {"Package.swift", "Cargo.toml", "build.gradle", "build.gradle.kts",
-               "package.json", "Podfile", "project.pbxproj", "pubspec.yaml", "pyproject.toml",
-               "requirements.txt", "go.mod", "Gemfile", "pom.xml", "CMakeLists.txt"}
-SQL = re.compile(r"\b(CREATE\s+(?:(?:TEMP|TEMPORARY|UNIQUE)\s+)?(?:VIRTUAL\s+)?(?:TABLE|TRIGGER|VIEW|INDEX)|"
-                 r"ALTER\s+TABLE|SELECT|"
-                 r"(?:INSERT(?:\s+OR\s+(?:IGNORE|REPLACE|ABORT|FAIL|ROLLBACK))?|REPLACE)\s+INTO|"
-                 r"UPDATE(?=\s+[\w\"`\[])|DELETE\s+FROM|BEGIN|COMMIT|"
-                 r"ROLLBACK|PRAGMA|JOIN|REFERENCES|COLLATE|sqlite3_\w+|SQLiteStore|"
-                 r"GRDB|RoomDatabase|SQLCipher|FTS[345]|sqlite3?|libsqlite3|rusqlite|sqflite|androidx\.room)\b", re.I)
+SOURCE = {".swift", ".m", ".mm", ".c", ".h", ".cpp", ".cc", ".hpp", ".sql", ".ddl",
+          ".sq", ".sqm", ".kt", ".kts", ".java", ".dart", ".ts", ".tsx", ".js", ".jsx",
+          ".mjs", ".cjs", ".py", ".rs", ".go", ".gradle", ".toml", ".json", ".cs", ".rb",
+          ".php", ".scala", ".vue", ".svelte", ".modulemap", ".sqlx", ".prisma"}
+BUILD_FILES = {"Package.swift", "Package.resolved", "Cargo.toml", "Cargo.lock", "build.gradle",
+               "build.gradle.kts", "libs.versions.toml", "package.json", "package-lock.json",
+               "pnpm-lock.yaml", "yarn.lock", "Podfile", "Podfile.lock", "project.pbxproj",
+               "pubspec.yaml", "pubspec.lock", "pyproject.toml", "requirements.txt", "go.mod",
+               "Gemfile", "Gemfile.lock", "pom.xml", "CMakeLists.txt", "composer.json"}
+SCHEMA_EXTENSIONS = {".sql", ".sq", ".sqm", ".ddl", ".sqlx", ".prisma"}
+
+# Report token names and source positions only. Comments and generated code
+# can produce false positives, so these groups identify questions for review.
+PATTERNS = {
+    "encryption": r"SQLCipher|sqlite3_key(?:_v2)?|sqlite3_rekey(?:_v2)?|PRAGMA\s+(?:key|rekey)",
+    "schema": r"CREATE\s+(?:(?:TEMP|TEMPORARY|UNIQUE)\s+)?(?:VIRTUAL\s+)?(?:TABLE|TRIGGER|VIEW|INDEX)"
+              r"|(?:ALTER|DROP)\s+TABLE|PRAGMA|user_version|DatabaseMigrator|MigrationStrategy",
+    "constraints": r"PRIMARY\s+KEY|FOREIGN\s+KEY|REFERENCES|ON\s+(?:DELETE|UPDATE)\s+CASCADE"
+                   r"|NOT\s+NULL|UNIQUE|CHECK(?=\s*\()|DEFAULT(?=\s+[^:])|GENERATED\s+ALWAYS|WITHOUT\s+ROWID",
+    "values": r"ROWID|AUTOINCREMENT|BLOB|COLLATE|IS\s+(?:NOT\s+)?NULL|COALESCE|last_insert_rowid",
+    "queries": r"SELECT|JOIN|ORDER\s+BY|GROUP\s+BY|HAVING|FTS[345]|RTREE|RETURNING"
+               r"|(?:INSERT(?:\s+OR\s+(?:IGNORE|REPLACE|ABORT|FAIL|ROLLBACK))?|REPLACE)\s+INTO"
+               r"|UPDATE(?=\s+[\w\"`\[])|DELETE\s+FROM|ON\s+CONFLICT",
+    "transactions": r"BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE\s+SAVEPOINT|END\s+TRANSACTION"
+                    r"|ATTACH\s+DATABASE|DETACH\s+DATABASE|beginTransaction|endTransaction",
+    "bindings": r"sqlite3_\w+|sqlite-net-pcl|sqlite3?|CSQLite|libsqlite3|SQLiteStore|SQLiteDatabase|SQLiteOpenHelper"
+                r"|SQLiteConnection|SQLiteAsyncConnection|SQLitePCLRaw|GRDB|FMDB|FMDatabase"
+                r"|RoomDatabase|androidx\.room|SQLDelight|SQLAlchemy|rusqlite|sqflite|drift"
+                r"|expo-sqlite|better-sqlite3|SwiftData|CoreData|NSPersistentContainer",
+    "query_builders": r"rawQuery|execSQL|prepareStatement|executeSql|executeQuery|executeUpdate"
+                      r"|executescript|executemany|rawExecute|QueryBuilder",
+}
+SQL = re.compile(r"\b(?:" + "|".join(f"(?P<{name}>{pattern})" for name, pattern in PATTERNS.items())
+                 + r")\b", re.I)
+TEST_NAME = re.compile(r"(^test[_.-]|[_.-](?:test|spec)$|(?:Tests?|Spec)$)")
+TEST_DIRS = {"test", "tests", "__tests__", "androidtest", "spec", "integration_test"}
+
+
+def is_test(name):
+    path = Path(name)
+    return (any(part.lower() in TEST_DIRS or part.endswith("Tests") for part in path.parts[:-1])
+            or bool(TEST_NAME.search(path.stem)))
+
+
+def is_build(name):
+    return Path(name).name in BUILD_FILES or Path(name).suffix.lower() in {".csproj", ".podspec"}
 
 
 def digest(data):
@@ -52,7 +87,7 @@ def encode(value):
     return (json.dumps(value, sort_keys=True, indent=2) + "\n").encode()
 
 
-def inspect(root):
+def inspect(root, *, topics=None):
     """Inventory source locations without copying SQL literals or database contents."""
     files, sites, warnings = {}, [], []
     for directory, dirs, names in os.walk(root, onerror=fail):
@@ -67,7 +102,7 @@ def inspect(root):
                 raise ValueError(f"symlink requires manual review: {rel}")
             if not path.is_file():
                 raise ValueError(f"unsupported file: {rel}")
-            if path.suffix.lower() in {".db", ".sqlite", ".sqlite3"} or name.endswith(("-wal", "-shm", "-journal")):
+            if path.suffix.lower() in {".db", ".sqlite", ".sqlite3"} or name.lower().endswith(("-wal", "-shm", "-journal")):
                 warnings.append(f"Keep database files outside the source workspace: {rel}")
                 continue
             if rel.startswith(("Vendor/DefraMac/", "Vendor/DefraFFI.xcframework/")):
@@ -81,8 +116,11 @@ def inspect(root):
                 warnings.append(f"Large file requires review: {rel}")
                 continue
             data = path.read_bytes()
+            if data.startswith(b"SQLite format 3\0"):
+                warnings.append(f"Keep database files outside the source workspace: {rel}")
+                continue
             files[rel] = digest(data)
-            if path.suffix.lower() not in SOURCE and name not in BUILD_FILES:
+            if path.suffix.lower() not in SOURCE and not is_build(name):
                 continue
             try:
                 source = data.decode("utf8")
@@ -93,7 +131,10 @@ def inspect(root):
             for hit in SQL.finditer(source):
                 line += source.count("\n", offset, hit.start())
                 offset = hit.start()
-                sites.append({"file": rel, "line": line, "operation": " ".join(hit[0].upper().split())})
+                operation = " ".join(hit[0].upper().split())
+                if topics is not None:
+                    topics.setdefault(hit.lastgroup, set()).add(operation)
+                sites.append({"file": rel, "line": line, "operation": operation})
     return files, sites, warnings
 
 
@@ -122,13 +163,16 @@ def hashes(edits):
 
 
 def plan(root):
-    files, sites, reasons = inspect(root)
+    topics = {}
+    files, sites, reasons = inspect(root, topics=topics)
     for name in CONTRACT:
         if files.get(name) != digest((FIXTURE / EXAMPLE[name]).read_bytes()):
             reasons.append(f"Custom storage contract: {name}")
     if not any(k.startswith("Tests/TasksTests/") and k.endswith(".swift") for k in files):
         reasons.append("Missing application tests")
-    for name in sorted({s["file"] for s in sites} - set(CONTRACT)):
+    schema_files = {k for k in files if Path(k).suffix.lower() in SCHEMA_EXTENSIONS}
+    schema_files.update(site["file"] for site in sites if site["operation"] in topics.get("schema", ()))
+    for name in sorted(({s["file"] for s in sites} | schema_files) - set(CONTRACT)):
         if not name.startswith("Tests/"):
             reasons.append(f"Additional persistence candidate: {name}")
     stages = {stage: hashes(changes(stage)) for stage in ("rewrite", "upgrade")}
@@ -136,9 +180,11 @@ def plan(root):
     for name in sorted((destinations & set(files)) - set(CONTRACT)):
         reasons.append(f"Destination already exists: {name}")
     return {"format": 1, "files": files, "sites": sites, "manual_review": reasons,
-            "test_sources": sorted(k for k in files if "Tests" in Path(k).parts),
-            "build_files": sorted(k for k in files if Path(k).name in BUILD_FILES),
-            "languages": sorted({Path(k).suffix for k in files if Path(k).suffix in SOURCE}),
+            "schema_files": sorted(schema_files),
+            "review_topics": {topic: sorted(ops) for topic, ops in topics.items()},
+            "test_sources": sorted(k for k in files if is_test(k)),
+            "build_files": sorted(k for k in files if is_build(k)),
+            "languages": sorted({Path(k).suffix.lower() for k in files if Path(k).suffix.lower() in SOURCE}),
             "coverage": "Lexical candidates only. Review dynamic SQL and excluded directories.",
             "excluded_directories": sorted(EXCLUDE),
             "adapter": None if reasons else "swift_tasks",
