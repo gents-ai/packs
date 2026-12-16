@@ -407,6 +407,7 @@ and is not published from this repository.
 | [code_review](packs/experimental/code_review/README.md) | The review-changes workflow: recon, lens scans, verification and triage of a diff as one job |
 | [d3_decision](packs/experimental/d3_decision/README.md) | The d3_decision plugin, which asks the D3 decision model typed choice, yes/no and score questions about text or JSON on an operator-owned server and returns its probabilities |
 | [defending_code](packs/experimental/defending_code/README.md) | Discovery, verification and patch review |
+| [defra_migration](packs/experimental/defra_migration/README.md) | Rewrite SQLite application storage for embedded DefraDB and rehearse the on-device upgrade |
 | [docs](packs/experimental/docs/README.md) | Headless document revisions and reviewable agent suggestions |
 | [eval_author](packs/experimental/eval_author/README.md) | Drafts an eval definition with the operator (gents utils eval init) |
 | [prompt_proposer](packs/experimental/prompt_proposer/README.md) | Rewrites a behavior's instruction from training feedback |

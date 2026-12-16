@@ -2,6 +2,7 @@ import Packs.Charts
 import Packs.CodeReview
 import Packs.D3Decision
 import Packs.DataTables
+import Packs.DefraMigration
 import Packs.DynamicWorkflows
 import Packs.ImageTools
 import Packs.Ocr
