@@ -1,0 +1,278 @@
+{
+  "assets": [
+    "README.md",
+    "pack_config.json",
+    "plugins/decision.afb",
+    "plugins/decision/TOOL.md",
+    "schemas/decision_record.graphql",
+    "sdk/Cargo.toml",
+    "sdk/src/lib.rs",
+    "tests/content.json",
+    "tests/install.json"
+  ],
+  "authors": [
+    "gents contributors"
+  ],
+  "config": "pack_config.json",
+  "dependencies": [],
+  "description": "Multi-backend decision-model wrapper for agent loops and packs (vllm-sr/d3-mini, System One, Nemotron Decision, TypeSafe Jev, OpenRouter, OpenAI Decisions, Google Gemini Decisions) with schema-driven typed output and automatic DefraDB DecisionRecord persistence.",
+  "manifest_version": 1,
+  "name": "decision",
+  "namespace": "gents",
+  "plugins": [
+    {
+      "artifact": "plugins/decision.afb",
+      "data": {
+        "collections": [
+          "DecisionRecord"
+        ],
+        "ops": [
+          "insert",
+          "query"
+        ],
+        "stamped": {
+          "caller_did": "caller_did"
+        }
+      },
+      "description": "Asks decision models (d3_mini, systemone, nemotron, typesafe, openrouter, openai, google) typed choice, yes/no (noul) and score questions (or a typed `schema`) over text, JSON, or images, returns calibrated probabilities + typed `record`, and persists audit rows to DefraDB `DecisionRecord`.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "api_key_env": {
+            "description": "Optional override naming which allow-listed environment variable holds the provider API key (`TYPESAFE_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`). Sent only to the provider's pinned HTTPS origin.",
+            "enum": [
+              "TYPESAFE_API_KEY",
+              "OPENROUTER_API_KEY",
+              "OPENAI_API_KEY",
+              "GEMINI_API_KEY"
+            ],
+            "type": "string"
+          },
+          "context": {
+            "description": "Text or JSON context sent to the decision model (required for op=decide)."
+          },
+          "endpoint": {
+            "default": "local",
+            "description": "For self-hosted providers (`d3_mini`, `systemone`, `nemotron`): preset (`local` -> http://127.0.0.1:8000, `spark-1`, `spark-2`) or bare `http(s)://host[:port]` origin allowed by OutboundHttp.",
+            "type": "string"
+          },
+          "images": {
+            "description": "Optional up to 4 inline images for multimodal decision providers (`d3_mini`, `systemone`, `typesafe`, `openrouter`, `openai`, `google`; refused on text-only `nemotron`).",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "data_base64": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "mime": {
+                  "enum": [
+                    "image/jpeg",
+                    "image/png"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mime",
+                "data_base64"
+              ],
+              "type": "object"
+            },
+            "maxItems": 4,
+            "type": "array"
+          },
+          "limit": {
+            "default": 20,
+            "description": "Maximum rows returned by op=history (1..=256).",
+            "maximum": 256,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "model": {
+            "description": "Optional model override (defaults: d3_mini -> `vllm-sr/d3-mini`, nemotron -> `nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4`, typesafe -> `jev-latest`, openrouter -> `typesafe/jev-1.14`, openai -> `gpt-6-luna`, google -> `gemini-decision-2`).",
+            "minLength": 1,
+            "type": "string"
+          },
+          "op": {
+            "default": "decide",
+            "description": "`decide` runs a decision; `health` checks a self-hosted endpoint's /health; `history` queries persisted DecisionRecord rows from DefraDB; `help` returns offline protocol documentation.",
+            "enum": [
+              "decide",
+              "health",
+              "history",
+              "help"
+            ],
+            "type": "string"
+          },
+          "provider": {
+            "default": "d3_mini",
+            "description": "Decision backend: `d3_mini` (local vllm-sr/d3-mini, default), `systemone`, `nemotron`, `typesafe`, `openrouter`, `openai`, or `google`.",
+            "enum": [
+              "d3_mini",
+              "systemone",
+              "nemotron",
+              "typesafe",
+              "openrouter",
+              "openai",
+              "google"
+            ],
+            "type": "string"
+          },
+          "questions": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "criteria": {
+                  "description": "choice: object of 2..=32 option names -> description|null. score: array of 2..=32 labels lowest first. noul: omit.",
+                  "oneOf": [
+                    {
+                      "additionalProperties": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "maxProperties": 32,
+                      "minProperties": 2,
+                      "type": "object"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 32,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  ]
+                },
+                "instructions": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "choice",
+                    "noul",
+                    "score"
+                  ]
+                }
+              },
+              "required": [
+                "type",
+                "instructions"
+              ],
+              "type": "object"
+            },
+            "description": "1 to 16 named questions for op=decide (provide either `questions` or `schema`).",
+            "maxProperties": 16,
+            "minProperties": 1,
+            "type": "object"
+          },
+          "record": {
+            "description": "Persist the request/response into DefraDB `DecisionRecord` via plugin `writes`. Defaults to true when `schema` is supplied, false otherwise.",
+            "type": "boolean"
+          },
+          "schema": {
+            "additionalProperties": false,
+            "description": "Typed schema alternative to `questions`: `{name, fields}` where each field is `{type: 'boolean', instructions, threshold?}`, `{type: 'enum', values: [...] or options: {...}, instructions}`, or `{type: 'score', scale: [...], instructions}`. Automatically returns a typed `record` object and defaults `record: true` for DefraDB persistence.",
+            "properties": {
+              "fields": {
+                "maxProperties": 16,
+                "minProperties": 1,
+                "type": "object"
+              },
+              "name": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "fields"
+            ],
+            "type": "object"
+          },
+          "schema_hash": {
+            "description": "Optional schema_hash filter for op=history (sha256:... digest returned by op=decide).",
+            "minLength": 1,
+            "type": "string"
+          },
+          "schema_name": {
+            "description": "Optional schema tag for op=decide (when using `questions` with `record: true`) or filter for op=history.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "tag": {
+            "description": "Optional single tag filter for op=history.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "tags": {
+            "description": "Optional up to 16 short classification tags attached to op=decide and persisted on DecisionRecord (e.g. [\"darwin\", \"safety\"]).",
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
+          "triggered_by": {
+            "description": "Optional provenance label naming the trigger, callback, or tool that initiated this decision (e.g. \"trigger:inbox-triage\", \"tool:darwin/act\"). Persisted on DecisionRecord and filterable via op=history.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "instructions": "plugins/decision/TOOL.md",
+      "language": "rust",
+      "limits": {
+        "max_output_mib": 1,
+        "memory_mib": 64,
+        "wall_clock_secs": 30
+      },
+      "manifold": {
+        "child_process": false,
+        "crypto": false,
+        "env": {
+          "AllowList": [
+            "TYPESAFE_API_KEY",
+            "OPENROUTER_API_KEY",
+            "OPENAI_API_KEY",
+            "GEMINI_API_KEY"
+          ]
+        },
+        "fs": "None",
+        "http_timeout_ms": 15000,
+        "net": {
+          "OutboundHttp": [
+            "http://127.0.0.1:${GENTS_DECISION_PORT:-8000}",
+            "http://100.74.68.88:8000",
+            "http://100.86.62.91:8000",
+            "https://api.typesafe.ai",
+            "https://openrouter.ai",
+            "https://api.openai.com",
+            "https://generativelanguage.googleapis.com"
+          ]
+        }
+      },
+      "name": "decision",
+      "source": "plugins/decision"
+    }
+  ],
+  "schemas": [
+    "schemas/decision_record.graphql"
+  ],
+  "tags": [
+    "decision",
+    "classification",
+    "systemone",
+    "d3_mini",
+    "plugin"
+  ],
+  "version": "0.3.0"
+}

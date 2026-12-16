@@ -1,0 +1,1 @@
+{"input": {"context": "hello", "questions": {"q": {"type": "noul", "instructions": "Is this a greeting?", "criteria": ["no", "yes"]}}}, "expect": {"ok": false, "error": "question \"q\": noul takes no criteria", "retryable": false}}

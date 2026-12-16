@@ -1,7 +1,0 @@
-{
-  "install": {
-    "plugins": [
-      "d3_decision"
-    ]
-  }
-}

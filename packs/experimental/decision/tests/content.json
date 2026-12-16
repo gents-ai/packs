@@ -1,0 +1,33 @@
+{
+  "defs": "def plug: .manifest.plugins[0]; def schema: plug.input_schema; def tool: .assets[\"plugins/decision/TOOL.md\"]; def readme: .assets[\"README.md\"]; def origins: [\"http://127.0.0.1:${GENTS_DECISION_PORT:-8000}\", \"http://100.74.68.88:8000\", \"http://100.86.62.91:8000\", \"https://api.typesafe.ai\", \"https://openrouter.ai\", \"https://api.openai.com\", \"https://generativelanguage.googleapis.com\"]; def envs: [\"TYPESAFE_API_KEY\", \"OPENROUTER_API_KEY\", \"OPENAI_API_KEY\", \"GEMINI_API_KEY\"];",
+  "jq": [
+    {
+      "name": "the pack ships the decision rust plugin, DecisionRecord schema, and empty document config",
+      "expr": ".manifest.name == \"decision\" and .manifest.config == \"pack_config.json\" and .manifest.schemas == [\"schemas/decision_record.graphql\"] and [.manifest.plugins[] | {name, language, artifact, instructions}] == [{\"name\": \"decision\", \"language\": \"rust\", \"artifact\": \"plugins/decision.afb\", \"instructions\": \"plugins/decision/TOOL.md\"}]"
+    },
+    {
+      "name": "authority is bounded to pinned OutboundHttp origins, allow-listed API keys, and DecisionRecord data access",
+      "expr": "plug.manifold == {\"child_process\": false, \"crypto\": false, \"env\": {\"AllowList\": envs}, \"fs\": \"None\", \"http_timeout_ms\": 15000, \"net\": {\"OutboundHttp\": origins}} and plug.data == {\"collections\": [\"DecisionRecord\"], \"ops\": [\"insert\", \"query\"], \"stamped\": {\"caller_did\": \"caller_did\"}} and (plug | has(\"bind_dir\") | not) and (plug | has(\"model_slot\") | not)"
+    },
+    {
+      "name": "limits stay inside host ceilings and leave room past the HTTP timeout",
+      "expr": "plug.limits.memory_mib <= 4096 and plug.limits.max_output_mib <= 4 and plug.limits.wall_clock_secs * 1000 >= plug.manifold.http_timeout_ms * 2"
+    },
+    {
+      "name": "the schema is closed and exposes all v0.3.0 fields, providers, and ops",
+      "expr": "schema.additionalProperties == false and (schema.properties | keys) == [\"api_key_env\", \"context\", \"endpoint\", \"images\", \"limit\", \"model\", \"op\", \"provider\", \"questions\", \"record\", \"schema\", \"schema_hash\", \"schema_name\", \"tag\", \"tags\", \"triggered_by\"] and schema.properties.op.enum == [\"decide\", \"health\", \"history\", \"help\"] and schema.properties.provider.default == \"d3_mini\" and schema.properties.endpoint.default == \"local\""
+    },
+    {
+      "name": "questions are the three typed kinds, 1 to 16 of them",
+      "expr": "schema.properties.questions.minProperties == 1 and schema.properties.questions.maxProperties == 16 and (schema.properties.questions.additionalProperties.properties.type.enum | sort) == [\"choice\", \"noul\", \"score\"]"
+    },
+    {
+      "name": "DecisionRecord schema includes caller_did, schema_hash, triggered_by and tags",
+      "expr": ".assets[\"schemas/decision_record.graphql\"] as $sdl | [\"type DecisionRecord\", \"caller_did: String @index\", \"schema_hash: String @index\", \"triggered_by: String @index\", \"tags: [String]\"] | all(. as $s | $sdl | contains($s))"
+    },
+    {
+      "name": "tool instructions document providers, schema persistence, provenance, and protocol",
+      "expr": "tool as $t | readme as $r | [\"op\", \"provider\", \"endpoint\", \"schema\", \"questions\", \"noul\", \"choice\", \"score\", \"triggered_by\", \"tags\", \"retryable\"] | all(. as $k | $t | contains(\"`\" + $k + \"`\")) and ($t | contains(\"/v1/systemone\")) and ($r | contains(\"GENTS_DECISION_PORT\"))"
+    }
+  ]
+}

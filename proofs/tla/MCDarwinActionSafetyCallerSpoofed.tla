@@ -1,0 +1,3 @@
+---- MODULE MCDarwinActionSafetyCallerSpoofed ----
+EXTENDS DarwinActionSafety
+====

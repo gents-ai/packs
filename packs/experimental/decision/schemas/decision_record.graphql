@@ -1,0 +1,16 @@
+type DecisionRecord {
+  caller_did: String @index
+  schema_name: String @index
+  schema_hash: String @index
+  triggered_by: String @index
+  tags: [String]
+  provider: String @index
+  endpoint: String
+  model: String
+  context_json: String
+  questions_json: String
+  answers_json: String
+  record_json: String
+  ok: Boolean @index
+  error: String
+}

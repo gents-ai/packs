@@ -1,0 +1,264 @@
+{
+  "assets": [
+    "README.md",
+    "pack_config.json",
+    "plugins/darwin.afb",
+    "plugins/darwin/TOOL.md",
+    "tests/content.json",
+    "tests/install.json",
+    "worker/darwin_worker.swift"
+  ],
+  "authors": [
+    "gents contributors"
+  ],
+  "config": "pack_config.json",
+  "dependencies": [
+    "decision"
+  ],
+  "description": "macOS desktop observation, Accessibility (AXUIElement) background control, and safety-gated computer use powered by a self-contained Swift native worker and gents/decision risk gating.",
+  "inference_slots": [
+    {
+      "agents": [],
+      "description": "Optional multimodal vision model for screenshot-based op=decide (visual=true) verification and grounding.",
+      "name": "vision",
+      "optional": true
+    }
+  ],
+  "manifest_version": 1,
+  "name": "darwin",
+  "namespace": "gents",
+  "plugins": [
+    {
+      "artifact": "plugins/darwin.afb",
+      "description": "Observe macOS screens and Accessibility trees (#N), run fast instant commands, and execute safety-gated desktop actions in dry_run, background (AXUIElement), or drive (Quartz) modes with gents/decision risk scoring.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_drive": {
+            "default": false,
+            "description": "Explicit opt-in required to execute raw Quartz mouse/keyboard events in mode=drive.",
+            "type": "boolean"
+          },
+          "center_x": {
+            "default": 640,
+            "description": "Optional X coordinate used by op=instant pointer phrases.",
+            "type": "integer"
+          },
+          "center_y": {
+            "default": 400,
+            "description": "Optional Y coordinate used by op=instant pointer phrases.",
+            "type": "integer"
+          },
+          "confirmed": {
+            "default": false,
+            "description": "Set true only after explicit operator approval for lines that returned status=needs_confirmation. Never overrides hard-denied commands.",
+            "type": "boolean"
+          },
+          "decision_endpoint": {
+            "default": "local",
+            "description": "Self-hosted endpoint passed to gents/decision (`local`, `spark-1`, `spark-2`, or an allowed bare origin) when decision_provider is d3_mini, systemone or nemotron.",
+            "type": "string"
+          },
+          "decision_model": {
+            "description": "Optional model override forwarded to gents/decision (defaults to the provider default, e.g. `vllm-sr/d3-mini` for d3_mini).",
+            "minLength": 1,
+            "type": "string"
+          },
+          "decision_provider": {
+            "default": "d3_mini",
+            "description": "Decision backend forwarded to gents/decision (`d3_mini` default, `systemone`, `nemotron`, `typesafe`, `openrouter`, `openai`, `google`).",
+            "enum": [
+              "d3_mini",
+              "systemone",
+              "nemotron",
+              "typesafe",
+              "openrouter",
+              "openai",
+              "google"
+            ],
+            "type": "string"
+          },
+          "include_image": {
+            "default": true,
+            "description": "Include downscaled JPEG base64 frame in op=observe output.",
+            "type": "boolean"
+          },
+          "lines": {
+            "description": "1 to 32 command lines for op=act (e.g. `type #1 \"hello\"`, `press #2`, `open \"Safari\"`, `click 100 200`).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "type": "array"
+          },
+          "max_width": {
+            "default": 1280,
+            "description": "Maximum captured screenshot width in pixels for op=observe.",
+            "maximum": 2560,
+            "minimum": 320,
+            "type": "integer"
+          },
+          "mode": {
+            "default": "dry_run",
+            "description": "Execution mode: `dry_run` (plan/check only), `background` (AXUIElement #N + open, cursor untouched), or `drive` (Quartz mouse/keyboard, requires allow_drive=true).",
+            "enum": [
+              "dry_run",
+              "background",
+              "drive"
+            ],
+            "type": "string"
+          },
+          "op": {
+            "default": "observe",
+            "description": "Operation: help (offline), doctor, apps, observe, act, instant, decide, or stop.",
+            "enum": [
+              "help",
+              "doctor",
+              "apps",
+              "observe",
+              "act",
+              "instant",
+              "decide",
+              "stop"
+            ],
+            "type": "string"
+          },
+          "phrase": {
+            "description": "Short natural phrase for op=instant (e.g. `scroll down`, `next tab`, `open Safari`).",
+            "type": "string"
+          },
+          "private_mode": {
+            "default": false,
+            "description": "Pin observation to the single target app's windows and Accessibility tree (fail closed if unavailable).",
+            "type": "boolean"
+          },
+          "questions": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "criteria": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "maxProperties": 32,
+                      "minProperties": 2,
+                      "type": "object"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 32,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  ]
+                },
+                "instructions": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "choice",
+                    "noul",
+                    "score"
+                  ]
+                }
+              },
+              "required": [
+                "type",
+                "instructions"
+              ],
+              "type": "object"
+            },
+            "description": "1 to 16 typed noul/choice/score questions for op=decide.",
+            "maxProperties": 16,
+            "minProperties": 1,
+            "type": "object"
+          },
+          "target_app": {
+            "description": "Target macOS application name or bundle ID (e.g. `Safari` or `com.apple.Safari`).",
+            "type": "string"
+          },
+          "target_pid": {
+            "description": "Explicit target process ID for private_mode or background actions.",
+            "type": "integer"
+          },
+          "topic": {
+            "default": "overview",
+            "description": "Help topic for op=help.",
+            "enum": [
+              "overview",
+              "commands",
+              "modes",
+              "safety",
+              "decision",
+              "setup"
+            ],
+            "type": "string"
+          },
+          "visual": {
+            "default": false,
+            "description": "For op=decide: include the captured screenshot JPEG via multimodal gents/decision (e.g. d3_mini, google, openai, openrouter, typesafe) or fall back to the optional `vision` inference slot.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "instructions": "plugins/darwin/TOOL.md",
+      "language": "rust",
+      "limits": {
+        "max_output_mib": 4,
+        "memory_mib": 128,
+        "wall_clock_secs": 120
+      },
+      "manifold": {
+        "child_process": true,
+        "crypto": false,
+        "env": "None",
+        "fs": "None",
+        "http_timeout_ms": 20000,
+        "net": {
+          "OutboundHttp": [
+            "http://127.0.0.1:${GENTS_DARWIN_WORKER_PORT:-18775}"
+          ]
+        }
+      },
+      "model_slot": "vision",
+      "name": "darwin",
+      "service": {
+        "argv": [
+          "/usr/bin/swift",
+          "{pack}/worker/darwin_worker.swift",
+          "--port",
+          "${GENTS_DARWIN_WORKER_PORT:-18775}",
+          "--state",
+          "{state}"
+        ],
+        "optional": true,
+        "skip_when": {
+          "op": "help"
+        },
+        "startup_timeout_secs": 60
+      },
+      "source": "plugins/darwin"
+    }
+  ],
+  "tags": [
+    "darwin",
+    "macos",
+    "desktop",
+    "computer_use",
+    "accessibility",
+    "decision",
+    "plugin"
+  ],
+  "version": "0.1.0"
+}

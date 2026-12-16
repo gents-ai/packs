@@ -1,0 +1,1 @@
+{"input": {"context": "hello", "questions": {"q": {"type": "noul", "instructions": "Is this a greeting?"}}, "endpoint": "http://127.0.0.1:8000/v1/systemone"}, "expect": {"ok": false, "error": "endpoint must be local, spark-1, spark-2, or a bare http(s)://host[:port] origin without path or credentials", "retryable": false}}

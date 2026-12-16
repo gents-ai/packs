@@ -1,0 +1,3 @@
+---- MODULE MCDarwinActionSafetyStaleTarget ----
+EXTENDS DarwinActionSafety
+====

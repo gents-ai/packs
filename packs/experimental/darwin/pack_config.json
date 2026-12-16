@@ -1,0 +1,19 @@
+{
+  "tools": [
+    {
+      "tools_id": "darwin-desktop",
+      "display_name": "macOS desktop control with decision risk gating",
+      "integrations": {
+        "plugins": [
+          {
+            "plugin": "gents/darwin",
+            "tool_calls": true
+          },
+          {
+            "plugin": "gents/decision"
+          }
+        ]
+      }
+    }
+  ]
+}

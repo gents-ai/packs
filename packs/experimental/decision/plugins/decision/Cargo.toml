@@ -1,0 +1,21 @@
+[workspace]
+
+[package]
+name = "decision"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.92"
+
+[[bin]]
+name = "decision"
+path = "source/main.rs"
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

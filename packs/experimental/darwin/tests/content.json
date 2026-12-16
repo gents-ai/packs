@@ -1,0 +1,25 @@
+{
+  "defs": "def plug: .manifest.plugins[0]; def schema: plug.input_schema; def tool: .assets[\"plugins/darwin/TOOL.md\"]; def readme: .assets[\"README.md\"];",
+  "jq": [
+    {
+      "name": "the pack ships the darwin rust plugin, Swift native worker, and depends on decision",
+      "expr": ".manifest.name == \"darwin\" and .manifest.config == \"pack_config.json\" and .manifest.dependencies == [\"decision\"] and (.manifest.assets | index(\"worker/darwin_worker.swift\") != null) and [.manifest.plugins[] | {name, language, artifact, instructions}] == [{\"name\": \"darwin\", \"language\": \"rust\", \"artifact\": \"plugins/darwin.afb\", \"instructions\": \"plugins/darwin/TOOL.md\"}]"
+    },
+    {
+      "name": "authority is strictly loopback worker HTTP plus child_process for the optional Swift service",
+      "expr": "plug.manifold.child_process == true and plug.manifold.fs == \"None\" and plug.manifold.env == \"None\" and plug.manifold.net.OutboundHttp == [\"http://127.0.0.1:${GENTS_DARWIN_WORKER_PORT:-18775}\"] and plug.service.optional == true and plug.service.skip_when == {\"op\": \"help\"} and plug.service.argv[0] == \"/usr/bin/swift\""
+    },
+    {
+      "name": "the optional vision inference slot is declared with no agents and bound to the plugin",
+      "expr": ".manifest.inference_slots == [{\"name\": \"vision\", \"description\": .manifest.inference_slots[0].description, \"agents\": [], \"optional\": true}] and plug.model_slot == \"vision\""
+    },
+    {
+      "name": "the schema is closed and defaults mode to dry_run",
+      "expr": "schema.additionalProperties == false and schema.properties.mode.default == \"dry_run\" and schema.properties.mode.enum == [\"dry_run\", \"background\", \"drive\"] and schema.properties.allow_drive.default == false"
+    },
+    {
+      "name": "documentation names gents/decision, dry_run, background, drive, and macOS permissions",
+      "expr": "tool as $t | readme as $r | ($t | contains(\"gents/decision\")) and ($t | contains(\"dry_run\")) and ($t | contains(\"background\")) and ($t | contains(\"allow_drive\")) and ($r | contains(\"Screen Recording\")) and ($r | contains(\"Accessibility\"))"
+    }
+  ]
+}

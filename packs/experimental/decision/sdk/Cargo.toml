@@ -1,0 +1,10 @@
+[workspace]
+
+[package]
+name = "gents_decision_sdk"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.92"
+
+[dependencies]
+serde_json = "1"

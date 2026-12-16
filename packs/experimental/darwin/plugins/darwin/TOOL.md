@@ -1,0 +1,63 @@
+# `darwin`
+
+macOS desktop observation, Accessibility (`AXUIElement`) background control,
+and safety-gated action execution. Backed by a sandboxed Rust WASM policy
+engine, `gents/decision` (`/v1/systemone`) risk gating, and a self-contained
+Swift native worker (`worker/darwin_worker.swift`) with zero Python or
+third-party packages.
+
+## Recommended loop
+
+1. Call `{"op": "doctor"}` once to check Screen Recording and Accessibility
+   permissions and displays.
+2. Call `{"op": "observe", "target_app": "Safari", "private_mode": true}` to
+   capture a downscaled JPEG frame and the app's Accessibility elements
+   (`#1..#N`). Password and secure text fields are never read.
+3. Prefer `mode: "background"` with element commands (`type #N "..."`,
+   `press #N`, `focus #N`, `open "App"`) so the user's pointer stays put.
+   `darwin` automatically fetches authoritative element metadata from the
+   Swift worker (`/inspect_elements`) before running the safety gate — the
+   caller never supplies element roles or labels.
+4. Bind the pack's `Tools/darwin-desktop` document (which grants
+   `{"plugin": "gents/darwin", "tool_calls": true}` and
+   `{"plugin": "gents/decision"}`) so `gents/decision` risk gating and
+   `op=decide` work out of the box.
+
+## Operations (`op`)
+
+- `help`: offline documentation (`topic`: `overview`, `commands`, `modes`,
+  `safety`, `decision`, `setup`).
+- `doctor`: check macOS TCC permissions, displays, and frontmost app.
+- `apps`: list running GUI apps (`pid`, `name`, `bundle_id`, `active`).
+- `observe`: capture frame JPEG + sanitized AX element table (`#N`).
+- `act`: parse, safety-gate, and execute `lines` in `mode` (`dry_run` default,
+  `background`, or `drive` with `allow_drive: true`).
+- `instant`: execute short phrases (`scroll down`, `next tab`, `zoom in`,
+  `open Safari`, `press cmd+t`) through the same safety gate without planning.
+- `decide`: observe current state and ask `gents/decision` typed `questions`.
+  When `visual: true`, sends the captured screenshot JPEG directly to multimodal
+  `gents/decision` (`d3_mini`, `systemone`, `typesafe`, `openrouter`, `openai`,
+  `google`) or falls back to the optional `vision` slot.
+- `stop`: abort and release any held input state.
+
+## Safety and `gents/decision`
+
+Every mutating line passes five ordered checks:
+1. **Hard deny** (`curl ... | sh`, `sudo`, `rm -rf /`, `dd if=`, fork bombs):
+   always refused, even with `confirmed: true`.
+2. **Always confirm** (`cmd+q`, `cmd+w`, `cmd+backspace`, `cmd+return`,
+   multiline typed text, password/secure fields).
+3. **AX name floor**: targets containing irreversible stems (`send`, `delete`,
+   `pay`, `submit`, `password`, etc.) always require confirmation unless they
+   back out (`cancel`, `close`, `dismiss`).
+4. **Fast path**: `press #N` or single-line `type #N` on an ordinary named
+   `AXTextField`/`AXSearchField` outside dialogs clears immediately.
+5. **Decision model (`gents/decision`)**: remaining mutating actions are scored
+   via `tool_calls` to `decision` using the typed `DarwinActionRisk` schema
+   (`provider` from `decision_provider`, default `d3_mini` / `vllm-sr/d3-mini`;
+   `endpoint` from `decision_endpoint`, default `local`; optional `decision_model`)
+   with `record: true`, `triggered_by: "tool:darwin/act"`, and
+   `tags: ["darwin", "safety", <mode>]` so every safety decision is recorded in
+   DefraDB `DecisionRecord`. High risk, bimodal tail probability
+   (`P(High)+P(Critical) >= 0.25`), irreversibility >= 0.5, malformed answers, or
+   an unavailable decision tool all fail closed with `status: "needs_confirmation"`.

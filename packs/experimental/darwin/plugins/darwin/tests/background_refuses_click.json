@@ -1,0 +1,1 @@
+{"input": {"op": "act", "mode": "background", "lines": ["click 100 200"]}, "expect": {"ok": false, "op": "act", "mode": "background", "status": "mode_refused", "refused": [{"index": 0, "line": "click 100 200", "verb": "click", "reason": "background mode permits only accessibility element actions (#N), `open`, and `wait` — not raw pointer or keyboard input"}]}}
