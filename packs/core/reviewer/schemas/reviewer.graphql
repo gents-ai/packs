@@ -1,0 +1,79 @@
+type ReviewerSettings {
+  settings_id: String @index(unique: true)
+  enabled: Boolean
+  repos: String
+  auto_post: Boolean
+  max_reviews: Int
+  daily_post_limit: Int
+  check_minutes: Int
+  updated_at: String
+}
+
+type ReviewerStatus {
+  status_id: String @index(unique: true)
+  level: String
+  message: String
+  checked_at: String
+}
+
+type ReviewCommand {
+  command_id: String @index(unique: true) @immutable
+  chain_id: String @index @immutable
+  action: String @immutable
+  target_id: String @immutable
+  draft_id: String @immutable
+  origin: String @immutable
+  requested_at: String @index @immutable
+  payload: String @immutable
+}
+
+type ReviewTarget {
+  target_id: String @index(unique: true)
+  repo: String @index
+  number: Int
+  title: String
+  author: String
+  url: String
+  head_sha: String
+  base_ref: String
+  is_draft: Boolean
+  pr_state: String @index
+  pr_updated_at: String
+  stage: String @index
+  stage_note: String
+  queued_at: String
+  reviewed_sha: String
+  failed_sha: String
+  draft_id: String
+  updated_at: String
+}
+
+type ReviewDraft {
+  draft_id: String @index(unique: true)
+  target_id: String @index
+  repo: String
+  number: Int
+  head_sha: String
+  event: String
+  body: String
+  findings: String
+  findings_count: Int
+  blockers_count: Int
+  coverage: String
+  status: String @index
+  posted_url: String
+  posted_at: String @index
+  error: String
+  created_at: String
+  updated_at: String
+}
+
+type ReviewerEvent {
+  event_id: String @index(unique: true) @immutable
+  chain_id: String @index @immutable
+  action: String @immutable
+  target_id: String @immutable
+  level: String @immutable
+  message: String @immutable
+  at: String @index @immutable
+}

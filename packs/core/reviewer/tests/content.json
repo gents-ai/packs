@@ -1,0 +1,21 @@
+{
+  "defs": "def plug($n): (.manifest.plugins[] | select(.name == $n));",
+  "jq": [
+    {
+      "name": "the reviewer plugin reaches only api.github.com and reads only GITHUB_TOKEN",
+      "expr": "plug(\"reviewer\").manifold | .net == {\"OutboundHttp\": [\"api.github.com\"]} and .env == {\"AllowList\": [\"GITHUB_TOKEN\"]} and .fs == \"None\" and .child_process == false"
+    },
+    {
+      "name": "no plugin may delete documents",
+      "expr": "[.manifest.plugins[] | .data.ops // [] | index(\"delete\")] | all(. == null)"
+    },
+    {
+      "name": "the clock has no network grant and only creates commands",
+      "expr": "plug(\"reviewer_clock\") | (.manifold.net // \"None\") == \"None\" and .data.ops == [\"query\", \"insert\"]"
+    },
+    {
+      "name": "the page calls exactly the tools of its surface",
+      "expr": "([.config.pages[] | .. | objects | .tools? // empty | .[]] | unique | select(length == 7)) == ([.config.datastore_tool_surfaces[] | select(.surface_id == \"reviewer\") | .. | objects | .tool_name // empty] | unique)"
+    }
+  ]
+}

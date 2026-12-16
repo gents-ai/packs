@@ -1,0 +1,27 @@
+{
+  "runtime": {
+    "seed": {
+      "collection": "ReviewCommand",
+      "fields": {
+        "command_id": "sync-${ATTEMPT}",
+        "chain_id": "sync-${ATTEMPT}",
+        "action": "sync",
+        "target_id": "",
+        "draft_id": "",
+        "origin": "page",
+        "requested_at": "2026-12-17T09:00:00Z",
+        "payload": ""
+      }
+    },
+    "expect": [
+      {
+        "collection": "ReviewerEvent",
+        "fields": {
+          "action": "sync",
+          "level": "warning",
+          "message": "Reviewer is off; turn it on to check pull requests"
+        }
+      }
+    ]
+  }
+}

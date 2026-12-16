@@ -1,0 +1,21 @@
+{
+  "install": {
+    "documents": [
+      "Agent/reviewer",
+      "AgentContext/reviewer-context",
+      "Callback/reviewer-command",
+      "CallbackBinding/reviewer-command",
+      "DatastoreToolSurface/reviewer",
+      "EventSource/reviewer-commands",
+      "Page/reviewer"
+    ],
+    "plugins": [
+      "reviewer",
+      "reviewer_clock"
+    ],
+    "slots": [
+      "reviewer_agent"
+    ],
+    "dependencies": []
+  }
+}

@@ -1,0 +1,184 @@
+{
+  "manifest_version": 1,
+  "name": "reviewer",
+  "namespace": "gents",
+  "version": "1.0.0",
+  "description": "Reviews pull requests of allowlisted GitHub repositories into local drafts with verified, anchored findings, and posts a draft as a comment or change request only when the owner approves it.",
+  "authors": [
+    "gents contributors"
+  ],
+  "tags": [
+    "review",
+    "github",
+    "pull-requests"
+  ],
+  "config": "pack_config.json",
+  "dependencies": [],
+  "schemas": [
+    "schemas/reviewer.graphql"
+  ],
+  "inference_slots": [
+    {
+      "name": "reviewer",
+      "optional": true,
+      "description": "Every review call: reading, verification and writing. Prefer a strong reasoning profile. Unbound, the reviewer still discovers pull requests but reads none."
+    },
+    {
+      "name": "reviewer_agent",
+      "agents": [
+        "reviewer"
+      ],
+      "description": "The Reviewer agent whose identity the plugin runs under; it answers questions about the page. Any profile."
+    }
+  ],
+  "plugins": [
+    {
+      "name": "reviewer",
+      "description": "Runs one reviewer command: discovery, reading, verification, posting or discarding.",
+      "artifact": "plugins/reviewer.afb",
+      "source": "plugins/reviewer",
+      "language": "rust",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "command_id",
+          "action"
+        ],
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "description": "Unique id of the ReviewCommand document."
+          },
+          "chain_id": {
+            "type": "string",
+            "description": "Correlation the runtime carries from command to command."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "sync",
+              "review",
+              "verify",
+              "post",
+              "discard",
+              "rereview"
+            ],
+            "description": "What to do."
+          },
+          "target_id": {
+            "type": "string",
+            "description": "owner/name#number of the pull request."
+          },
+          "draft_id": {
+            "type": "string",
+            "description": "The draft to post or discard."
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "page",
+              "clock",
+              "sync",
+              "auto",
+              ""
+            ],
+            "description": "Who asked: the page, the clock actor, discovery or auto-post."
+          },
+          "requested_at": {
+            "type": "string",
+            "description": "UTC time of the request."
+          },
+          "payload": {
+            "type": "string",
+            "description": "What reading hands to verification; empty otherwise."
+          }
+        }
+      },
+      "manifold": {
+        "fs": "None",
+        "net": {
+          "OutboundHttp": [
+            "api.github.com"
+          ]
+        },
+        "env": {
+          "AllowList": [
+            "GITHUB_TOKEN"
+          ]
+        },
+        "crypto": false,
+        "child_process": false,
+        "http_timeout_ms": 30000
+      },
+      "limits": {
+        "memory_mib": 512,
+        "wall_clock_secs": 900,
+        "max_output_mib": 4,
+        "max_rounds": 64
+      },
+      "model_slot": "reviewer",
+      "data": {
+        "collections": [
+          "ReviewerSettings",
+          "ReviewerStatus",
+          "ReviewCommand",
+          "ReviewTarget",
+          "ReviewDraft",
+          "ReviewerEvent"
+        ],
+        "ops": [
+          "query",
+          "insert",
+          "update"
+        ],
+        "stamped": {}
+      }
+    },
+    {
+      "name": "reviewer_clock",
+      "description": "Starts a discovery check every minute while the reviewer is on, and when it is turned on.",
+      "artifact": "plugins/reviewer_clock.afb",
+      "source": "plugins/reviewer_clock",
+      "language": "rust",
+      "input_schema": {
+        "type": "object"
+      },
+      "host_imports": [
+        "host_call"
+      ],
+      "actor": {
+        "tick_ms": 60000,
+        "watch_collections": [
+          "ReviewerSettings"
+        ]
+      },
+      "limits": {
+        "memory_mib": 64
+      },
+      "data": {
+        "collections": [
+          "ReviewerSettings",
+          "ReviewCommand"
+        ],
+        "ops": [
+          "query",
+          "insert"
+        ],
+        "stamped": {}
+      }
+    }
+  ],
+  "assets": [
+    "README.md",
+    "agent_behaviors/reviewer/system_prompt.md",
+    "pack_config.json",
+    "pages/reviewer/page.js",
+    "plugins/reviewer.afb",
+    "plugins/reviewer_clock.afb",
+    "schemas/reviewer.graphql",
+    "tests/content.json",
+    "tests/install.json",
+    "tests/runtime_off.json"
+  ]
+}

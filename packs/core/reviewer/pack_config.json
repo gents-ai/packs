@@ -1,0 +1,322 @@
+{
+  "agents": [
+    {
+      "agent_slot": "reviewer",
+      "context_id": "reviewer-context",
+      "display_name": "Reviewer",
+      "inference_profile_id": "gents:inference-slot:reviewer_agent"
+    }
+  ],
+  "contexts": [
+    {
+      "context_id": "reviewer-context",
+      "display_name": "Reviewer",
+      "system_prompt": "./agent_behaviors/reviewer/system_prompt.md"
+    }
+  ],
+  "datastore_tool_surfaces": [
+    {
+      "surface_id": "reviewer",
+      "display_name": "Reviewer",
+      "tags": [
+        "review"
+      ],
+      "entries": [
+        {
+          "kind": "query",
+          "tool_name": "get_settings",
+          "collection": "ReviewerSettings",
+          "description": "Read the reviewer settings.",
+          "fields": [
+            "settings_id",
+            "enabled",
+            "repos",
+            "auto_post",
+            "max_reviews",
+            "daily_post_limit",
+            "check_minutes",
+            "updated_at"
+          ],
+          "filter_fields": [
+            {
+              "name": "settings_id"
+            }
+          ]
+        },
+        {
+          "kind": "upsert",
+          "tool_name": "save_settings",
+          "collection": "ReviewerSettings",
+          "key_fields": [
+            "settings_id"
+          ],
+          "description": "Save the reviewer settings: on or off, the repository allowlist, automatic posting and limits.",
+          "fields": [
+            {
+              "name": "settings_id",
+              "required": true
+            },
+            {
+              "name": "enabled",
+              "required": true
+            },
+            {
+              "name": "repos",
+              "required": true
+            },
+            {
+              "name": "auto_post",
+              "required": true
+            },
+            {
+              "name": "max_reviews",
+              "required": true
+            },
+            {
+              "name": "daily_post_limit",
+              "required": true
+            },
+            {
+              "name": "check_minutes",
+              "required": true
+            },
+            {
+              "name": "updated_at",
+              "required": true
+            }
+          ]
+        },
+        {
+          "kind": "query",
+          "tool_name": "get_status",
+          "collection": "ReviewerStatus",
+          "description": "Read the result of the last discovery check.",
+          "fields": [
+            "status_id",
+            "level",
+            "message",
+            "checked_at"
+          ],
+          "filter_fields": [
+            {
+              "name": "status_id"
+            }
+          ]
+        },
+        {
+          "kind": "query",
+          "tool_name": "list_targets",
+          "collection": "ReviewTarget",
+          "description": "List the pull requests the reviewer tracks.",
+          "fields": [
+            "target_id",
+            "repo",
+            "number",
+            "title",
+            "author",
+            "url",
+            "head_sha",
+            "base_ref",
+            "is_draft",
+            "pr_state",
+            "pr_updated_at",
+            "stage",
+            "stage_note",
+            "queued_at",
+            "reviewed_sha",
+            "failed_sha",
+            "draft_id",
+            "updated_at"
+          ],
+          "filter_fields": [
+            {
+              "name": "target_id"
+            },
+            {
+              "name": "repo"
+            },
+            {
+              "name": "stage"
+            }
+          ]
+        },
+        {
+          "kind": "query",
+          "tool_name": "list_drafts",
+          "collection": "ReviewDraft",
+          "description": "List review drafts.",
+          "fields": [
+            "draft_id",
+            "target_id",
+            "repo",
+            "number",
+            "head_sha",
+            "event",
+            "body",
+            "findings",
+            "findings_count",
+            "blockers_count",
+            "coverage",
+            "status",
+            "posted_url",
+            "posted_at",
+            "error",
+            "created_at",
+            "updated_at"
+          ],
+          "filter_fields": [
+            {
+              "name": "draft_id"
+            },
+            {
+              "name": "target_id"
+            },
+            {
+              "name": "status"
+            }
+          ]
+        },
+        {
+          "kind": "query",
+          "tool_name": "list_events",
+          "collection": "ReviewerEvent",
+          "description": "List the reviewer's activity.",
+          "fields": [
+            "event_id",
+            "chain_id",
+            "action",
+            "target_id",
+            "level",
+            "message",
+            "at"
+          ],
+          "filter_fields": [
+            {
+              "name": "action"
+            },
+            {
+              "name": "level"
+            }
+          ]
+        },
+        {
+          "tool_name": "send_command",
+          "collection": "ReviewCommand",
+          "description": "Ask the reviewer to check now, review again, post or discard a draft.",
+          "fields": [
+            {
+              "name": "command_id",
+              "required": true
+            },
+            {
+              "name": "chain_id",
+              "required": true
+            },
+            {
+              "name": "action",
+              "required": true
+            },
+            {
+              "name": "target_id",
+              "required": true
+            },
+            {
+              "name": "draft_id",
+              "required": true
+            },
+            {
+              "name": "origin",
+              "required": true
+            },
+            {
+              "name": "requested_at",
+              "required": true
+            },
+            {
+              "name": "payload",
+              "required": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "event_sources": [
+    {
+      "event_source_id": "reviewer-commands",
+      "display_name": "reviewer-commands",
+      "source_collection": "ReviewCommand",
+      "event_kind": "created",
+      "correlation_field": "chain_id"
+    }
+  ],
+  "callbacks": [
+    {
+      "callback_id": "reviewer-command",
+      "display_name": "reviewer-command",
+      "handler": {
+        "kind": "plugin",
+        "plugin": "reviewer",
+        "digest": "",
+        "correlation_field": "chain_id",
+        "max_attempts": 1,
+        "outputs": [
+          {
+            "name": "commands",
+            "collection": "ReviewCommand",
+            "schema": "ReviewCommand/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "many"
+          },
+          {
+            "name": "log",
+            "collection": "ReviewerEvent",
+            "schema": "ReviewerEvent/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "one"
+          }
+        ]
+      }
+    }
+  ],
+  "callback_bindings": [
+    {
+      "binding_id": "reviewer-command",
+      "agent_did": "gents:agent-slot:reviewer",
+      "event_source_id": "reviewer-commands",
+      "callback_id": "reviewer-command",
+      "input_fields": [
+        "command_id",
+        "chain_id",
+        "action",
+        "target_id",
+        "draft_id",
+        "origin",
+        "requested_at",
+        "payload"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "page_id": "reviewer",
+      "display_name": "Reviewer",
+      "description": "Pull-request review drafts, posted only when you approve them.",
+      "module": "./pages/reviewer/page.js",
+      "data": [
+        {
+          "surface": "reviewer",
+          "tools": [
+            "get_settings",
+            "save_settings",
+            "get_status",
+            "list_targets",
+            "list_drafts",
+            "list_events",
+            "send_command"
+          ]
+        }
+      ]
+    }
+  ]
+}
