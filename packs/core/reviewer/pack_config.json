@@ -1,8 +1,8 @@
 {
   "datastore_tool_surfaces": [
     {
-      "surface_id": "ivercbot_review",
-      "display_name": "Local Review",
+      "surface_id": "reviewer",
+      "display_name": "Reviewer",
       "tags": [
         "review"
       ],
@@ -65,13 +65,13 @@
   ],
   "pages": [
     {
-      "page_id": "ivercbot_review",
-      "display_name": "Review",
+      "page_id": "reviewer",
+      "display_name": "Reviewer",
       "description": "Local pull-request review presence.",
-      "module": "./ux/review/plugin.js",
+      "module": "./ux/reviewer/plugin.js",
       "data": [
         {
-          "surface": "ivercbot_review",
+          "surface": "reviewer",
           "tools": [
             "get_presence",
             "set_presence"

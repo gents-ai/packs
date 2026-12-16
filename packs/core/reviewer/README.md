@@ -1,28 +1,28 @@
-# ivercbot_review pack
+# reviewer pack
 
-The `ivercbot_review` pack connects an installed local ivercbot to the Gents desktop. It installs one local presence collection, a narrow datastore surface and an optional **Review** page.
+The `reviewer` pack connects an installed local ivercbot to the Gents desktop. It installs one local presence collection, a narrow datastore surface and an optional **Reviewer** page.
 
 ## Installed content
 
 - `ReviewerPresence`, one record per `(presence_id, node_did)` with the active flag, heartbeat time and pack version.
-- The `ivercbot_review` datastore surface, with `get_presence` and the keyed `set_presence` upsert.
-- A **Review** page that shows the selected local node's presence and refreshes it while enabled.
+- The `reviewer` datastore surface, with `get_presence` and the keyed `set_presence` upsert.
+- A **Reviewer** page that shows the selected local node's presence and refreshes it while enabled.
 
 ## Install
 
 Install the published pack into an initialized Gents home:
 
 ```sh
-gents config pack install gents/ivercbot_review --home ~/.gents
+gents config pack install gents/reviewer --home ~/.gents
 ```
 
 From a checkout of this repository, install the local directory instead:
 
 ```sh
-gents config pack install ./packs/experimental/ivercbot_review --home ~/.gents
+gents config pack install ./packs/core/reviewer --home ~/.gents
 ```
 
-The page document is enabled when installed, while the plugin itself starts off. Turn **Review** on under UX Plugins in the desktop. While it is on, the page upserts one `ReviewerPresence` record for the selected local node and refreshes its heartbeat every 30 seconds. Turning it off or closing Gents stops the refresh; a heartbeat older than 120 seconds is treated as off.
+The page document is enabled when installed, while the plugin itself starts off. Turn **Reviewer** on under UX Plugins in the desktop. While it is on, the page upserts one `ReviewerPresence` record for the selected local node and refreshes its heartbeat every 30 seconds. Turning it off or closing Gents stops the refresh; a heartbeat older than 120 seconds is treated as off.
 
 ## Local reviewer
 
@@ -37,6 +37,6 @@ The pack installs no access-control policies. Apply node and collection policies
 ## Validation
 
 ```sh
-gents config pack check ./packs/experimental/ivercbot_review
-GENTS=<path-to-gents> make test-ivercbot_review
+gents config pack check ./packs/core/reviewer
+GENTS=<path-to-gents> make test-reviewer
 ```

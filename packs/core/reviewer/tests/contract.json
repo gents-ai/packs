@@ -1,0 +1,29 @@
+{
+  "defs": "def surface($id): .config.datastore_tool_surfaces[] | select(.surface_id == $id) | (if (.entries | type) == \"array\" then .entries else .entries.entries end);",
+  "jq": [
+    {
+      "name": "the official pack uses the gents namespace and current manifest shape",
+      "expr": ".manifest.name == \"reviewer\" and (.manifest.namespace // \"gents\") == \"gents\" and .manifest.manifest_version == 1 and (.manifest | has(\"kind\") | not) and (.manifest | has(\"ux\") | not) and .manifest.config == \"pack_config.json\" and (.manifest.dependencies == [])"
+    },
+    {
+      "name": "presence storage is indexed and exposed through one collection",
+      "expr": "(.assets[\"schemas/reviewer_presence.graphql\"] | contains(\"type ReviewerPresence {\") and contains(\"presence_id: String @index\") and contains(\"node_did: String @index\") and contains(\"heartbeat_at: String\")) and ((surface(\"reviewer\") | map(.collection) | unique) == [\"ReviewerPresence\"])"
+    },
+    {
+      "name": "the surface exposes one query and one keyed upsert",
+      "expr": "(surface(\"reviewer\") | map([.kind // \"create\", .tool_name, .collection]) | sort) == [[\"query\", \"get_presence\", \"ReviewerPresence\"], [\"upsert\", \"set_presence\", \"ReviewerPresence\"]] and (surface(\"reviewer\") | any(.[]; .tool_name == \"set_presence\" and (.key_fields | sort) == [\"node_did\", \"presence_id\"] and ([.fields[] | select(.required) | .name] | sort) == [\"active\", \"heartbeat_at\", \"node_did\", \"pack_version\", \"presence_id\"]))"
+    },
+    {
+      "name": "the Reviewer page is one page document backed by the shipped module",
+      "expr": "(.config.pages | length) == 1 and (.config.pages[0].page_id == \"reviewer\") and (.config.pages[0].display_name == \"Reviewer\") and (.config.pages[0].module == .assets[\"ux/reviewer/plugin.js\"]) and (.assets[\"pack_config.json\"] | fromjson | .pages[0].module == \"./ux/reviewer/plugin.js\") and (.assets[\"ux/reviewer/plugin.js\"] | contains(\"id: 'reviewer'\"))"
+    },
+    {
+      "name": "the page can call only the surface tools it declares",
+      "expr": "(.config.pages[0].data | if type == \"object\" then .surfaces else . end) as $data | ($data | map(.surface)) == [\"reviewer\"] and (($data[0].tools | sort) == [\"get_presence\", \"set_presence\"]) and (($data[0].tools - (surface(\"reviewer\") | map(.tool_name))) == [])"
+    },
+    {
+      "name": "the page starts off while the document remains loadable",
+      "expr": "(.config.pages[0].enabled != false) and (.assets[\"ux/reviewer/plugin.js\"] | contains(\"defaultEnabled: false\") and contains(\"ctx.data.supportsExpectedNode\") and contains(\"ctx.data.call(SURFACE, 'set_presence'\") and contains(\"ctx.onEvent('data-node-available'\") and contains(\"ctx.onDispose\"))"
+    }
+  ]
+}

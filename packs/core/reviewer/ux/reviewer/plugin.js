@@ -12,8 +12,8 @@ import {
 } from '@gents/ux-sdk'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
-const SURFACE = 'ivercbot_review'
-const PRESENCE_ID = 'ivercbot_review'
+const SURFACE = 'reviewer'
+const PRESENCE_ID = 'reviewer'
 const PACK_VERSION = '0.1.0'
 const HEARTBEAT_MS = 30_000
 const STALE_MS = 120_000
@@ -58,7 +58,7 @@ async function writePresence(ctx, nodeDid, active) {
   return true
 }
 
-function ReviewPage({ ctx }) {
+function ReviewerPage({ ctx }) {
   const nodeDid = nodeOf(ctx)
   const query = useQuery(ctx, SURFACE, 'get_presence', {
     args: presenceArgs(nodeDid),
@@ -71,7 +71,7 @@ function ReviewPage({ ctx }) {
   const active = isPresenceActive(record)
 
   return jsxs(Page, {
-    title: 'Review',
+    title: 'Reviewer',
     description: 'Local pull-request review presence.',
     actions: jsx(Button, {
       size: 'sm',
@@ -112,8 +112,8 @@ function ReviewPage({ ctx }) {
 }
 
 export default {
-  id: 'ivercbot_review',
-  name: 'Review',
+  id: 'reviewer',
+  name: 'Reviewer',
   description: 'Local pull-request review presence.',
   defaultEnabled: false,
   register(ctx) {
@@ -145,10 +145,10 @@ export default {
         area: NAV_AREA,
         order: 58,
         data: {
-          id: 'ivercbot_review:nav',
-          label: 'Review',
+          id: 'reviewer:nav',
+          label: 'Reviewer',
           icon: 'check',
-          to: { name: 'plugin', pluginId: 'ivercbot_review' },
+          to: { name: 'plugin', pluginId: 'reviewer' },
           placement: 'footer',
           order: 58,
         },
@@ -156,7 +156,7 @@ export default {
       {
         id: 'page',
         area: PLUGIN_PAGE_AREA,
-        render: () => jsx(ReviewPage, { ctx }),
+        render: () => jsx(ReviewerPage, { ctx }),
       },
     ])
 

@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "name": "ivercbot_review",
+  "name": "reviewer",
   "namespace": "gents",
   "version": "0.1.0",
   "description": "Local pull-request review presence for an installed ivercbot.",
@@ -24,6 +24,6 @@
     "tests/contract.json",
     "tests/install.json",
     "tests/plugin_test.mjs",
-    "ux/review/plugin.js"
+    "ux/reviewer/plugin.js"
   ]
 }
