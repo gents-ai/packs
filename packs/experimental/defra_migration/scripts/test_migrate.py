@@ -28,6 +28,22 @@ class MigrationTests(unittest.TestCase):
         self.assertNotIn("secret_column", str(result))
         self.assertTrue(any(s["file"].endswith("Other.swift") for s in result["sites"]))
 
+    def test_build_dependencies_and_multiline_statements_block_rewrite(self):
+        (self.root / "Podfile").write_text("pod 'GRDB'\n")
+        (self.root / "schema.sql").write_text(
+            "\nCREATE UNIQUE\nINDEX by_name ON tasks(name);\n"
+            "INSERT OR IGNORE\nINTO tasks VALUES ('private');"
+        )
+        result = migrate.plan(self.root)
+        self.assertIn("Podfile", result["build_files"])
+        self.assertIsNone(result["adapter"])
+        self.assertEqual(
+            [(s["line"], s["operation"]) for s in result["sites"] if s["file"] == "schema.sql"],
+            [(2, "CREATE UNIQUE INDEX"), (4, "INSERT OR IGNORE INTO")],
+        )
+        self.assertIn({"file": "Podfile", "line": 1, "operation": "GRDB"}, result["sites"])
+        self.assertNotIn("private", str(result))
+
     def test_existing_destination_is_preserved(self):
         path = self.root / "Sources/Tasks/DefraStore.swift"
         path.write_text("custom")

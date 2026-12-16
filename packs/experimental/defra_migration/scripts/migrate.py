@@ -33,10 +33,15 @@ CONTRACT = ("Package.swift", ALIAS, STORE + "Models.swift", STORE + "SQLiteStore
 EXCLUDE = {".git", ".build", ".swiftpm", "DerivedData", "node_modules", "target", ".venv"}
 SOURCE = {".swift", ".m", ".mm", ".c", ".h", ".cpp", ".sql", ".kt", ".java",
           ".dart", ".ts", ".tsx", ".js", ".py", ".rs", ".go", ".gradle", ".toml", ".json"}
-SQL = re.compile(r"\b(CREATE\s+(?:VIRTUAL\s+)?(?:TABLE|TRIGGER|VIEW|INDEX)|"
-                 r"ALTER\s+TABLE|SELECT|INSERT\s+INTO|UPDATE(?=\s+[\w\"`\[])|DELETE\s+FROM|BEGIN|COMMIT|"
+BUILD_FILES = {"Package.swift", "Cargo.toml", "build.gradle", "build.gradle.kts",
+               "package.json", "Podfile", "project.pbxproj", "pubspec.yaml", "pyproject.toml",
+               "requirements.txt", "go.mod", "Gemfile", "pom.xml", "CMakeLists.txt"}
+SQL = re.compile(r"\b(CREATE\s+(?:(?:TEMP|TEMPORARY|UNIQUE)\s+)?(?:VIRTUAL\s+)?(?:TABLE|TRIGGER|VIEW|INDEX)|"
+                 r"ALTER\s+TABLE|SELECT|"
+                 r"(?:INSERT(?:\s+OR\s+(?:IGNORE|REPLACE|ABORT|FAIL|ROLLBACK))?|REPLACE)\s+INTO|"
+                 r"UPDATE(?=\s+[\w\"`\[])|DELETE\s+FROM|BEGIN|COMMIT|"
                  r"ROLLBACK|PRAGMA|JOIN|REFERENCES|COLLATE|sqlite3_\w+|SQLiteStore|"
-                 r"GRDB|RoomDatabase|SQLCipher|FTS[345])\b", re.I)
+                 r"GRDB|RoomDatabase|SQLCipher|FTS[345]|sqlite3?|libsqlite3|rusqlite|sqflite|androidx\.room)\b", re.I)
 
 
 def digest(data):
@@ -77,16 +82,18 @@ def inspect(root):
                 continue
             data = path.read_bytes()
             files[rel] = digest(data)
-            if path.suffix.lower() not in SOURCE:
+            if path.suffix.lower() not in SOURCE and name not in BUILD_FILES:
                 continue
             try:
-                lines = data.decode("utf8").splitlines()
+                source = data.decode("utf8")
             except UnicodeDecodeError:
                 warnings.append(f"Non-UTF8 source: {rel}")
                 continue
-            for line, text in enumerate(lines, 1):
-                for hit in SQL.finditer(text):
-                    sites.append({"file": rel, "line": line, "operation": hit[0].upper()})
+            line, offset = 1, 0
+            for hit in SQL.finditer(source):
+                line += source.count("\n", offset, hit.start())
+                offset = hit.start()
+                sites.append({"file": rel, "line": line, "operation": " ".join(hit[0].upper().split())})
     return files, sites, warnings
 
 
@@ -130,9 +137,7 @@ def plan(root):
         reasons.append(f"Destination already exists: {name}")
     return {"format": 1, "files": files, "sites": sites, "manual_review": reasons,
             "test_sources": sorted(k for k in files if "Tests" in Path(k).parts),
-            "build_files": sorted(k for k in files if Path(k).name in {
-                "Package.swift", "Cargo.toml", "build.gradle", "build.gradle.kts",
-                "package.json", "Podfile", "project.pbxproj", "pubspec.yaml", "pyproject.toml"}),
+            "build_files": sorted(k for k in files if Path(k).name in BUILD_FILES),
             "languages": sorted({Path(k).suffix for k in files if Path(k).suffix in SOURCE}),
             "coverage": "Lexical candidates only. Review dynamic SQL and excluded directories.",
             "excluded_directories": sorted(EXCLUDE),
