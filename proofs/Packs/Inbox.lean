@@ -7,7 +7,8 @@ the `inbox_actor` does to a notice for each action a person takes
 (`expiry.rs`) and which notices and actions it deletes (`prune.rs`).
 
 The node runs the queries the plugins ask for; the model runs them too, over
-the notices of a key listed newest first, as the plugins order them. Times are
+the notices listed newest first, as the `open` query orders them, and reads
+the highest stored `number` as the `highest` query does. Times are
 whole seconds since the Unix epoch: both plugins write a time as
 `YYYY-MM-DDTHH:MM:SSZ`, the second it falls in, and the node compares those
 times, whose order is the order of the seconds they name. -/
@@ -60,8 +61,9 @@ def ActionStatus.settled : ActionStatus → Bool
 
 namespace Tool
 
-/-- A notice as a filing's queries read it. Its `notice_id` is
-`<key>#<number>`: the tool refuses a key holding `#`. -/
+/-- A notice as a filing's queries read it. `number` is the stored integer
+field the tool writes beside `notice_id`, which is `<key>#<number>`: the tool
+refuses a key holding `#`. -/
 structure Notice where
   key : String
   number : Nat
@@ -69,29 +71,26 @@ structure Notice where
   status : NoticeStatus
   deriving DecidableEq, Repr, ToJson
 
-/-- How many of a key's newest notices a filing reads to number the next one
-(`SEQUENCE_ROWS`). -/
-def sequenceRows : Nat := 8
-
 /-- The filing's `open` query: the newest notice under `key` that is open and
 was filed by the calling Agent (`agent_did` is `$caller.did`), limit 1. -/
 def ownOpen (store : List Notice) (caller key : String) : Option Notice :=
   store.find? fun notice => notice.key == key && notice.status == .«open» && notice.agent == caller
 
-/-- The filing's `same_key` query: the key's `sequenceRows` newest notices,
-whoever filed them and whatever their status. -/
-def newest (store : List Notice) (key : String) : List Notice :=
-  (store.filter fun notice => notice.key == key).take sequenceRows
+/-- The notices under `key`, whoever filed them and whatever their status. -/
+def underKey (store : List Notice) (key : String) : List Notice :=
+  store.filter fun notice => notice.key == key
 
 /-- The highest of some numbers, `0` for none. -/
 def highest : List Nat → Nat
   | [] => 0
   | number :: rest => max number (highest rest)
 
-/-- The number of the notice a filing creates: one above the highest among
-the key's newest notices. -/
+/-- The number of the notice a filing creates: one above the key's highest
+stored number. The filing's `highest` query reads it: `number` at least 1
+under the key, ordered by `number` descending, limit 1. A number below 1
+cannot raise the highest above 0, so leaving those out changes nothing. -/
 def nextNumber (store : List Notice) (key : String) : Nat :=
-  highest ((newest store key).map (·.number)) + 1
+  highest ((underKey store key).map (·.number)) + 1
 
 inductive Filed where
   | created
@@ -142,8 +141,11 @@ theorem another_agents_notice_is_never_updated (store : List Notice) (caller key
   intro found
   exact theirs (ownOpen_is_own found).2.2.2
 
-/-- Two Agents filing under one key never update the same notice, so neither
-overwrites the other. -/
+/-- In one state of the store, two Agents filing under one key never update
+the same notice, so neither overwrites the other. Two filings racing are not
+covered: two Agents with no open notice of their own under the key, filing at
+the same moment, both create the same number, and the unique `notice_id`
+refuses the second insert; filing again then succeeds. -/
 theorem two_agents_never_update_one_notice {store : List Notice} {first second key : String}
     {mine theirs : Notice} (differ : first ≠ second)
     (firstFinds : ownOpen store first key = some mine)
@@ -188,13 +190,16 @@ theorem le_highest (numbers : List Nat) : ∀ number, number ∈ numbers → num
       exact Nat.le_max_left first (highest rest)
     · exact Nat.le_trans (ih number later) (Nat.le_max_right first (highest rest))
 
-/-- A created notice's number is above the number of each of the key's
-newest notices. -/
-theorem nextNumber_above_newest (store : List Notice) (key : String) :
-    ∀ notice ∈ newest store key, notice.number < nextNumber store key := by
-  intro notice mem
-  have atMost := le_highest ((newest store key).map (·.number)) notice.number
-    (List.mem_map.mpr ⟨notice, mem, rfl⟩)
+/-- A created notice's number is above the number of every notice under the
+key, whoever filed it, whatever its status and whenever it was stamped. -/
+theorem nextNumber_above_all (store : List Notice) (key : String) :
+    ∀ notice ∈ store, notice.key = key → notice.number < nextNumber store key := by
+  intro notice mem sameKey
+  have kept : notice ∈ underKey store key := by
+    unfold underKey
+    exact List.mem_filter.mpr ⟨mem, by simp [sameKey]⟩
+  have atMost := le_highest ((underKey store key).map (·.number)) notice.number
+    (List.mem_map.mpr ⟨notice, kept, rfl⟩)
   unfold nextNumber
   omega
 
@@ -204,17 +209,15 @@ theorem nextNumber_positive (store : List Notice) (key : String) :
   unfold nextNumber
   omega
 
-/-- While the key's newest notices hold its highest number, as they do while
-the node's clock does not go back, a created notice's number is new under
-the key, so its insert does not meet the unique `notice_id`. When the clock
-went back the insert fails on that index; it never writes over a notice. -/
-theorem nextNumber_is_new (store : List Notice) (key : String) (top : Notice)
-    (topIsNewest : top ∈ newest store key)
-    (topIsHighest : ∀ notice ∈ store, notice.key = key → notice.number ≤ top.number) :
+/-- A created notice's number is new under the key in the state the filing
+read, so its insert does not meet the unique `notice_id`. The node's clock
+plays no part: the number is read by `number`, not by time. Numbers can come
+back: once the key's highest-numbered notices are deleted, the next filing
+takes the number above the highest that is left. -/
+theorem nextNumber_is_new (store : List Notice) (key : String) :
     ∀ notice ∈ store, notice.key = key → notice.number ≠ nextNumber store key := by
   intro notice mem sameKey
-  have below := nextNumber_above_newest store key top topIsNewest
-  have atMost := topIsHighest notice mem sameKey
+  have below := nextNumber_above_all store key notice mem sameKey
   omega
 
 structure FilingInput where
@@ -231,9 +234,9 @@ def notice (key : String) (number : Nat) (agent : String) (status : NoticeStatus
 
 /-- A first filing; a refiling by the same Agent and by another; each status
 of an earlier notice; another key; several open notices of one Agent; numbers
-not in filing order among the newest; a history longer than the rows read,
-with its highest number newest and, after the clock went back, oldest; and
-two Agents with notices under two keys, interleaved. -/
+not in filing order; a long history with its highest number newest and, after
+the clock went back, oldest, which numbers alike; and two Agents with notices
+under two keys, interleaved. -/
 @[conformance_family]
 def filings : Family FilingInput Outcome where
   inputs :=

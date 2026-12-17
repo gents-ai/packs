@@ -59,10 +59,28 @@ read on demand with `{"help": "<topic>"}`.
 | `delete` | `notice_id` | the deleted `notice_id` |
 
 A refusal is `{"ok": false, "refusal": {"code": "...", "message": "..."}}` with one sentence that says
-what to change. A notice id is `<key>#<n>`: the n-th notice filed under that key on the node. A filing
-numbers the next one from the key's eight newest notices, so the cost stays the same however long the
-key's history grows. Once every notice under a key has been pruned (see Lifecycle), numbering starts
-again at 1.
+what to change. A notice id is `<key>#<n>`, and `n` is also stored in the notice's `number` field. A
+filing reads one row, the key's highest stored `number` whoever filed it and whatever its status, and
+opens the next number. So the cost stays the same however long the key's history grows, and the node's
+clock plays no part.
+
+Before it opens a new notice, a filing reads whether its id is already held, and refuses with code
+`id_taken` if it is; it never writes over a notice. Two cases lead there:
+
+- Another filing took the id a moment ago (two Agents with no open notice of their own under one key,
+  filing at once). The refusal says to file again, which takes the next number.
+- A notice holds the id without holding its number (written without `number`, for example by an earlier
+  build of this pack). Every filing under the key would reach for that id again, so the refusal says to
+  delete that notice first or to file under another key. Dismissing it does not free the id.
+
+Behind that read, the unique index on `notice_id` is the backstop: when two filings race past the read
+together, one is refused by the host ("plugin data writes were refused and nothing was committed:
+duplicate Notice ..."), and filing again succeeds.
+
+A number can be used again. Once the key's highest-numbered notices are deleted (30 days after they
+closed, see Lifecycle, or at once with `delete`), the next filing takes the number above the highest
+left. With `#1` acknowledged and kept, and `#2` to `#5` dismissed and deleted, the next filing is `#2`
+again; an action on the old `#2`, kept for 30 days after it was applied, carries the same id.
 
 ## Authority
 
@@ -139,12 +157,14 @@ including every `plugins/inbox/tests/*.json` case.
 The decisions have a Lean model, `proofs/Packs/Inbox.lean` at the repository root: which notice a filing
 updates or creates and the number a new one gets, what acknowledge and dismiss do to each status, which
 notices the actor expires, and which notices and actions it deletes. It proves, among others, that a filing
-updates only the calling Agent's own open notice under the key, so two Agents never update the same notice
-and a closed notice is never reopened; that a new notice's number is above every number among the key's
-newest notices; that an action only moves a notice forward and never opens one; and that the actor never
-deletes an open or acknowledged notice or a pending action, and deletes the rest only once they have been
-closed for more than 30 days. `source/conformance_tests.rs` in each plugin replays every case the model
-emits into `proofs/families.schema.json` against the plugin's own code.
+updates only the calling Agent's own open notice under the key, so in any one state of the store two
+Agents never update the same notice and a closed notice is never reopened; that a new notice's number is
+above every number stored under the key, so it is new in the state the filing read; that an action only
+moves a notice forward and never opens one; and that the actor never deletes an open or acknowledged
+notice or a pending action, and deletes the rest only once they have been closed for more than 30 days.
+Two filings racing are not modelled: that case ends at the unique `notice_id`, as above.
+`source/conformance_tests.rs` in each plugin replays every case the model emits into
+`proofs/families.schema.json` against the plugin's own code.
 
 ## Evals
 
