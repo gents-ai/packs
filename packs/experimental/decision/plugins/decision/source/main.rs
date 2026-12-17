@@ -270,6 +270,67 @@ fn parse_history_offset(input: &Map<String, Value>) -> Result<u64, Failure> {
     }
 }
 
+/// Normalizes an RFC3339 UTC instant to `YYYY-MM-DDTHH:MM:SS.sssZ` so string
+/// comparison against `recorded_at` is chronological (fractional seconds are
+/// padded to milliseconds; anything else is refused).
+fn normalize_rfc3339_millis(raw: &str) -> Option<String> {
+    let body = raw.strip_suffix('Z')?;
+    let (main, frac) = match body.split_once('.') {
+        Some((main, frac)) => (main, Some(frac)),
+        None => (body, None),
+    };
+    let bytes = main.as_bytes();
+    if bytes.len() != 19 {
+        return None;
+    }
+    for (index, byte) in bytes.iter().enumerate() {
+        let ok = match index {
+            4 | 7 => *byte == b'-',
+            10 => *byte == b'T',
+            13 | 16 => *byte == b':',
+            _ => byte.is_ascii_digit(),
+        };
+        if !ok {
+            return None;
+        }
+    }
+    let num = |start: usize, end: usize| main[start..end].parse::<u32>().unwrap_or(u32::MAX);
+    let (month, day, hour, minute, second) =
+        (num(5, 7), num(8, 10), num(11, 13), num(14, 16), num(17, 19));
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    if let Some(frac) = frac {
+        if frac.is_empty() || frac.len() > 9 || !frac.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+    }
+    let millis = match frac {
+        Some(frac) => format!("{:0<3}", &frac[..frac.len().min(3)]),
+        None => "000".to_owned(),
+    };
+    Some(format!("{main}.{millis}Z"))
+}
+
+/// `since`/`until` are enforced in-plugin: `recorded_at` is a String field and
+/// DefraDB's String operators (`_eq`, `_neq`, `_in`, `_nin`, `_like`, `_nlike`,
+/// `_ilike`, `_nilike`) have no `_geq`/`_leq`, so a range filter is refused.
+fn parse_history_bound(input: &Map<String, Value>, field: &str) -> Result<Option<String>, Failure> {
+    let Some(raw) = parse_optional_nonempty_str(input, field)? else {
+        return Ok(None);
+    };
+    normalize_rfc3339_millis(raw).map(Some).ok_or_else(|| {
+        invalid(format!(
+            "{field} must be an RFC3339 UTC timestamp such as 2026-12-17T00:00:00.000Z; got {raw:?}"
+        ))
+    })
+}
+
 fn run(input: &Value) -> Result<Value, Failure> {
     run_with_env(input, |k| std::env::var(k).ok())
 }
@@ -335,8 +396,15 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
     let schema_hash = parse_optional_nonempty_str(input, "schema_hash")?;
     let triggered_by = parse_triggered_by(input)?;
     let tag_filter = parse_optional_nonempty_str(input, "tag")?;
-    let since = parse_optional_nonempty_str(input, "since")?;
-    let until = parse_optional_nonempty_str(input, "until")?;
+    let since = parse_history_bound(input, "since")?;
+    let until = parse_history_bound(input, "until")?;
+    if let (Some(low), Some(high)) = (since.as_deref(), until.as_deref()) {
+        if low > high {
+            return Err(invalid(format!(
+                "since {low:?} is after until {high:?}; swap the bounds for an inclusive window"
+            )));
+        }
+    }
     let limit = parse_history_limit(input)?;
     let offset = parse_history_offset(input)?;
     if let Some(results) = input.get("data_results") {
@@ -372,12 +440,12 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
                     .get("recorded_at")
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty());
-                if let Some(lo) = since {
+                if let Some(lo) = since.as_deref() {
                     if !ts.is_some_and(|t| t >= lo) {
                         return false;
                     }
                 }
-                if let Some(hi) = until {
+                if let Some(hi) = until.as_deref() {
                     if !ts.is_some_and(|t| t <= hi) {
                         return false;
                     }
@@ -404,12 +472,23 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
             }
         });
         let total_in_window = filtered.len();
+        // `tag`, `since` and `until` are applied here rather than in DefraDB, so
+        // a datastore-level `offset` cannot be used: it would skip rows before
+        // the filter ran, repeating some rows and dropping others across pages.
+        let skipped = if tag_filter.is_some() || since.is_some() || until.is_some() {
+            (offset as usize).min(total_in_window)
+        } else {
+            0
+        };
         let records: Vec<Value> = filtered
             .into_iter()
+            .skip(skipped)
             .take(limit as usize)
             .map(enrich_history_row)
             .collect();
-        let has_more = total_in_window > records.len() || raw_row_count >= MAX_HISTORY_LIMIT as usize;
+        let remaining = total_in_window.saturating_sub(skipped);
+        let has_more = !records.is_empty()
+            && (remaining > records.len() || raw_row_count >= MAX_HISTORY_LIMIT as usize);
         let mut resp = json!({
             "ok": true,
             "op": "history",
@@ -420,12 +499,7 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
             "records": records,
         });
         if has_more {
-            let step = if tag_filter.is_some() {
-                raw_row_count as u64
-            } else {
-                records.len() as u64
-            };
-            resp["next_offset"] = json!(offset.saturating_add(step));
+            resp["next_offset"] = json!(offset.saturating_add(resp["count"].as_u64().unwrap_or(0)));
         }
         return Ok(resp);
     }
@@ -440,19 +514,10 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
     if let Some(src) = triggered_by {
         filter.insert("triggered_by".into(), json!({"_eq": src}));
     }
-    if since.is_some() || until.is_some() {
-        let mut bounds = Map::new();
-        if let Some(lo) = since {
-            bounds.insert("_geq".into(), json!(lo));
-        }
-        if let Some(hi) = until {
-            bounds.insert("_leq".into(), json!(hi));
-        }
-        filter.insert("recorded_at".into(), Value::Object(bounds));
-    }
+    // `since`/`until` stay in-plugin: DefraDB String filters have no `_geq`/`_leq`.
     // Fetch up to MAX_HISTORY_LIMIT rows ordered by recorded_at DESC so both
-    // post-filtering by `tag` and legacy null-timestamp rows never hide recent
-    // decisions when `limit` is small.
+    // post-filtering by `tag`/`since`/`until` and legacy null-timestamp rows
+    // never hide recent decisions when `limit` is small.
     let mut query = json!({
         "collection": "DecisionRecord",
         "filter": Value::Object(filter),
@@ -477,7 +542,7 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
             "recorded_at"
         ]
     });
-    if offset > 0 {
+    if offset > 0 && tag_filter.is_none() && since.is_none() && until.is_none() {
         query["offset"] = json!(offset);
     }
     Ok(json!({

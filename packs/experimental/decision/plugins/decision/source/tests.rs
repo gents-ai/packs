@@ -371,7 +371,9 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
     assert_eq!(done["records"][1]["_docID"], "bae-123");
     assert_eq!(done["records"][1]["record"]["irreversible"], true);
 
-    // Paging (`offset`) and RFC3339 time bounds (`since`, `until`) map directly into the DefraDB query.
+    // `tag` and time bounds are post-filters, so `offset` must not be pushed into the
+    // DefraDB query (it would skip rows before filtering, repeating some and dropping
+    // others across pages); it is applied in-plugin instead.
     let paged_req = run_with_env(
         &json!({
             "op": "history",
@@ -384,9 +386,96 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
     )
     .unwrap();
     let pq = &paged_req["data_calls"]["requests"][0]["query"];
-    assert_eq!(pq["offset"], 20);
-    assert_eq!(pq["filter"]["recorded_at"]["_geq"], "2026-12-17T14:00:00.000Z");
-    assert_eq!(pq["filter"]["recorded_at"]["_leq"], "2026-12-17T15:30:00.000Z");
+    assert!(
+        pq.get("offset").is_none(),
+        "offset must stay in-plugin: {pq}"
+    );
+    assert!(
+        pq["filter"].get("recorded_at").is_none(),
+        "recorded_at bounds must not be sent to DefraDB (no String _geq/_leq): {pq}"
+    );
+    assert_eq!(pq["limit"], MAX_HISTORY_LIMIT);
+
+    // Without post-filters the datastore can page directly.
+    let plain_paged = run_with_env(&json!({"op": "history", "offset": 20, "limit": 10}), |_| {
+        None
+    })
+    .unwrap();
+    let plain = &plain_paged["data_calls"]["requests"][0]["query"];
+    assert_eq!(plain["offset"], 20);
+    assert_eq!(plain["limit"], MAX_HISTORY_LIMIT);
+
+    // Bounds are normalized to millisecond RFC3339 so string comparison is chronological.
+    let normalized = run_with_env(
+        &json!({"op": "history", "since": "2026-12-17T14:00:00Z", "limit": 5}),
+        |_| None,
+    )
+    .unwrap();
+    assert!(
+        normalized["data_calls"]["requests"][0]["query"]["filter"]
+            .get("recorded_at")
+            .is_none()
+    );
+    let bad = run_with_env(&json!({"op": "history", "since": "yesterday"}), |_| None)
+        .expect_err("a non-RFC3339 bound must be refused");
+    assert!(bad.error.contains("RFC3339"), "{}", bad.error);
+    let inverted = run_with_env(
+        &json!({
+            "op": "history",
+            "since": "2026-12-17T16:00:00.000Z",
+            "until": "2026-12-17T14:00:00.000Z"
+        }),
+        |_| None,
+    )
+    .expect_err("since after until must be refused");
+    assert!(inverted.error.contains("after until"), "{}", inverted.error);
+
+    // `since`/`until` are enforced in-plugin against `recorded_at`.
+    let windowed = run_with_env(
+        &json!({
+            "op": "history",
+            "since": "2026-12-17T14:30:00.000Z",
+            "until": "2026-12-17T15:30:00.000Z",
+            "limit": 10,
+            "data_results": {"history": {"result": {"rows": [
+                {"_docID": "bae-old", "schema_name": "A", "tags": ["x"], "provider": "d3_mini", "record_json": "{}", "answers_json": "{}", "recorded_at": "2026-12-17T14:00:00.000Z"},
+                {"_docID": "bae-in", "schema_name": "A", "tags": ["x"], "provider": "d3_mini", "record_json": "{}", "answers_json": "{}", "recorded_at": "2026-12-17T15:00:00.000Z"},
+                {"_docID": "bae-late", "schema_name": "A", "tags": ["x"], "provider": "d3_mini", "record_json": "{}", "answers_json": "{}", "recorded_at": "2026-12-17T16:00:00.000Z"},
+                {"_docID": "bae-legacy", "schema_name": "A", "tags": ["x"], "provider": "d3_mini", "record_json": "{}", "answers_json": "{}", "recorded_at": null}
+            ]}}},
+        }),
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(windowed["count"], 1);
+    assert_eq!(windowed["records"][0]["_docID"], "bae-in");
+    assert_eq!(windowed["has_more"], false);
+
+    // Paging with a tag filter walks the filtered rows exactly once: no overlap, no gaps.
+    let page_rows = json!([
+        {"_docID": "d1", "schema_name": "A", "tags": ["keep"], "provider": "d3_mini", "record_json": "{}", "answers_json": "{}", "recorded_at": "2026-12-17T15:05:00.000Z"},
+        {"_docID": "d2", "schema_name": "A", "tags": ["drop"], "provider": "d3_mini", "record_json": "{}", "answers_json": "{}", "recorded_at": "2026-12-17T15:04:00.000Z"},
+        {"_docID": "d3", "schema_name": "A", "tags": ["keep"], "provider": "d3_mini", "record_json": "{}", "answers_json": "{}", "recorded_at": "2026-12-17T15:03:00.000Z"},
+        {"_docID": "d4", "schema_name": "A", "tags": ["keep"], "provider": "d3_mini", "record_json": "{}", "answers_json": "{}", "recorded_at": "2026-12-17T15:02:00.000Z"}
+    ]);
+    let first = run_with_env(
+        &json!({"op": "history", "tag": "keep", "limit": 2, "data_results": {"history": {"result": {"rows": page_rows.clone()}}}}),
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(first["count"], 2);
+    assert_eq!(first["has_more"], true);
+    assert_eq!(first["next_offset"], 2);
+    assert_eq!(first["records"][0]["_docID"], "d1");
+    assert_eq!(first["records"][1]["_docID"], "d3");
+    let second = run_with_env(
+        &json!({"op": "history", "tag": "keep", "limit": 2, "offset": first["next_offset"], "data_results": {"history": {"result": {"rows": page_rows}}}}),
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(second["count"], 1);
+    assert_eq!(second["records"][0]["_docID"], "d4");
+    assert_eq!(second["has_more"], false);
 }
 
 #[test]
