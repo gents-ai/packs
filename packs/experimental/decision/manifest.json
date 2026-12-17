@@ -94,9 +94,16 @@
             "minLength": 1,
             "type": "string"
           },
+          "offset": {
+            "default": 0,
+            "description": "Row offset for paging op=history past the first page (0..=100000).",
+            "maximum": 100000,
+            "minimum": 0,
+            "type": "integer"
+          },
           "op": {
             "default": "decide",
-            "description": "`decide` runs a decision; `health` checks a self-hosted endpoint's /health; `history` queries persisted DecisionRecord rows from DefraDB; `help` returns offline protocol documentation.",
+            "description": "`decide` runs a decision; `health` checks a self-hosted endpoint's /health; `history` queries persisted DecisionRecord rows newest-first by `recorded_at` from DefraDB; `help` returns offline protocol documentation.",
             "enum": [
               "decide",
               "health",
@@ -204,6 +211,11 @@
             "minLength": 1,
             "type": "string"
           },
+          "since": {
+            "description": "Optional inclusive lower bound RFC3339 UTC timestamp filter on `recorded_at` for op=history (e.g. \"2026-12-17T00:00:00.000Z\").",
+            "minLength": 1,
+            "type": "string"
+          },
           "tag": {
             "description": "Optional single tag filter for op=history.",
             "minLength": 1,
@@ -222,6 +234,11 @@
           "triggered_by": {
             "description": "Optional provenance label naming the trigger, callback, or tool that initiated this decision (e.g. \"trigger:inbox-triage\", \"tool:darwin/act\"). Persisted on DecisionRecord and filterable via op=history.",
             "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "until": {
+            "description": "Optional inclusive upper bound RFC3339 UTC timestamp filter on `recorded_at` for op=history (e.g. \"2026-12-17T23:59:59.999Z\").",
             "minLength": 1,
             "type": "string"
           }

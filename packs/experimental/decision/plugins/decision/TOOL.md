@@ -6,7 +6,7 @@ Multi-backend decision-model wrapper with typed `schema` decoding, deterministic
 
 - `decide` (default): ask typed questions (via `schema` or raw `questions`) over `context` (and optional `images`) and return calibrated probabilities + typed `record` + `schema_hash`.
 - `health`: `GET /health` on a self-hosted endpoint (`d3_mini`, `systemone`, `nemotron`).
-- `history`: query the caller's persisted `DecisionRecord` rows in DefraDB (filter by `schema_name`, `schema_hash`, `triggered_by`, `tag`, `limit`).
+- `history`: query the caller's persisted `DecisionRecord` rows in DefraDB **newest-first** by `recorded_at` (RFC3339 UTC millisecond timestamp; legacy rows without `recorded_at` sort last). Supports `schema_name`, `schema_hash`, `triggered_by`, `tag`, `since`/`until` (inclusive RFC3339 bounds on `recorded_at`), `limit` (1..=256), and `offset` (0..=100000) for paging.
 - `help`: return protocol, provider, and limit metadata offline.
 
 ## Providers (`provider`)
@@ -38,7 +38,7 @@ Pass **either** `schema` **or** `questions`:
 
 - `triggered_by`: optional source label (e.g. `"trigger:inbox-triage"`, `"tool:darwin/act"`).
 - `tags`: optional up to 16 short classification tags.
-- `record`: persists one `DecisionRecord` row via plugin `writes` (host stamps `caller_did`; `schema_hash` pins the exact compiled schema/thresholds; raw image bytes and API keys are never persisted).
+- `record`: persists one `DecisionRecord` row via plugin `writes` (host stamps `caller_did`; plugin stamps `recorded_at` UTC timestamp and `schema_hash`; attached image SHA-256 digests are recorded as `_image_hashes` inside `context_json`; raw image bytes and API keys are never persisted).
 
 ## Failures
 

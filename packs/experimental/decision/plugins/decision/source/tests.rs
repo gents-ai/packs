@@ -362,11 +362,31 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
     )
     .unwrap();
     assert_eq!(done["ok"], true);
+    assert_eq!(done["order"], "newest_first");
+    assert_eq!(done["offset"], 0);
     assert_eq!(done["count"], 2);
+    assert_eq!(done["has_more"], true);
     // Newest timestamped row comes first, followed by older timestamped row, ahead of legacy null row.
     assert_eq!(done["records"][0]["_docID"], "bae-newest");
     assert_eq!(done["records"][1]["_docID"], "bae-123");
     assert_eq!(done["records"][1]["record"]["irreversible"], true);
+
+    // Paging (`offset`) and RFC3339 time bounds (`since`, `until`) map directly into the DefraDB query.
+    let paged_req = run_with_env(
+        &json!({
+            "op": "history",
+            "since": "2026-12-17T14:00:00.000Z",
+            "until": "2026-12-17T15:30:00.000Z",
+            "offset": 20,
+            "limit": 10
+        }),
+        |_| None,
+    )
+    .unwrap();
+    let pq = &paged_req["data_calls"]["requests"][0]["query"];
+    assert_eq!(pq["offset"], 20);
+    assert_eq!(pq["filter"]["recorded_at"]["_geq"], "2026-12-17T14:00:00.000Z");
+    assert_eq!(pq["filter"]["recorded_at"]["_leq"], "2026-12-17T15:30:00.000Z");
 }
 
 #[test]

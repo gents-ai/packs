@@ -38,8 +38,9 @@ const MAX_DETAIL_CHARS: usize = 400;
 const MAX_TRIGGERED_BY_CHARS: usize = 128;
 const DEFAULT_HISTORY_LIMIT: u64 = 20;
 const MAX_HISTORY_LIMIT: u64 = 256;
+const MAX_HISTORY_OFFSET: u64 = 100_000;
 
-const KNOWN_FIELDS: [&str; 16] = [
+const KNOWN_FIELDS: [&str; 19] = [
     "op",
     "provider",
     "endpoint",
@@ -56,6 +57,9 @@ const KNOWN_FIELDS: [&str; 16] = [
     "tags",
     "tag",
     "limit",
+    "offset",
+    "since",
+    "until",
 ];
 const HOST_FIELDS: [&str; 5] = [
     "http_calls",
@@ -175,6 +179,8 @@ fn help_response() -> Value {
             "collection": "DecisionRecord",
             "stamped": ["caller_did"],
             "indexed_fields": ["caller_did", "schema_name", "schema_hash", "triggered_by", "provider", "ok"],
+            "history_order": "newest-first by recorded_at (RFC3339 UTC milliseconds; legacy rows without recorded_at sort last)",
+            "history_filters": ["schema_name", "schema_hash", "triggered_by", "tag", "since", "until", "limit", "offset"],
             "default_record_with_schema": true,
             "default_record_with_questions": false,
             "query_op": "history"
@@ -250,6 +256,20 @@ fn parse_history_limit(input: &Map<String, Value>) -> Result<u64, Failure> {
     }
 }
 
+fn parse_history_offset(input: &Map<String, Value>) -> Result<u64, Failure> {
+    match input.get("offset") {
+        None | Some(Value::Null) => Ok(0),
+        Some(v) => v
+            .as_u64()
+            .filter(|n| *n <= MAX_HISTORY_OFFSET)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "offset must be an integer between 0 and {MAX_HISTORY_OFFSET}"
+                ))
+            }),
+    }
+}
+
 fn run(input: &Value) -> Result<Value, Failure> {
     run_with_env(input, |k| std::env::var(k).ok())
 }
@@ -315,7 +335,10 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
     let schema_hash = parse_optional_nonempty_str(input, "schema_hash")?;
     let triggered_by = parse_triggered_by(input)?;
     let tag_filter = parse_optional_nonempty_str(input, "tag")?;
+    let since = parse_optional_nonempty_str(input, "since")?;
+    let until = parse_optional_nonempty_str(input, "until")?;
     let limit = parse_history_limit(input)?;
+    let offset = parse_history_offset(input)?;
     if let Some(results) = input.get("data_results") {
         let entry = results
             .get(HISTORY_ID)
@@ -329,6 +352,7 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        let raw_row_count = rows.len();
         let mut seen_ids = std::collections::BTreeSet::new();
         let mut filtered: Vec<Value> = rows
             .into_iter()
@@ -342,6 +366,23 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
                     .get("tags")
                     .and_then(Value::as_array)
                     .is_some_and(|arr| arr.iter().any(|t| t.as_str() == Some(want))),
+            })
+            .filter(|row| {
+                let ts = row
+                    .get("recorded_at")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty());
+                if let Some(lo) = since {
+                    if !ts.is_some_and(|t| t >= lo) {
+                        return false;
+                    }
+                }
+                if let Some(hi) = until {
+                    if !ts.is_some_and(|t| t <= hi) {
+                        return false;
+                    }
+                }
+                true
             })
             .collect();
         // Order newest-first by `recorded_at` descending, placing any legacy
@@ -362,17 +403,31 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
                 (None, None) => std::cmp::Ordering::Equal,
             }
         });
+        let total_in_window = filtered.len();
         let records: Vec<Value> = filtered
             .into_iter()
             .take(limit as usize)
             .map(enrich_history_row)
             .collect();
-        return Ok(json!({
+        let has_more = total_in_window > records.len() || raw_row_count >= MAX_HISTORY_LIMIT as usize;
+        let mut resp = json!({
             "ok": true,
             "op": "history",
+            "order": "newest_first",
+            "offset": offset,
             "count": records.len(),
+            "has_more": has_more,
             "records": records,
-        }));
+        });
+        if has_more {
+            let step = if tag_filter.is_some() {
+                raw_row_count as u64
+            } else {
+                records.len() as u64
+            };
+            resp["next_offset"] = json!(offset.saturating_add(step));
+        }
+        return Ok(resp);
     }
     let mut filter = Map::new();
     filter.insert("caller_did".into(), json!({"_eq": "$caller.did"}));
@@ -385,37 +440,51 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
     if let Some(src) = triggered_by {
         filter.insert("triggered_by".into(), json!({"_eq": src}));
     }
+    if since.is_some() || until.is_some() {
+        let mut bounds = Map::new();
+        if let Some(lo) = since {
+            bounds.insert("_geq".into(), json!(lo));
+        }
+        if let Some(hi) = until {
+            bounds.insert("_leq".into(), json!(hi));
+        }
+        filter.insert("recorded_at".into(), Value::Object(bounds));
+    }
     // Fetch up to MAX_HISTORY_LIMIT rows ordered by recorded_at DESC so both
     // post-filtering by `tag` and legacy null-timestamp rows never hide recent
     // decisions when `limit` is small.
+    let mut query = json!({
+        "collection": "DecisionRecord",
+        "filter": Value::Object(filter),
+        "order": {"recorded_at": "DESC"},
+        "limit": MAX_HISTORY_LIMIT,
+        "fields": [
+            "_docID",
+            "caller_did",
+            "schema_name",
+            "schema_hash",
+            "triggered_by",
+            "tags",
+            "provider",
+            "endpoint",
+            "model",
+            "context_json",
+            "questions_json",
+            "answers_json",
+            "record_json",
+            "ok",
+            "error",
+            "recorded_at"
+        ]
+    });
+    if offset > 0 {
+        query["offset"] = json!(offset);
+    }
     Ok(json!({
         "data_calls": {
             "requests": [{
                 "id": HISTORY_ID,
-                "query": {
-                    "collection": "DecisionRecord",
-                    "filter": Value::Object(filter),
-                    "order": {"recorded_at": "DESC"},
-                    "limit": MAX_HISTORY_LIMIT,
-                    "fields": [
-                        "_docID",
-                        "caller_did",
-                        "schema_name",
-                        "schema_hash",
-                        "triggered_by",
-                        "tags",
-                        "provider",
-                        "endpoint",
-                        "model",
-                        "context_json",
-                        "questions_json",
-                        "answers_json",
-                        "record_json",
-                        "ok",
-                        "error",
-                        "recorded_at"
-                    ]
-                }
+                "query": query
             }]
         }
     }))

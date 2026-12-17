@@ -15,7 +15,7 @@
     },
     {
       "name": "the schema is closed and exposes all v0.3.0 fields, providers, and ops",
-      "expr": "schema.additionalProperties == false and (schema.properties | keys) == [\"api_key_env\", \"context\", \"endpoint\", \"images\", \"limit\", \"model\", \"op\", \"provider\", \"questions\", \"record\", \"schema\", \"schema_hash\", \"schema_name\", \"tag\", \"tags\", \"triggered_by\"] and schema.properties.op.enum == [\"decide\", \"health\", \"history\", \"help\"] and schema.properties.provider.default == \"d3_mini\" and schema.properties.endpoint.default == \"local\""
+      "expr": "schema.additionalProperties == false and (schema.properties | keys) == [\"api_key_env\", \"context\", \"endpoint\", \"images\", \"limit\", \"model\", \"offset\", \"op\", \"provider\", \"questions\", \"record\", \"schema\", \"schema_hash\", \"schema_name\", \"since\", \"tag\", \"tags\", \"triggered_by\", \"until\"] and schema.properties.op.enum == [\"decide\", \"health\", \"history\", \"help\"] and schema.properties.provider.default == \"d3_mini\" and schema.properties.endpoint.default == \"local\""
     },
     {
       "name": "questions are the three typed kinds, 1 to 16 of them",
