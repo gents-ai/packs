@@ -1,0 +1,65 @@
+{
+  "defs": "def plug($n): (.manifest.plugins[] | select(.name == $n)); def schema($n): plug($n).input_schema; def sdl: .assets[\"schemas/notice.graphql\"]; def surface($id): .config.datastore_tool_surfaces[] | select(.surface_id == $id) | (if (.entries | type) == \"array\" then .entries else .entries.entries end); def flat($p): .assets[$p] | gsub(\"\\\\s+\"; \" \");",
+  "jq": [
+    {
+      "name": "the pack ships the inbox tool and the inbox_expiry actor, both in rust, and no agent, inference slot or callback",
+      "expr": "([.manifest.plugins[] | {name, language, artifact, source}] == [{\"name\": \"inbox\", \"language\": \"rust\", \"artifact\": \"plugins/inbox.afb\", \"source\": \"plugins/inbox\"}, {\"name\": \"inbox_expiry\", \"language\": \"rust\", \"artifact\": \"plugins/inbox_expiry.afb\", \"source\": \"plugins/inbox_expiry\"}]) and (.config.agents // []) == [] and (.manifest.inference_slots // []) == [] and (.config.callbacks // []) == [] and (.config.event_sources // []) == [] and (.config.tools // []) == []"
+    },
+    {
+      "name": "Notice is the pack's own collection, declared in its one schema file and bound to no policy",
+      "expr": ".manifest.schemas == [\"schemas/notice.graphql\"] and (sdl | test(\"^type Notice \\\\{\")) and (sdl | contains(\"@policy\") | not) and ((.config.policies // []) == []) and (sdl | contains(\"MailboxItem\") | not)"
+    },
+    {
+      "name": "a notice carries no question: no question, answer or reply field and no ask or gate kind",
+      "expr": "(sdl | test(\"question|answer|reply|options\"; \"i\") | not) and (schema(\"inbox\").properties.kind.enum == [\"finished\", \"failed\", \"flag\"]) and (schema(\"inbox\").properties | has(\"question\") | not) and (schema(\"inbox\").properties.verb.enum | index(\"ask\") == null)"
+    },
+    {
+      "name": "a notice has a unique id, a coalescing key, its kind, text, status, expiry and times",
+      "expr": "sdl as $s | ($s | test(\"notice_id: String @index\\\\(unique: true\\\\)\")) and all([\"key\", \"kind\", \"title\", \"summary\", \"payload\", \"status\", \"agent_did\", \"session_id\", \"request_id\", \"expires_at\", \"created_at\", \"updated_at\"][]; . as $f | $s | test(\"\\\\n  \" + $f + \": \"))"
+    },
+    {
+      "name": "the filing Agent, session and request are stamped by the host and never taken from the model",
+      "expr": "plug(\"inbox\").data == {\"collections\": [\"Notice\"], \"ops\": [\"query\", \"insert\", \"update\", \"delete\"], \"stamped\": {\"agent_did\": \"caller_did\", \"session_id\": \"session_id\", \"request_id\": \"request_doc_id\"}} and (schema(\"inbox\").properties as $props | [\"agent_did\", \"session_id\", \"request_id\", \"created_at\", \"updated_at\", \"expires_at\"] | all(. as $f | $props | has($f) | not))"
+    },
+    {
+      "name": "the tool's input schema is closed, needs no field so a help call stands alone, and lists its verbs and help topics",
+      "expr": "schema(\"inbox\") as $s | $s.additionalProperties == false and $s.required == null and $s.properties.verb.enum == [\"file\", \"list\", \"get\", \"update\", \"dismiss\", \"delete\"] and $s.properties.help.enum == [\"topics\", \"filing\", \"reading\", \"lifecycle\"] and $s.properties.status.enum == [\"open\", \"acknowledged\", \"dismissed\", \"expired\", \"all\"] and plug(\"inbox\").instructions == \"plugins/inbox/TOOL.md\" and (plug(\"inbox\") | has(\"host_imports\") | not) and (plug(\"inbox\") | has(\"actor\") | not)"
+    },
+    {
+      "name": "the actor wakes on a timer, imports only host_call and reads and updates only Notice, stamping nothing",
+      "expr": "plug(\"inbox_expiry\") as $p | $p.actor == {\"tick_ms\": 60000} and $p.host_imports == [\"host_call\"] and $p.data == {\"collections\": [\"Notice\"], \"ops\": [\"query\", \"update\"], \"stamped\": {}} and $p.input_schema == {\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}"
+    },
+    {
+      "name": "every plugin declares bounded limits within the host ceilings",
+      "expr": ".manifest.plugins | all(.limits.memory_mib <= 256 and .limits.wall_clock_secs <= 60 and .limits.max_output_mib <= 4)"
+    },
+    {
+      "name": "the tool description is a small core that sends decisions to ask and names its help",
+      "expr": ".assets[\"plugins/inbox/TOOL.md\"] as $t | flat(\"plugins/inbox/TOOL.md\") as $f | ($t | startswith(\"# inbox\")) and ($t | utf8bytelength <= 1200) and ($f | contains(\"To ask a person to decide something, call the `ask` tool; the inbox only tells.\")) and ($f | contains(\"Filing again with the same `key` updates its open notice\")) and ($f | contains(\"`{\\\"help\\\": \\\"topics\\\"}`\")) and all(schema(\"inbox\").properties.help.enum[]; . as $k | $f | contains($k)) and all(schema(\"inbox\").properties.verb.enum[]; . as $k | $f | contains(\"`\" + $k + \"`\"))"
+    },
+    {
+      "name": "the plugin description says what it does and where questions go",
+      "expr": "plug(\"inbox\").description | contains(\"Files notices\") and contains(\"call the ask tool\")"
+    },
+    {
+      "name": "the skill says when to file a notice and that a decision is asked with ask",
+      "expr": "(.config.skills | map({skill_id, name})) == [{\"skill_id\": \"gents::inbox\", \"name\": \"gents::inbox\"}] and (.assets[\"skills/inbox/SKILL.md\"] | gsub(\"\\\\s+\"; \" \") | contains(\"When to file a notice\") and contains(\"call the `ask` tool\") and contains(\"Never file a question\"))"
+    },
+    {
+      "name": "the Inbox page is one Page document whose module and stylesheet are the shipped assets",
+      "expr": "(.config.pages | length) == 1 and (.config.pages[0] | .page_id == \"inbox\" and .display_name == \"Inbox\") and (.config.pages[0].module == .assets[\"ux/inbox/plugin.js\"]) and (.config.pages[0].css == .assets[\"ux/inbox/plugin.css\"]) and (.assets[\"pack_config.json\"] | fromjson | .pages[0] | .module == \"./ux/inbox/plugin.js\" and .css == \"./ux/inbox/plugin.css\") and (.assets[\"ux/inbox/plugin.js\"] | contains(\"id: 'inbox'\")) and (.manifest | has(\"ux\") | not)"
+    },
+    {
+      "name": "the page only reads notices: its one surface is a query of Notice, and it has no answer control",
+      "expr": "(.config.pages[0].data | if type == \"object\" then .surfaces else . end) as $data | ($data | map(.surface)) == [\"inbox-page\"] and $data[0].tools == [\"list_notices\"] and (surface(\"inbox-page\") | map([.kind, .collection, .tool_name])) == [[\"query\", \"Notice\", \"list_notices\"]] and (.assets[\"ux/inbox/plugin.js\"] | test(\"question_reply|answer|reply|ctx\\\\.send|\\\\.send\\\\(\") | not)"
+    },
+    {
+      "name": "the README says the pack is optional, questions go to ask, and anyone who can read the node can read notices",
+      "expr": "flat(\"README.md\") as $r | ($r | contains(\"optional\")) and ($r | contains(\"Questions are not its job\")) and ($r | contains(\"anyone who can read the node can read every notice\")) and ($r | contains(\"## Use it as a model tool\"))"
+    },
+    {
+      "name": "the notice, README, skill, tool instructions and help carry no em or en dash",
+      "expr": "[.assets | to_entries[] | select(.key | test(\"\\\\.md$\")) | .value] | length >= 7 and all(test(\"\\u2014|\\u2013\") | not)"
+    }
+  ]
+}
