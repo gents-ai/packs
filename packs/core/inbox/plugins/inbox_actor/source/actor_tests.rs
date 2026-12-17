@@ -23,6 +23,9 @@ fn matches(doc: &Map<String, Value>, filter: &Value) -> bool {
         if let Some(want) = test.get("_eq") {
             return value == want;
         }
+        if let Some(any) = test.get("_in").and_then(Value::as_array) {
+            return any.contains(value);
+        }
         if let Some(bound) = test.get("_lt").and_then(Value::as_str) {
             return value.as_str().is_some_and(|v| v < bound);
         }
@@ -106,9 +109,15 @@ impl Node {
     }
 
     fn mutate(&mut self, request: &Value) -> Value {
-        assert_eq!(request["action"], json!("update"), "{request}");
         let collection = request["collection"].as_str().unwrap();
         let id = request["doc_id"].as_str().unwrap();
+        if request["action"] == json!("delete") {
+            assert_eq!(request["fields"], json!({}), "{request}");
+            self.docs
+                .retain(|(c, d)| !(c == collection && d["_docID"] == json!(id)));
+            return json!({"ok": true, "data": {}});
+        }
+        assert_eq!(request["action"], json!("update"), "{request}");
         let doc = &mut self
             .docs
             .iter_mut()
@@ -210,7 +219,7 @@ fn the_actor_works_once_when_it_starts_and_stops_on_shutdown() {
 fn a_failed_sweep_is_retried_on_the_next_tick() {
     let mut node = Node::default();
     node.notice("past", "open", Some("2026-12-17T11:00:00Z"));
-    node.failing_queries = 3;
+    node.failing_queries = 4;
     node.events.push_back((tick(NOW), vec![]));
     node.events.push_back((tick(NOW + 60_000), vec![]));
     run(&mut node, NOW).unwrap();
@@ -356,4 +365,71 @@ fn other_events_are_ignored() {
     ));
     run(&mut node, NOW).unwrap();
     assert_eq!(node.notice_state("past"), (json!("open"), Value::Null));
+}
+
+#[test]
+fn closed_notices_and_settled_actions_are_deleted_thirty_days_on_and_the_rest_kept() {
+    let mut node = Node::default();
+    let old = "2026-11-16T12:00:00Z";
+    let recent = "2026-11-18T12:00:00Z";
+    for (id, status, updated_at) in [
+        ("old-dismissed", "dismissed", old),
+        ("old-expired", "expired", old),
+        ("new-dismissed", "dismissed", recent),
+        ("old-acknowledged", "acknowledged", old),
+        ("old-open", "open", old),
+    ] {
+        node.add(
+            "Notice",
+            json!({"_docID": format!("doc-{id}"), "notice_id": id, "status": status, "updated_at": updated_at}),
+        );
+    }
+    for (id, status, applied_at) in [
+        ("old-applied", "applied", Some(old)),
+        ("old-refused", "refused", Some(old)),
+        ("new-applied", "applied", Some(recent)),
+        ("waiting", "pending", None),
+    ] {
+        node.add(
+            "NoticeAction",
+            json!({"_docID": format!("doc-{id}"), "action_id": id, "notice_id": "elsewhere", "action": "dismiss", "status": status, "applied_at": applied_at}),
+        );
+    }
+    node.failing_queries = 2;
+    node.events.push_back((tick(NOW), vec![]));
+    run(&mut node, NOW).unwrap();
+    let mut kept: Vec<String> = node
+        .docs
+        .iter()
+        .map(|(c, d)| {
+            format!(
+                "{c} {}",
+                d.get("notice_id")
+                    .filter(|_| c == "Notice")
+                    .or(d.get("action_id"))
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+            )
+        })
+        .collect();
+    kept.sort();
+    assert_eq!(
+        kept,
+        vec![
+            "Notice new-dismissed",
+            "Notice old-acknowledged",
+            "Notice old-open",
+            "NoticeAction new-applied",
+            "NoticeAction waiting",
+        ]
+    );
+    assert!(node.requests.contains(&json!({
+        "op": "doc_query", "collection": "Notice", "fields": ["_docID"],
+        "filter": {"status": {"_in": ["dismissed", "expired"]}, "updated_at": {"_lt": "2026-11-17T12:00:00Z"}}, "limit": 256
+    })));
+    assert!(node.requests.contains(&json!({
+        "op": "doc_query", "collection": "NoticeAction", "fields": ["_docID"],
+        "filter": {"status": {"_in": ["applied", "refused"]}, "applied_at": {"_lt": "2026-11-17T12:00:00Z"}}, "limit": 256
+    })));
 }

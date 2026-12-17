@@ -1,7 +1,7 @@
 //! The actor's loop over the host's events.
 use serde_json::{Value, json};
 
-use crate::{actions, expiry};
+use crate::{actions, expiry, prune};
 
 /// One `host_call`: a request object in, the host's answer out.
 pub trait Host {
@@ -21,13 +21,15 @@ pub fn failure(answer: &Value) -> Option<String> {
 }
 
 /// Works once at `started_ms`, then on every event until the host shuts the
-/// actor down: a tick expires notices and applies pending actions, a change
-/// to `NoticeAction` applies them at once. Work that fails is said on stderr
+/// actor down: a tick expires notices, applies pending actions and prunes
+/// what closed more than `prune::KEEP_DAYS` ago; a change to `NoticeAction`
+/// applies the actions at once. Work that fails is said on stderr
 /// and retried on the next event; only an event the host cannot deliver
 /// ends the actor, which the node's supervisor then restarts.
 pub fn run(host: &mut impl Host, started_ms: u64) -> Result<(), String> {
     report(expiry::sweep(host, started_ms));
     report(actions::apply(host, started_ms));
+    report(prune::prune(host, started_ms));
     loop {
         let answer = host.call(&json!({"op": "next_event"}));
         if let Some(reason) = failure(&answer) {
@@ -40,6 +42,7 @@ pub fn run(host: &mut impl Host, started_ms: u64) -> Result<(), String> {
                 if let Some(now_ms) = event["now_ms"].as_u64() {
                     report(expiry::sweep(host, now_ms));
                     report(actions::apply(host, now_ms));
+                    report(prune::prune(host, now_ms));
                 }
             }
             Some("collection_changed") if event["collection"] == "NoticeAction" => {

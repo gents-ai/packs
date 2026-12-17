@@ -5,6 +5,8 @@ What happens to a notice
 - dismissed: a person on the Inbox page, or the Agent that filed it, cleared it.
 - expired: nobody cleared it before expires_at; the pack marks it within a minute of that time.
 
+A dismissed or expired notice is deleted 30 days after it closed; list and get no longer find it.
+
 An Agent may change only the notices it filed:
 - {"verb": "update", "notice_id": "...", "title"?, "summary"?, "payload"?, "kind"?, "expires_in_minutes"?}
   edits an open notice. A notice that is no longer open is refused; file again instead.
