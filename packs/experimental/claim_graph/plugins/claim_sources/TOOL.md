@@ -73,7 +73,7 @@ claim from within one line of `text`, exactly.
 
 ## Testing
 
-`gents pack test` runs `tests/*.json` with the manifest's grants in force,
+`gents config pack test` runs `tests/*.json` with the manifest's grants in force,
 so a case that reaches a fetch gets a real `http_calls` round against the
 live network. Those cases therefore hold only inputs refused before any
 fetch (bad scheme, credentials, length, port, localhost and internal

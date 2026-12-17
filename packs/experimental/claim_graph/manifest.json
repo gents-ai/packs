@@ -52,28 +52,27 @@
   "description": "Append-only claim graphs (Claim, Edge, Entity, Perspective), one or more per node, each with its own vocabulary profile, admitted only through a mechanical gate plugin that checks every sourced quote against a fetched Source or a narrative file; a researcher agent that fetches sources and files claims for a topic, a reviewer that challenges and reviews them, derived status, dispute and reputation views, JSONL export, and a subject-matter expert agent that answers with claim ids.",
   "inference_slots": [
     {
-      "name": "sme",
       "agents": [
         "claim-sme"
       ],
-      "description": "Answers questions from the claim graph with a claim id on every statement and files the questions it cannot answer. Any capable profile."
+      "description": "Answers questions from the claim graph with a claim id on every statement and files the questions it cannot answer. Any capable profile.",
+      "name": "sme"
     },
     {
-      "name": "researcher",
       "agents": [
         "claim-researcher"
       ],
-      "description": "Researches a ResearchRequest's topic: fetches sources, files claims with verbatim quotes through the gate, fixes refused batches and closes the request with a ResearchReceipt. A model that follows JSON tool schemas reliably."
+      "description": "Researches a ResearchRequest's topic: fetches sources, files claims with verbatim quotes through the gate, fixes refused batches and closes the request with a ResearchReceipt. A model that follows JSON tool schemas reliably.",
+      "name": "researcher"
     },
     {
-      "name": "reviewer",
       "agents": [
         "claim-reviewer"
       ],
-      "description": "Reviews a finished research request's claims against their sources and files reviews, challenges and questions. Any capable profile."
+      "description": "Reviews a finished research request's claims against their sources and files reviews, challenges and questions. Any capable profile.",
+      "name": "reviewer"
     }
   ],
-  "kind": "documents",
   "manifest_version": 1,
   "name": "claim_graph",
   "namespace": "gents",
@@ -206,6 +205,11 @@
             "description": "The graph to export.",
             "type": "string"
           },
+          "include_source_text": {
+            "default": false,
+            "description": "Also write each stored source's text into sources/sources.jsonl; without it only the metadata is written.",
+            "type": "boolean"
+          },
           "out_dir": {
             "description": "The folder to write the JSONL tree into, inside an allowed folder.",
             "type": "string"
@@ -220,11 +224,6 @@
               "type": "string"
             },
             "type": "array"
-          },
-          "include_source_text": {
-            "type": "boolean",
-            "default": false,
-            "description": "Also write each stored source's text into sources/sources.jsonl; without it only the metadata is written."
           }
         },
         "required": [
@@ -314,58 +313,7 @@
       "source": "plugins/claim_views"
     },
     {
-      "name": "claim_sources",
       "artifact": "plugins/claim_sources.afb",
-      "source": "plugins/claim_sources",
-      "language": "rust",
-      "description": "Fetches one http or https URL for a SourceRequest through host-mediated HTTP and writes it as a Source row: plain text, title, content hash and status, or status failed with the reason.",
-      "instructions": "plugins/claim_sources/TOOL.md",
-      "input_schema": {
-        "type": "object",
-        "required": [
-          "request_id",
-          "graph_id",
-          "url"
-        ],
-        "properties": {
-          "request_id": {
-            "type": "string",
-            "description": "The SourceRequest correlation key; the Source row carries it."
-          },
-          "graph_id": {
-            "type": "string",
-            "description": "The graph the source belongs to."
-          },
-          "url": {
-            "type": "string",
-            "description": "The http or https URL to fetch, at most 2048 characters, without credentials or a private-range literal IP."
-          },
-          "confidential": {
-            "type": "boolean",
-            "default": false,
-            "description": "Marks the stored source as confidential; copied onto the Source row."
-          },
-          "note": {
-            "type": "string",
-            "description": "Why the source was requested; copied onto the Source row."
-          }
-        }
-      },
-      "limits": {
-        "memory_mib": 128,
-        "wall_clock_secs": 60,
-        "max_output_mib": 4
-      },
-      "manifold": {
-        "net": {
-          "OutboundHttp": null
-        },
-        "fs": "None",
-        "env": "None",
-        "child_process": false,
-        "crypto": false,
-        "http_timeout_ms": 8000
-      },
       "data": {
         "collections": [
           "Source"
@@ -373,7 +321,58 @@
         "ops": [
           "query"
         ]
-      }
+      },
+      "description": "Fetches one http or https URL for a SourceRequest through host-mediated HTTP and writes it as a Source row: plain text, title, content hash and status, or status failed with the reason.",
+      "input_schema": {
+        "properties": {
+          "confidential": {
+            "default": false,
+            "description": "Marks the stored source as confidential; copied onto the Source row.",
+            "type": "boolean"
+          },
+          "graph_id": {
+            "description": "The graph the source belongs to.",
+            "type": "string"
+          },
+          "note": {
+            "description": "Why the source was requested; copied onto the Source row.",
+            "type": "string"
+          },
+          "request_id": {
+            "description": "The SourceRequest correlation key; the Source row carries it.",
+            "type": "string"
+          },
+          "url": {
+            "description": "The http or https URL to fetch, at most 2048 characters, without credentials or a private-range literal IP.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "graph_id",
+          "url"
+        ],
+        "type": "object"
+      },
+      "instructions": "plugins/claim_sources/TOOL.md",
+      "language": "rust",
+      "limits": {
+        "max_output_mib": 4,
+        "memory_mib": 128,
+        "wall_clock_secs": 60
+      },
+      "manifold": {
+        "child_process": false,
+        "crypto": false,
+        "env": "None",
+        "fs": "None",
+        "http_timeout_ms": 8000,
+        "net": {
+          "OutboundHttp": null
+        }
+      },
+      "name": "claim_sources",
+      "source": "plugins/claim_sources"
     }
   ],
   "schemas": [

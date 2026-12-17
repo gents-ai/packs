@@ -272,7 +272,7 @@ fn every_plugin_case_matches_this_build() {
     assert_eq!(replay("tests"), 9);
 }
 
-/// Canned host rounds (http and data results). `gents pack test` serves real
+/// Canned host rounds (http and data results). `gents config pack test` serves real
 /// http_calls under the manifest's grant, so these live here, not in `tests/`.
 #[test]
 fn every_canned_round_matches_this_build() {

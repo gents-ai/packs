@@ -74,5 +74,5 @@ ISO-8601). The profile and source counts have no receipt field; `files_json` lis
 means all), `dry_run`, `include_source_text` and the host fields, and ignores other fields. Every
 failure, including a missing `out_dir` without `dry_run`, is a receipt with
 `ok: false`, never a non-zero exit. `out_dir` must be a folder the callback is
-allowed to write; a read-only bind (`gents plugin run --bind-dir`) fails the
+allowed to write; a read-only bind (`gents config pack plugin run --bind-dir`) fails the
 write into a receipt, so use `dry_run` there.

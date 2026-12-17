@@ -37,15 +37,15 @@ ResearchReceipt (created) --research-receipt--> claim-review-task (claim-reviewe
 ## Installation
 
 ```sh
-gents pack install ./packs/gents/claim_graph --home <home> --grant-authority \
+gents config pack install ./packs/experimental/claim_graph --home <home> --grant-authority \
   --inference-slot sme=<profile> --inference-slot researcher=<profile> --inference-slot reviewer=<profile>
-gents pack install gents/claim_graph --home <home> --grant-authority ...   # once published
+gents config pack install gents/claim_graph --home <home> --grant-authority ...   # once published
 ```
 
 `--grant-authority` allows `claim_sources` its outbound HTTP (below); without the grant every `Source` comes
 back `failed` with the reason, and the rest of the pack works unchanged.
 
-Building from a source checkout compiles the four plugins to `wasm32-wasip1` (`gents pack build`), so it
+Building from a source checkout compiles the four plugins to `wasm32-wasip1` (`gents config pack build`), so it
 needs a Rust toolchain with `rustup target add wasm32-wasip1`; a pack fetched pre-built skips the build.
 
 ## Bindings and prerequisites
@@ -56,10 +56,10 @@ needs a Rust toolchain with `rustup target add wasm32-wasip1`; a pack fetched pr
 - Outbound HTTPS for `claim_sources` (Authority, below). The research flow needs no folder: agent batches are
   quote-checked against stored sources, and the tool ceiling can stay `readonly`.
 - An allowed folder for the gate's file and quote checks: `source_root` must be an absolute path inside a
-  folder added with `gents plugin dirs add <folder> --home <home>`. A callback has nobody to ask, so a
+  folder added with `gents config pack plugin dirs add <folder> --home <home>`. A callback has nobody to ask, so a
   `source_root` outside the allowed folders fails the call. For a research graph that lives at
   `<root>/graph/`, the source root is `<root>`.
-- A writable allowed folder for export and for view files: `gents plugin dirs add <out> --home <home> --access
+- A writable allowed folder for export and for view files: `gents config pack plugin dirs add <out> --home <home> --access
   read_write`.
 - A graph exists once a batch carrying its profile passed the gate. The SME's question recipe needs the
   profile's `question_entity` and its `default_asker` perspective to exist in the graph; importing a research
@@ -354,11 +354,11 @@ graph's profile versions as `claim_graph.json` (a JSON array), and returns the c
 unless `include_source_text` is true. See `plugins/claim_export/TOOL.md`.
 
 An operator exports without a model by creating an `ExportRequest`; the `claim-export` callback runs the plugin
-and writes one `ExportReceipt`. `gents plugin run --bind-dir` binds its folder read-only, so it cannot write the
+and writes one `ExportReceipt`. `gents config pack plugin run --bind-dir` binds its folder read-only, so it cannot write the
 export; the callback is bound read-write through the allowed folder instead:
 
 ```sh
-gents plugin dirs add /path/to/out --home <home> --access read_write
+gents config pack plugin dirs add /path/to/out --home <home> --access read_write
 gents document create ExportRequest --home <home> --graphql http://127.0.0.1:8080/api/v0/graphql \
   --json '{"request_id": "export-20261029-1", "graph_id": "government-attestation", "out_dir": "/path/to/out"}'
 gents query find --home <home> --graphql http://127.0.0.1:8080/api/v0/graphql --collection ExportReceipt \
@@ -388,10 +388,10 @@ gents query find --home <home> --graphql http://127.0.0.1:8080/api/v0/graphql --
 `tools/import_jsonl.sh` is operator tooling, not a plugin. Against a running server:
 
 ```sh
-gents plugin dirs add /path/to/research --home <home>
-gents server --home <home> --http-port 8080 --p2p-transport none &
-packs/gents/claim_graph/tools/import_jsonl.sh --graph-id government-attestation \
-  --profile packs/gents/claim_graph/profiles/research.json --source-root \
+gents config pack plugin dirs add /path/to/research --home <home>
+gents runtime server --home <home> --http-port 8080 --p2p-transport none &
+packs/experimental/claim_graph/tools/import_jsonl.sh --graph-id government-attestation \
+  --profile packs/experimental/claim_graph/profiles/research.json --source-root \
   /path/to/research/graph <home> http://127.0.0.1:8080/api/v0/graphql
 ```
 
@@ -438,8 +438,8 @@ pack, with no re-init and no re-import.
 ## Validation
 
 ```sh
-gents pack check packs/gents/claim_graph
-scripts/test-pack.sh packs/gents/claim_graph
+gents config pack check packs/experimental/claim_graph
+scripts/test-pack.sh packs/experimental/claim_graph
 ```
 
 The suite builds the pack, runs every plugin case (`plugins/*/tests/*.json`) and each plugin's `cargo test`,

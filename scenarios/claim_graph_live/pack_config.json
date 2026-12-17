@@ -1,17 +1,24 @@
 {
-  "node": {},
+  "agents": [
+    {
+      "agent_slot": "claim-live-expert",
+      "context_id": "claim-sme-context",
+      "display_name": "Claim graph live expert",
+      "inference_profile_id": "gents:inference-slot:expert"
+    }
+  ],
   "event_sources": [
     {
+      "correlation_field": "request_id",
       "display_name": "claim-graph-live",
       "event_kind": "created",
       "event_source_id": "claim-graph-live",
-      "source_collection": "ResearchReceipt",
-      "correlation_field": "request_id"
+      "source_collection": "ResearchReceipt"
     }
   ],
   "tasks": [
     {
-      "agent_id": "claim-sme",
+      "agent_did": "gents:agent-slot:claim-live-expert",
       "display_name": "claim-graph-live-task",
       "prompt_template": "./tasks/live_task/prompt.md",
       "task_id": "claim-graph-live-task"

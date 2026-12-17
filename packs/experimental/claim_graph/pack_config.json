@@ -1,19 +1,19 @@
 {
   "agents": [
     {
-      "agent_id": "claim-sme",
+      "agent_slot": "claim-sme",
       "context_id": "claim-sme-context",
       "display_name": "Claim graph expert",
       "inference_profile_id": "gents:inference-slot:sme"
     },
     {
-      "agent_id": "claim-researcher",
+      "agent_slot": "claim-researcher",
       "context_id": "claim-researcher-context",
       "display_name": "Claim graph researcher",
       "inference_profile_id": "gents:inference-slot:researcher"
     },
     {
-      "agent_id": "claim-reviewer",
+      "agent_slot": "claim-reviewer",
       "context_id": "claim-reviewer-context",
       "display_name": "Claim graph reviewer",
       "inference_profile_id": "gents:inference-slot:reviewer"
@@ -21,6 +21,7 @@
   ],
   "callback_bindings": [
     {
+      "agent_did": "gents:agent-slot:claim-researcher",
       "binding_id": "claim-gate",
       "callback_id": "claim-gate",
       "event_source_id": "claim-batch",
@@ -42,6 +43,7 @@
       ]
     },
     {
+      "agent_did": "gents:agent-slot:claim-sme",
       "binding_id": "claim-export",
       "callback_id": "claim-export",
       "event_source_id": "export-request",
@@ -55,6 +57,7 @@
       ]
     },
     {
+      "agent_did": "gents:agent-slot:claim-sme",
       "binding_id": "claim-views",
       "callback_id": "claim-views",
       "event_source_id": "view-request",
@@ -67,6 +70,7 @@
       ]
     },
     {
+      "agent_did": "gents:agent-slot:claim-researcher",
       "binding_id": "claim-sources",
       "callback_id": "claim-sources",
       "event_source_id": "source-request",
@@ -182,7 +186,6 @@
         "correlation_field": "request_id",
         "digest": "",
         "kind": "plugin",
-        "plugin": "claim_sources",
         "outputs": [
           {
             "cardinality": "one",
@@ -192,7 +195,8 @@
             "required": true,
             "schema": "Source/v1"
           }
-        ]
+        ],
+        "plugin": "claim_sources"
       }
     }
   ],
@@ -284,7 +288,6 @@
           "tool_name": "request_view"
         },
         {
-          "tool_name": "start_research",
           "collection": "ResearchRequest",
           "description": "Ask the researcher to research a topic into a graph: one ResearchRequest; the researcher answers with a ResearchReceipt for request_id, and the reviewer then reviews its claims.",
           "fields": [
@@ -306,17 +309,16 @@
             {
               "name": "note"
             }
-          ]
+          ],
+          "tool_name": "start_research"
         }
       ],
       "surface_id": "claim-graph-writes"
     },
     {
-      "surface_id": "claim-researcher-writes",
       "display_name": "Claim graph researcher writes",
       "entries": [
         {
-          "tool_name": "start_graph",
           "collection": "ClaimBatch",
           "description": "Start the research graph: one ClaimBatch carrying the profile, the perspectives and the first entities (claims and edges optional). The gate answers with a GateReceipt for batch_id.",
           "fields": [
@@ -353,10 +355,10 @@
             {
               "name": "note"
             }
-          ]
+          ],
+          "tool_name": "start_graph"
         },
         {
-          "tool_name": "file_batch",
           "collection": "ClaimBatch",
           "description": "File claims (JSONL text) with their edges and any new entities as one ClaimBatch. The gate admits the whole batch or writes a failing GateReceipt for batch_id.",
           "fields": [
@@ -391,10 +393,10 @@
             {
               "name": "note"
             }
-          ]
+          ],
+          "tool_name": "file_batch"
         },
         {
-          "tool_name": "fetch_source",
           "collection": "SourceRequest",
           "description": "Ask the node to fetch one https URL. The claim-sources callback writes one Source row with the same request_id: status ok with its text, or status failed with the error.",
           "fields": [
@@ -416,10 +418,10 @@
             {
               "name": "note"
             }
-          ]
+          ],
+          "tool_name": "fetch_source"
         },
         {
-          "tool_name": "finish_research",
           "collection": "ResearchReceipt",
           "description": "Close the research request with its counts and a summary. Call it once, last.",
           "fields": [
@@ -465,16 +467,16 @@
             {
               "name": "finished_at"
             }
-          ]
+          ],
+          "tool_name": "finish_research"
         }
-      ]
+      ],
+      "surface_id": "claim-researcher-writes"
     },
     {
-      "surface_id": "claim-reviewer-writes",
       "display_name": "Claim graph reviewer writes",
       "entries": [
         {
-          "tool_name": "file_batch",
           "collection": "ClaimBatch",
           "description": "File review, challenge and question claims (JSONL text) with their edges as one ClaimBatch. The gate admits the whole batch or writes a failing GateReceipt for batch_id.",
           "fields": [
@@ -506,10 +508,10 @@
             {
               "name": "note"
             }
-          ]
+          ],
+          "tool_name": "file_batch"
         },
         {
-          "tool_name": "request_view",
           "collection": "ViewRequest",
           "description": "Ask for a derived view (status, disputes or reputation) of the graph. The claim-views callback answers with a ViewReceipt for request_id whose markdown holds it.",
           "fields": [
@@ -531,9 +533,11 @@
             {
               "name": "note"
             }
-          ]
+          ],
+          "tool_name": "request_view"
         }
-      ]
+      ],
+      "surface_id": "claim-reviewer-writes"
     }
   ],
   "event_sources": [
@@ -580,7 +584,20 @@
       "source_collection": "ResearchReceipt"
     }
   ],
-  "node": {},
+  "tasks": [
+    {
+      "agent_did": "gents:agent-slot:claim-researcher",
+      "display_name": "claim-research-task",
+      "prompt_template": "./tasks/claim_research_task/prompt.md",
+      "task_id": "claim-research-task"
+    },
+    {
+      "agent_did": "gents:agent-slot:claim-reviewer",
+      "display_name": "claim-review-task",
+      "prompt_template": "./tasks/claim_review_task/prompt.md",
+      "task_id": "claim-review-task"
+    }
+  ],
   "tools": [
     {
       "datastore": {
@@ -612,13 +629,13 @@
       "tools_id": "claim-sme-tools"
     },
     {
-      "tools_id": "claim-researcher-tools",
-      "display_name": "Claim graph researcher tools",
       "built_ins": {
         "enable_context_budget": false
       },
       "datastore": {
-        "enable_defra_query": true,
+        "datastore_tool_surface_ids": [
+          "claim-researcher-writes"
+        ],
         "defra_query_collections": [
           "ClaimGraph",
           "Claim",
@@ -629,19 +646,19 @@
           "Source",
           "ResearchRequest"
         ],
-        "datastore_tool_surface_ids": [
-          "claim-researcher-writes"
-        ]
-      }
+        "enable_defra_query": true
+      },
+      "display_name": "Claim graph researcher tools",
+      "tools_id": "claim-researcher-tools"
     },
     {
-      "tools_id": "claim-reviewer-tools",
-      "display_name": "Claim graph reviewer tools",
       "built_ins": {
         "enable_context_budget": false
       },
       "datastore": {
-        "enable_defra_query": true,
+        "datastore_tool_surface_ids": [
+          "claim-reviewer-writes"
+        ],
         "defra_query_collections": [
           "ClaimGraph",
           "Claim",
@@ -653,46 +670,32 @@
           "ResearchReceipt",
           "ViewReceipt"
         ],
-        "datastore_tool_surface_ids": [
-          "claim-reviewer-writes"
-        ]
-      }
-    }
-  ],
-  "tasks": [
-    {
-      "task_id": "claim-research-task",
-      "agent_id": "claim-researcher",
-      "display_name": "claim-research-task",
-      "prompt_template": "./tasks/claim_research_task/prompt.md"
-    },
-    {
-      "task_id": "claim-review-task",
-      "agent_id": "claim-reviewer",
-      "display_name": "claim-review-task",
-      "prompt_template": "./tasks/claim_review_task/prompt.md"
+        "enable_defra_query": true
+      },
+      "display_name": "Claim graph reviewer tools",
+      "tools_id": "claim-reviewer-tools"
     }
   ],
   "triggers": [
     {
-      "trigger_id": "research-request",
-      "display_name": "research-request",
       "concurrency": "serial",
+      "display_name": "research-request",
       "source": {
-        "kind": "event",
-        "event_source_id": "research-request"
+        "event_source_id": "research-request",
+        "kind": "event"
       },
-      "task_id": "claim-research-task"
+      "task_id": "claim-research-task",
+      "trigger_id": "research-request"
     },
     {
-      "trigger_id": "research-receipt",
-      "display_name": "research-receipt",
       "concurrency": "serial",
+      "display_name": "research-receipt",
       "source": {
-        "kind": "event",
-        "event_source_id": "research-receipt"
+        "event_source_id": "research-receipt",
+        "kind": "event"
       },
-      "task_id": "claim-review-task"
+      "task_id": "claim-review-task",
+      "trigger_id": "research-receipt"
     }
   ]
 }

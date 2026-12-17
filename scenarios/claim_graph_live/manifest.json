@@ -14,8 +14,15 @@
     "claim_graph"
   ],
   "description": "Live model run of the claim_graph pack: a ResearchRequest names a topic, the researcher fetches sources and files gated claims, and the expert answers from the new graph.",
-  "inference_slots": [],
-  "kind": "documents",
+  "inference_slots": [
+    {
+      "agents": [
+        "claim-live-expert"
+      ],
+      "description": "Answers from the graph the researcher built, as the claim_graph expert does.",
+      "name": "expert"
+    }
+  ],
   "manifest_version": 1,
   "name": "claim_graph_live",
   "namespace": "gents",

@@ -36,7 +36,7 @@ batch must carry a profile; a later batch may carry one to admit a new
 version, or omit it to be checked against the latest stored version.
 
 `source_root` is the narrative source root inside a folder the operator
-allowed (`gents plugin dirs add`). The host binds it read-only. With it, the
+allowed (`gents config pack plugin dirs add`). The host binds it read-only. With it, the
 gate checks that each claim's `from` file (before `#`) and every non-null
 `sources[].doc` exist under it, and that each quote occurs verbatim in its
 `from` file. Without it those checks are skipped.

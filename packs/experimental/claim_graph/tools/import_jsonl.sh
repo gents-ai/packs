@@ -12,7 +12,7 @@
 #                        next version; a graph's first import needs one
 #   --source-root[=DIR]  check files and quotes against DIR (default: the parent of
 #                        <graph-dir>); DIR must be inside a folder allowed with
-#                        `gents plugin dirs add`. Without it those checks are skipped.
+#                        `gents config pack plugin dirs add`. Without it those checks are skipped.
 #   --date YYYYMMDD      the date part of every batch_id (default: today, UTC)
 #   --suffix S           appended to every batch_id, to import again under new ids
 #   --chunk-bytes N      the most JSON-encoded bytes of lines one batch carries
@@ -66,6 +66,9 @@ done
 ((${#args[@]} == 3)) || usage
 graph="$(cd "${args[0]}" && pwd)" home="${args[1]}" url="${args[2]}"
 gents="${GENTS:-gents}"
+# `document create` takes the collection's SDL, which ships with the pack.
+schema="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/schemas/claim_batch.graphql"
+[[ -f "$schema" ]] || { echo "missing $schema" >&2; exit 2; }
 [[ -d "$graph/claims" ]] || { echo "$graph has no claims/ directory" >&2; exit 2; }
 case "$use_source_root" in
   parent) source_root="$(dirname "$graph")" ;;
@@ -175,7 +178,7 @@ fi
 family() {
   local collection="$1" base="$2"
   shift 2
-  "$gents" query find --home "$home" --graphql "$url" --collection "$collection" --limit 1000 \
+  "$gents" utils data query find --home "$home" --graphql "$url" --collection "$collection" --limit 1000 \
     --filter "$(jq -cn --arg b "$base" '{_or: [{batch_id: {_eq: $b}}, {batch_id: {_like: ($b + "-r%")}}]}')" \
     --field batch_id "$@" 2>/dev/null \
     | jq -c --arg b "$base" '[.results[]? | select(.batch_id | test("^" + ($b | gsub("(?<c>[.^$*+?()\\[\\]{}|\\\\])"; "\\\(.c)")) + "(-r[0-9]+)?$"))]
@@ -226,7 +229,7 @@ while read -r batch; do
     fi
     fields="$(jq -c --arg id "$id" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       '. + {batch_id: $id, submitted_at: $at}' <<<"$batch")"
-    "$gents" document create ClaimBatch --home "$home" --graphql "$url" --json "$fields" >/dev/null
+    "$gents" utils data document create ClaimBatch --home "$home" --graphql "$url" --schema "$schema" --json "$fields" >/dev/null
     got="$(await_receipt "$id" "$base")"
     if [[ "$(jq -r .verdict <<<"$got")" != pass ]]; then
       echo "[$n/$total] $id failed the gate:" >&2
