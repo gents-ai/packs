@@ -171,11 +171,12 @@
         ],
         "ops": [
           "query",
-          "update"
+          "update",
+          "delete"
         ],
         "stamped": {}
       },
-      "description": "Background actor of the inbox pack: once a minute it marks open notices whose expiry has passed as expired, and it applies the acknowledge and dismiss actions people create on the Inbox page. It is not a tool.",
+      "description": "Background actor of the inbox pack: once a minute it marks open notices whose expiry has passed as expired, applies the acknowledge and dismiss actions people create on the Inbox page, and deletes notices and actions closed more than 30 days ago. It is not a tool.",
       "host_imports": [
         "host_call"
       ],

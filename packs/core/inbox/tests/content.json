@@ -30,8 +30,8 @@
       "expr": "schema(\"inbox\") as $s | $s.additionalProperties == false and $s.required == null and $s.properties.verb.enum == [\"file\", \"list\", \"get\", \"update\", \"dismiss\", \"delete\"] and $s.properties.help.enum == [\"topics\", \"filing\", \"reading\", \"lifecycle\"] and $s.properties.status.enum == [\"open\", \"acknowledged\", \"dismissed\", \"expired\", \"all\"] and plug(\"inbox\").instructions == \"plugins/inbox/TOOL.md\" and (plug(\"inbox\") | has(\"host_imports\") | not) and (plug(\"inbox\") | has(\"actor\") | not)"
     },
     {
-      "name": "the actor wakes on a timer and on a new action, imports only host_call, and reads and updates only Notice and NoticeAction, stamping nothing",
-      "expr": "plug(\"inbox_actor\") as $p | $p.actor == {\"tick_ms\": 60000, \"watch_collections\": [\"NoticeAction\"]} and $p.host_imports == [\"host_call\"] and $p.data == {\"collections\": [\"Notice\", \"NoticeAction\"], \"ops\": [\"query\", \"update\"], \"stamped\": {}} and $p.input_schema == {\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}"
+      "name": "the actor wakes on a timer and on a new action, imports only host_call, and reads, updates and deletes only Notice and NoticeAction, stamping nothing",
+      "expr": "plug(\"inbox_actor\") as $p | $p.actor == {\"tick_ms\": 60000, \"watch_collections\": [\"NoticeAction\"]} and $p.host_imports == [\"host_call\"] and $p.data == {\"collections\": [\"Notice\", \"NoticeAction\"], \"ops\": [\"query\", \"update\", \"delete\"], \"stamped\": {}} and $p.input_schema == {\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}"
     },
     {
       "name": "every plugin declares bounded limits within the host ceilings",
@@ -59,7 +59,7 @@
     },
     {
       "name": "the README says the pack is optional, questions go to ask, and anyone who can read the node can read, acknowledge and dismiss every notice",
-      "expr": "flat(\"README.md\") as $r | ($r | contains(\"optional\")) and ($r | contains(\"Questions are not its job\")) and ($r | contains(\"anyone who can read the node can read every notice\")) and ($r | contains(\"anyone who can read the node can also acknowledge or dismiss any notice\")) and ($r | contains(\"## Use it as a model tool\"))"
+      "expr": "flat(\"README.md\") as $r | ($r | contains(\"optional\")) and ($r | contains(\"Questions are not its job\")) and ($r | contains(\"anyone who can read the node can read every notice\")) and ($r | contains(\"anyone who can read the node can also acknowledge or dismiss any notice\")) and ($r | contains(\"a courtesy of the tool, not access control\")) and ($r | contains(\"deleted 30 days after\")) and ($r | contains(\"## Use it as a model tool\"))"
     },
     {
       "name": "the notice, README, skill, tool instructions and help carry no em or en dash",

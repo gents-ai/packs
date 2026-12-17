@@ -1,7 +1,8 @@
 //! inbox_actor: the inbox pack's background actor. It runs for as long as the
 //! node supervises it, asks the host for its next event over `host_call`,
-//! marks open notices whose expiry has passed as expired, and applies the
-//! acknowledge and dismiss actions people create on the Inbox page.
+//! marks open notices whose expiry has passed as expired, applies the
+//! acknowledge and dismiss actions people create on the Inbox page, and
+//! deletes notices and actions that closed more than 30 days ago.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 mod actions;
@@ -9,6 +10,7 @@ mod actor;
 #[cfg(test)]
 mod actor_tests;
 mod expiry;
+mod prune;
 mod time;
 
 #[cfg(target_arch = "wasm32")]

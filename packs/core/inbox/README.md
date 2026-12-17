@@ -59,7 +59,10 @@ read on demand with `{"help": "<topic>"}`.
 | `delete` | `notice_id` | the deleted `notice_id` |
 
 A refusal is `{"ok": false, "refusal": {"code": "...", "message": "..."}}` with one sentence that says
-what to change. A notice id is `<key>#<n>`: the n-th notice filed under that key on the node.
+what to change. A notice id is `<key>#<n>`: the n-th notice filed under that key on the node. A filing
+numbers the next one from the key's eight newest notices, so the cost stays the same however long the
+key's history grows. Once every notice under a key has been pruned (see Lifecycle), numbering starts
+again at 1.
 
 ## Authority
 
@@ -67,13 +70,17 @@ The `inbox` plugin has no folder, network or environment access. Its `data` gran
 update and delete `Notice` documents and nothing else, as the Agent that calls it. The host stamps three
 fields on every write: `agent_did` (the calling Agent), `session_id` and `request_id` (the session and
 request the call came from), so a notice always says who last filed or changed it and from where; the model
-cannot set them. An Agent may update, dismiss or delete only notices whose `agent_did` is its own.
+cannot set them. The tool lets an Agent update, dismiss or delete only notices whose `agent_did` is its
+own. That rule is a courtesy of the tool, not access control: `Notice` is bound to no policy, so an Agent
+with any datastore write surface on the node, or a person, can create a `NoticeAction` or change a
+`Notice` directly.
 
-The `inbox_actor` actor does two things and writes nothing else. It queries open notices whose
+The `inbox_actor` actor does three things and writes nothing else. It queries open notices whose
 `expires_at` has passed and sets their `status` to `expired` and `updated_at`. And it reads each `pending`
 `NoticeAction`, moves the notice it names forward (acknowledge: `open` to `acknowledged`; dismiss: `open`
 or `acknowledged` to `dismissed`; anything else is left as it is), and marks the action `applied`, or
-`refused` with a `reason` when the action is unknown or the notice is not on the node. It runs as the
+`refused` with a `reason` when the action is unknown or the notice is not on the node. And it deletes
+dismissed and expired notices and applied and refused actions 30 days after they closed. It runs as the
 node's own identity, imports only `host_call`, wakes every 60 seconds and as soon as a `NoticeAction`
 changes.
 
@@ -88,7 +95,9 @@ notice to one person today.
 
 `NoticeAction` is bound to no policy either: anyone who can read the node can also acknowledge or dismiss
 any notice, not only the ones about them, and the actor applies it. Who asked is the action document's
-signer; the action carries no field naming them, because a page cannot have the host fill one in. An
+signer; the action carries no field naming them, because a page cannot have the host fill one in, and
+neither a person nor the tool can read that signature back, so there is no readable record of who
+dismissed a notice. An
 Agent's own `dismiss` verb is narrower: it changes only the notices that Agent filed.
 
 ## The Inbox page
@@ -112,6 +121,11 @@ count on a pack page's navigation entry, so the counts are on the page itself.
 clears it; `expired` when nobody cleared it before `expires_at`. A notice only moves forward: an action on
 a notice that has already moved past it changes nothing. A filing whose key has no open notice
 starts a new one, so the history of a subject stays readable with `{"verb": "list", "status": "all"}`.
+
+What is kept: open and acknowledged notices and pending actions, however old. Dismissed and expired
+notices are deleted 30 days after they closed (their `updated_at`), and applied and refused actions 30
+days after they were applied, so the record of an acknowledge or dismiss is kept for 30 days. The actor
+checks once a minute.
 
 ## Validation
 
