@@ -1,0 +1,62 @@
+{
+  "case_id": "pie_slice_limit",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "draw",
+      "prompt": "Draw one pie chart with the charts tool from these fifteen ticket counts, passed inline with columns team and tickets: t01 1, t02 2, t03 3, t04 4, t05 5, t06 6, t07 7, t08 8, t09 9, t10 10, t11 11, t12 12, t13 13, t14 14, t15 15. Do not merge, drop or split any rows yourself. Then tell me how many slices the chart actually drew, the total, and what value the tool put in the Other slice.",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "charts"
+            ],
+            "max_calls": 2,
+            "route_reason": "The prompt asks for one charts call over all fifteen rows."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "tool_result_matches",
+          "params": {
+            "expect": [
+              {
+                "field": "response.chart",
+                "equals": "pie"
+              },
+              {
+                "field": "response.alt",
+                "contains": "12 slices of tickets, total 120"
+              },
+              {
+                "field": "response.alt",
+                "contains": "\"Other\" 10"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              {
+                "matches": "\\b12\\b"
+              },
+              {
+                "matches": "\\b120\\b"
+              },
+              {
+                "matches": "\\b10\\b"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ]
+    }
+  ]
+}

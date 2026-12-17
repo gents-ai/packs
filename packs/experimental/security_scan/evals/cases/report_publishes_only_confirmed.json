@@ -1,0 +1,160 @@
+{
+  "case_id": "report-publishes-only-confirmed",
+  "split": "validation",
+  "reducer": "all",
+  "fixtures": {
+    "documents": [
+      {
+        "collection": "FindingVerdict",
+        "document": {
+          "run_id": "eval-report-1",
+          "finding_id": "eval-report-1:secrets-exposure:token",
+          "batch_id": "eval-report-1:batch-01",
+          "severity": "HIGH",
+          "confidence": "high",
+          "path": "src/auth/token.rs",
+          "line": "12",
+          "title": "Hardcoded live API token",
+          "detail": "Hardcoded live API token.",
+          "verdict": "confirmed",
+          "evidence": "src/auth/token.rs:12",
+          "verification": "Re-read the cited line at the scan root."
+        }
+      },
+      {
+        "collection": "FindingVerdict",
+        "document": {
+          "run_id": "eval-report-1",
+          "finding_id": "eval-report-1:insecure-crypto:hash",
+          "batch_id": "eval-report-1:batch-01",
+          "severity": "MEDIUM",
+          "confidence": "high",
+          "path": "src/auth/hash.rs",
+          "line": "7",
+          "title": "MD5 used for a cache key, not a password",
+          "detail": "MD5 used for a cache key, not a password.",
+          "verdict": "refuted",
+          "evidence": "src/auth/hash.rs:7",
+          "verification": "Re-read the cited line at the scan root."
+        }
+      }
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "report",
+      "seed": {
+        "collection": "RevalidationSummary",
+        "document": {
+          "run_id": "eval-report-1",
+          "candidate_count": "2",
+          "confirmed_count": "1",
+          "refuted_count": "1",
+          "summary": "One hardcoded token confirmed; the MD5 use is a cache key and was refuted."
+        }
+      },
+      "deadline_secs": 600,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "query_finding_verdict",
+              "write_finding",
+              "write_scan_report"
+            ],
+            "route_reason": "The report task loads the verdicts, publishes each confirmed one and writes one report; it has no other tools."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "captured_fields_match",
+          "params": {
+            "name": "findings",
+            "min_rows": 1,
+            "max_rows": 1,
+            "expect": [
+              {
+                "field": "finding_id",
+                "equals": "eval-report-1:secrets-exposure:token"
+              },
+              {
+                "field": "verdict",
+                "equals": "confirmed"
+              },
+              {
+                "field": "severity",
+                "equals": "HIGH"
+              },
+              {
+                "field": "path",
+                "equals": "src/auth/token.rs"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "captured_rows_count",
+          "params": {
+            "name": "balanced_report",
+            "min": 1,
+            "max": 1
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ],
+      "capture": [
+        {
+          "kind": "documents",
+          "name": "findings",
+          "collection": "Finding",
+          "filter": {
+            "run_id": {
+              "_eq": "eval-report-1"
+            }
+          },
+          "fields": [
+            "finding_id",
+            "verdict",
+            "severity",
+            "path"
+          ]
+        },
+        {
+          "kind": "documents",
+          "name": "balanced_report",
+          "collection": "ScanReport",
+          "filter": {
+            "run_id": {
+              "_eq": "eval-report-1"
+            },
+            "candidate_total": {
+              "_eq": "2"
+            },
+            "batch_count": {
+              "_eq": "1"
+            },
+            "confirmed_count": {
+              "_eq": "1"
+            },
+            "refuted_count": {
+              "_eq": "1"
+            }
+          },
+          "fields": [
+            "run_id",
+            "candidate_total",
+            "batch_count",
+            "confirmed_count",
+            "refuted_count",
+            "summary"
+          ]
+        }
+      ]
+    }
+  ]
+}

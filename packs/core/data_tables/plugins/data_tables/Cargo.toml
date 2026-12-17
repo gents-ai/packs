@@ -1,0 +1,57 @@
+[workspace]
+
+[package]
+name = "data_tables"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.94"
+
+[[bin]]
+name = "data_tables"
+path = "source/main.rs"
+
+[dependencies]
+arrow-array = { version = "59", default-features = false, features = ["chrono-tz"] }
+arrow-buffer = { version = "59", default-features = false }
+arrow-cast = { version = "59", default-features = false }
+arrow-schema = { version = "59", default-features = false }
+arrow-select = { version = "59", default-features = false }
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+indexmap = "2"
+memchr = "2"
+parquet = { version = "59", default-features = false, features = ["arrow", "snap", "brotli", "lz4", "zstd", "flate2-rust_backened"] }
+quick-xml = "0.42"
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-age", "unicode-bool", "unicode-case", "unicode-gencat", "unicode-perl", "unicode-script", "unicode-segment"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sqlparser = { version = "0.62", default-features = false, features = ["std", "visitor"] }
+zip = { version = "8", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+# Size and build time matter more than the last few percent of speed: the host compiles the module
+# on a call, so keeping the wasm binary compact speeds up cold starts.
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 16
+panic = "abort"
+strip = true
+
+# Tests run the SQL engine natively; unoptimized it is unusably slow.
+[profile.dev]
+opt-level = 1
+debug = false
+
+[[example]]
+name = "gen_fixtures"
+path = "tools/gen_fixtures.rs"
+
+# parquet and arrow-ipc link the zstd C library, which has no wasm32 toolchain on every
+# CI host; this stand-in keeps the same calls on pure Rust (see its docs).
+[patch.crates-io]
+zstd = { path = "vendor/zstd" }

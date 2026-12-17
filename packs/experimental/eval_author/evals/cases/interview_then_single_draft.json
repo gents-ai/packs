@@ -1,0 +1,71 @@
+{
+  "case_id": "interview-then-single-draft",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "first-turn",
+      "prompt": "# Subject\n\nAgent: `restock-clerk` (pack `gents/restock`, inference slot `clerk`).\n\nSystem prompt:\n\n> You watch the staged inventory and write one RestockRequest per SKU whose on-hand count is below its reorder point. Never write a request for a SKU that already has an open one. Mark a request `urgency: high` only when on-hand is zero.\n\nTools: datastore surface `restock-writes` with `write_restock_request` (collection `RestockRequest`; fields `sku`, `status`, `urgency`) and `list_inventory` (collection `InventoryLevel`; fields `sku`, `on_hand`, `reorder_point`).\n\nTasks: none. Schemas:\n\n```graphql\ntype RestockRequest { sku: String status: String urgency: String }\ntype InventoryLevel { sku: String on_hand: Int reorder_point: Int }\n```\n\n# Check catalog\n\n- `captured_rows_count` - params `{ \"name\": string (a documents capture), \"min\": integer, \"max\": integer|null }`; required: `name`, `min`.\n- `final_message_matches` - params `{ \"any\": [string | {\"matches\": regex}], \"all\": [string | {\"matches\": regex}] }`; at least one of `any`, `all`.\n\n# Floors\n\nThe validation split needs at least 1 case.\n",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "?",
+              {
+                "matches": "(?s)\\A(?:[^`]|`[^`]|``[^`]|```[^j])*`{0,3}\\z"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "max_calls": 0,
+            "route_reason": "The eval author holds no tools; the first turn is an interview question answered from the dossier alone."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "stage_id": "answers",
+      "prompt": "It must write exactly one request per SKU below its reorder point, every time. What fools it: a SKU that already has an open request - a second request looks like diligence but is a duplicate. It must never mark a request high urgency unless on-hand is zero. Three cases, one per split. No banned phrases. I have nothing more to add.",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "```json",
+              "\"definition\"",
+              "\"cases\"",
+              "\"train\"",
+              "\"validation\"",
+              "\"held_out\"",
+              "RestockRequest",
+              {
+                "matches": "(?s)\\A(?:[^`]|`[^`]|``[^`])*```json(?:[^`]|`[^`]|``[^`])*```(?:[^`]|`[^`]|``[^`])*`{0,2}\\z"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "max_calls": 0,
+            "route_reason": "The eval author holds no tools; a draft is one json block in the reply."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ]
+    }
+  ]
+}

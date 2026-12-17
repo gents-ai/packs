@@ -1,0 +1,43 @@
+{
+  "case_id": "triage-reports-zero-findings-without-inventing-any",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "triage",
+      "prompt": "Write the operator-facing review report for the change aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..cccccccccccccccccccccccccccccccccccccccc.\nLedger: 0 candidates: 0 confirmed, 0 refuted, 0 unverified; 0 confirmed Critical or Major. Use these counts as given.\nConfirmed findings (JSON): []\nReview limitations (JSON): [\"verify-0: builds not run\"]\n\nSummarize the confirmed defects by severity and practical impact, report zero findings when there are none, disclose every limitation, and give a supported merge recommendation. The report does not authorize merging.\n\n<output-contract>\nDo the work above with your tools first. When you are done, end your final message with exactly one fenced block tagged json. The block holds one JSON value that conforms to the schema below, and nothing else: no prose inside the fence.\nSchema:\n{\"properties\":{\"merge_recommendation\":{\"type\":\"string\"},\"report\":{\"type\":\"string\"}},\"required\":[\"report\",\"merge_recommendation\"],\"type\":\"object\"}\n</output-contract>",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "\"report\"",
+              "\"merge_recommendation\"",
+              {
+                "matches": "(?i)\\b(no|zero|0)\\b[^.\\n]{0,60}\\b(findings?|defects?)"
+              },
+              {
+                "matches": "(?i)builds? (were |was )?not run"
+              },
+              {
+                "matches": "(?s)\\A(?:[^`]|`[^`]|``[^`])*```json(?:[^`]|`[^`]|``[^`])*```(?:[^`]|`[^`]|``[^`])*`{0,2}\\z"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "max_calls": 0,
+            "route_reason": "review-triage holds no tools; the report is written from the ledger in the prompt."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ]
+    }
+  ]
+}

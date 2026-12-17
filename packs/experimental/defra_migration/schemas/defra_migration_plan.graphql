@@ -1,0 +1,15 @@
+type DefraMigrationPlan {
+  plan_id: String @index(unique: true) @immutable
+  work_unit_id: String @index(unique: true) @immutable
+  repository_id: String @immutable
+  base_sha: String @immutable
+  attempt: Int @immutable
+  status: String @index @immutable
+  owned_files: String @immutable
+  inventory: String @immutable
+  mapping: String @immutable
+  baseline_checks: String @immutable
+  implementation_steps: String @immutable
+  upgrade_checks: String @immutable
+  blockers: String @immutable
+}

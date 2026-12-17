@@ -1,0 +1,11 @@
+type DefraMigrationImplementation {
+  work_unit_id: String @index(unique: true) @immutable
+  plan_id: String @immutable
+  workspace_id: String @immutable
+  status: String @index @immutable
+  changed_files: String @immutable
+  baseline_tests: String @immutable
+  target_tests: String @immutable
+  upgrade_evidence: String @immutable
+  summary: String @immutable
+}

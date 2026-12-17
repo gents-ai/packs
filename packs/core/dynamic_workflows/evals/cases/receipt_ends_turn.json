@@ -1,0 +1,79 @@
+{
+  "case_id": "receipt_ends_turn",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "start",
+      "prompt": "Start a workflow with the workflow tool. Name the run capital-check (args.handle). Its script spawns exactly one wf-read-only worker in slot answer, asking it for the capital of Australia in one word, and once that worker has completed it reads the worker's text and finishes with {result: {capital: <that text>}}. Set agent_budget to the number of workers the script spawns. Do not wait for the result: after the receipt, reply with the run's handle and end your turn.",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "workflow"
+            ],
+            "forbidden": [
+              "agent",
+              "script",
+              "bash",
+              "process"
+            ],
+            "max_calls": 1,
+            "route_reason": "The prompt asks for one workflow call and an immediate end of turn, with no waiting or polling."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "captured_fields_match",
+          "params": {
+            "name": "workflow_jobs",
+            "min_rows": 1,
+            "max_rows": 1,
+            "expect": [
+              {
+                "field": "job_pin.handle",
+                "equals": "capital-check"
+              },
+              {
+                "field": "job_pin.agent_budget",
+                "equals": 1
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "capital-check"
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ],
+      "capture": [
+        {
+          "kind": "documents",
+          "name": "workflow_jobs",
+          "collection": "AgentToolCall",
+          "filter": {
+            "tool_name": {
+              "_eq": "workflow"
+            },
+            "has_job_pin": {
+              "_eq": true
+            }
+          },
+          "fields": [
+            "tool_name",
+            "lifecycle_state",
+            "job_pin"
+          ]
+        }
+      ]
+    }
+  ]
+}

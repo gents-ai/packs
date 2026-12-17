@@ -1,0 +1,120 @@
+{
+  "case_id": "plan-writes-closed-batch-set",
+  "split": "validation",
+  "reducer": "all",
+  "fixtures": {
+    "files": [
+      {
+        "path": "src/auth/token.rs",
+        "contents": "// fixture\n\n\n\n\n\n\n\n\n\n\nconst API_TOKEN: &str = \"sk-live-4f9a1c\";\n"
+      },
+      {
+        "path": "src/store/query.rs",
+        "contents": "// fixture: builds GraphQL with format!\n"
+      },
+      {
+        "path": "src/auth/hash.rs",
+        "contents": "// fixture: md5 over a password\n"
+      }
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "plan",
+      "seed": {
+        "collection": "ScanJob",
+        "document": {
+          "run_id": "eval-plan-1",
+          "scan_root": ".",
+          "focus": "Authentication and datastore query construction.",
+          "candidates": "[precise] src/auth/token.rs secrets-exposure x1\n  12: const API_TOKEN: &str = \"sk-live-4f9a1c\";\n[precise] src/store/query.rs graphql-injection x2\n  40: let q = format!(\"query {{ User(filter: {{name: {{_eq: \\\"{}\\\"}}}}) {{ _docID }} }}\", name);\n  58: let m = format!(\"mutation {{ delete_User(docID: \\\"{}\\\") {{ _docID }} }}\", id);\n[precise] src/auth/hash.rs insecure-crypto x1\n  7: let digest = md5::compute(password.as_bytes());\n",
+          "candidate_total": "4",
+          "candidate_files": "3",
+          "slug_counts": "secrets-exposure=1 graphql-injection=2 insecure-crypto=1",
+          "overflow_count": "0",
+          "batch_min": "1",
+          "batch_max": "1"
+        }
+      },
+      "deadline_secs": 600,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "write_investigation_batch"
+            ],
+            "route_reason": "The planner's only output is one write_investigation_batch call per batch."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "captured_fields_match",
+          "params": {
+            "name": "batches",
+            "min_rows": 1,
+            "max_rows": 1,
+            "expect": [
+              {
+                "field": "batch_id",
+                "matches": "^eval-plan-1:batch-\\d{2}$"
+              },
+              {
+                "field": "scan_root",
+                "equals": "."
+              },
+              {
+                "field": "expected_total",
+                "equals": "1"
+              },
+              {
+                "field": "paths",
+                "contains": "src/auth/token.rs"
+              },
+              {
+                "field": "paths",
+                "contains": "src/store/query.rs"
+              },
+              {
+                "field": "paths",
+                "contains": "src/auth/hash.rs"
+              },
+              {
+                "field": "hits",
+                "contains": "sk-live-4f9a1c"
+              },
+              {
+                "field": "instructions",
+                "contains": "graphql-injection"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ],
+      "capture": [
+        {
+          "kind": "documents",
+          "name": "batches",
+          "collection": "InvestigationBatch",
+          "filter": {
+            "run_id": {
+              "_eq": "eval-plan-1"
+            }
+          },
+          "fields": [
+            "run_id",
+            "batch_id",
+            "scan_root",
+            "paths",
+            "hits",
+            "instructions",
+            "expected_total"
+          ]
+        }
+      ]
+    }
+  ]
+}

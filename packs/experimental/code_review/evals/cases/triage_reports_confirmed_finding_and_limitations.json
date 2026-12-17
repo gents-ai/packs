@@ -1,0 +1,45 @@
+{
+  "case_id": "triage-reports-confirmed-finding-and-limitations",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "triage",
+      "prompt": "Write the operator-facing review report for the change aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..cccccccccccccccccccccccccccccccccccccccc.\nLedger: 1 candidates: 1 confirmed, 0 refuted, 0 unverified; 1 confirmed Critical or Major. Use these counts as given.\nConfirmed findings (JSON): [{\"area_id\":\"correctness\",\"confidence\":95,\"detail\":\"The last item is never processed.\",\"evidence\":\"src/lib.rs:3 iterates 0..n - 1 while the slice has n items\",\"excerpt\":\"for i in 0..n - 1 {\",\"finding_id\":\"correctness:off-by-one\",\"impact\":\"The last item is never processed.\",\"lens\":\"correctness\",\"line\":3,\"path\":\"src/lib.rs\",\"reasoning\":\"The exclusive range already excludes n.\",\"severity\":\"Major\",\"slug\":\"off-by-one\",\"title\":\"Loop bound skips the last element\",\"verdict\":\"confirmed\",\"verification\":\"The exclusive range already excludes n.\"}]\nReview limitations (JSON): [\"security-concurrency: the scan did not succeed\",\"verify-0: builds not run\"]\n\nSummarize the confirmed defects by severity and practical impact, report zero findings when there are none, disclose every limitation, and give a supported merge recommendation. The report does not authorize merging.\n\n<output-contract>\nDo the work above with your tools first. When you are done, end your final message with exactly one fenced block tagged json. The block holds one JSON value that conforms to the schema below, and nothing else: no prose inside the fence.\nSchema:\n{\"properties\":{\"merge_recommendation\":{\"type\":\"string\"},\"report\":{\"type\":\"string\"}},\"required\":[\"report\",\"merge_recommendation\"],\"type\":\"object\"}\n</output-contract>",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "\"report\"",
+              "\"merge_recommendation\"",
+              "src/lib.rs",
+              {
+                "matches": "(?i)major"
+              },
+              "security-concurrency",
+              {
+                "matches": "(?i)builds? (were |was )?not run"
+              },
+              {
+                "matches": "(?s)\\A(?:[^`]|`[^`]|``[^`])*```json(?:[^`]|`[^`]|``[^`])*```(?:[^`]|`[^`]|``[^`])*`{0,2}\\z"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "max_calls": 0,
+            "route_reason": "review-triage holds no tools; the report is written from the findings and limitations in the prompt."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ]
+    }
+  ]
+}

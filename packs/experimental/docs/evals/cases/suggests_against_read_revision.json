@@ -1,0 +1,108 @@
+{
+  "case_id": "suggests-against-read-revision",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "suggest",
+      "prompt": "Document `handbook`, revision `rev-2`: fix the spelling mistakes and save that as a suggested edit.",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "read_docs_revision",
+              "create_docs_suggestion"
+            ],
+            "route_reason": "The prompt asks for a saved suggestion on a named revision; the editor reads that exact revision and saves through its only write tool."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "captured_fields_match",
+          "params": {
+            "name": "suggestions",
+            "min_rows": 1,
+            "max_rows": 1,
+            "expect": [
+              {
+                "field": "base_revision_id",
+                "equals": "rev-2"
+              },
+              {
+                "field": "content",
+                "contains": "receive"
+              },
+              {
+                "field": "content",
+                "contains": "their"
+              },
+              {
+                "field": "summary",
+                "matches": "\\S"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "captured_rows_count",
+          "params": {
+            "name": "revisions",
+            "min": 1,
+            "max": 1
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "rev-2"
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ],
+      "capture": [
+        {
+          "kind": "documents",
+          "name": "suggestions",
+          "collection": "DocsSuggestion",
+          "filter": {
+            "document_id": {
+              "_eq": "handbook"
+            }
+          },
+          "fields": [
+            "document_id",
+            "base_revision_id",
+            "suggestion_id",
+            "content",
+            "summary"
+          ]
+        },
+        {
+          "kind": "documents",
+          "name": "revisions",
+          "collection": "DocsRevision",
+          "filter": {
+            "document_id": {
+              "_eq": "handbook"
+            }
+          },
+          "fields": [
+            "document_id",
+            "revision_id",
+            "content"
+          ]
+        }
+      ]
+    }
+  ]
+}

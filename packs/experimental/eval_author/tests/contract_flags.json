@@ -1,0 +1,12 @@
+{
+  "cli_flags": {
+    "command": [
+      "utils",
+      "eval",
+      "init"
+    ],
+    "flags": [
+      "--validation-min"
+    ]
+  }
+}

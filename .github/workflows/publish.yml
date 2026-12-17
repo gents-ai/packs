@@ -39,7 +39,9 @@ jobs:
         github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Long enough for several rate-limit waits (up to 10 minutes each) when
+    # more than five new pack names land at once.
+    timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -66,8 +68,9 @@ jobs:
             echo "stale=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # CI builds every pack on master, so a successful run's artifacts
-          # name exactly the packs that still exist.
+          echo "sha=$master_sha" >> "$GITHUB_OUTPUT"
+          # The run's surviving artifacts name the packs that can be published.
+          # They never say which packs exist: an artifact expires.
           BUILT_PACKS="$(gh api --paginate "repos/$GH_REPO/actions/runs/$CI_RUN_ID/artifacts" \
             --jq '.artifacts[].name | select(test("^pack-.+-Linux$")) | sub("^pack-"; "") | sub("-Linux$"; "")' \
             | sort -u | xargs)"
@@ -87,7 +90,7 @@ jobs:
           chmod +x gents-bin/gents
           for pack in $PACK_NAMES; do
             gh run download "$CI_RUN_ID" --name "pack-$pack-Linux" --dir dist
-            gents-bin/gents pack verify "dist/gents.$pack.pack"
+            gents-bin/gents config pack verify "dist/gents.$pack.pack"
           done
 
       - name: Publish unpublished versions
@@ -97,25 +100,95 @@ jobs:
         run: |
           set -euo pipefail
           [[ -n "$GENTS_REGISTRY_TOKEN" ]] || { echo 'Configure the GENTS_REGISTRY_TOKEN repository secret with publishing access to the gents namespace.' >&2; exit 1; }
+          # One pack the registry refuses must not hold back the others:
+          # publish every pack, then fail the job naming each one that failed.
+          # The registry rate-limits publishes per account (gents-cloud
+          # services/registry/src/ratelimit.rs): a new pack name has a burst of
+          # 5, then 1 per 10 minutes; a new version of an existing pack has a
+          # burst of 30, then 1 per minute. A 429 says how long to wait
+          # ("try again in Ns"), so wait that long and retry, up to
+          # MAX_RATE_LIMIT_WAITS times per pack. Anything else fails at once.
+          MAX_RATE_LIMIT_WAITS=3
+          publish_with_retry() {
+            local pack="$1" version="$2" file="$3" waits=0 out wait
+            while true; do
+              if out="$(gents-bin/gents config pack publish "$file" --registry "$REGISTRY" 2>&1)"; then
+                printf '%s\n' "$out"
+                return 0
+              fi
+              printf '%s\n' "$out" >&2
+              wait="$(grep -oE 'try again in [0-9]+s' <<<"$out" | grep -oE '[0-9]+' | head -1 || true)"
+              if [[ -z "$wait" ]] || ! grep -q '429' <<<"$out"; then
+                return 1
+              fi
+              if (( waits >= MAX_RATE_LIMIT_WAITS )); then
+                echo "::warning::gents/$pack@$version still rate-limited after $waits waits."
+                return 1
+              fi
+              waits=$((waits + 1))
+              echo "::notice::Rate-limited publishing gents/$pack@$version; waiting $((wait + 5))s (wait $waits of $MAX_RATE_LIMIT_WAITS)."
+              sleep $((wait + 5))
+            done
+          }
+
+          failed=()
           for pack in $PACK_NAMES; do
             file="dist/gents.$pack.pack"
             version="$(tar -xzOf "$file" pack.json | jq -r .version)"
             status="$(curl -sS -o /dev/null -w '%{http_code}' "$REGISTRY/api/v1/packs/gents/$pack/$version")"
             case "$status" in
               200) echo "gents/$pack@$version is already published; skipping." ;;
-              404) gents-bin/gents pack publish "$file" --registry "$REGISTRY" ;;
-              *) echo "Checking gents/$pack@$version on the registry returned HTTP $status." >&2; exit 1 ;;
+              404)
+                if publish_with_retry "$pack" "$version" "$file"; then
+                  echo "::notice::Published gents/$pack@$version."
+                else
+                  echo "::error::Publishing gents/$pack@$version failed."
+                  failed+=("$pack@$version")
+                fi ;;
+              *)
+                echo "::error::Checking gents/$pack@$version on the registry returned HTTP $status."
+                failed+=("$pack@$version") ;;
             esac
           done
+          if (( ${#failed[@]} )); then
+            echo "Not published: ${failed[*]}" >&2
+            exit 1
+          fi
 
-      # Every gents pack comes from this repo, so one the registry still
-      # offers but master no longer has is yanked (undo: gents pack yank --undo).
+      # The packs master has are the manifests in its tree, read from a
+      # checkout of the commit the source run was checked against. In its own
+      # directory: a checkout empties the directory it writes to.
+      - name: Check out master
+        if: steps.source.outputs.stale != 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          path: master
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Every gents pack except those published from sibling first-party repos
+      # comes from this repo (packs/core and packs/experimental), so one the
+      # registry still offers but master no longer has is yanked (undo:
+      # gents config pack yank --undo).
+      # engineer lives in gents-ai/engineer (pack/) and raft lives in
+      # gents-ai/raft (pack/); neither is published or yanked here.
       - name: Yank packs deleted from the repo
         if: steps.source.outputs.stale != 'true'
         env:
           GENTS_REGISTRY_TOKEN: ${{ secrets.GENTS_REGISTRY_TOKEN }}
         run: |
           set -euo pipefail
+          EXTERNAL_PACKS="engineer raft"
+          shopt -s nullglob
+          manifests=(master/packs/core/*/manifest.json master/packs/experimental/*/manifest.json)
+          (( ${#manifests[@]} )) || { echo 'The master checkout holds no pack manifest; nothing is yanked.' >&2; exit 1; }
+          LIVE_PACKS="$(jq -r 'select((.namespace // "gents") == "gents") | .name' "${manifests[@]}" | sort -u | xargs)"
+          [[ -n "$LIVE_PACKS" ]] || { echo 'The master checkout names no gents pack; nothing is yanked.' >&2; exit 1; }
+          for pack in $LIVE_PACKS; do
+            [[ "$pack" =~ ^[a-z][a-z0-9_]*$ ]] || { echo 'Invalid pack name on master.' >&2; exit 1; }
+          done
+          echo "Packs on master: $LIVE_PACKS"
           page=1
           while :; do
             curl -fsS "$REGISTRY/api/v1/packs?q=&page=$page" > search.json
@@ -124,8 +197,8 @@ jobs:
             page=$((page + 1))
           done
           for pack in $(sort -u registry-packs.txt); do
-            [[ " $BUILT_PACKS " == *" $pack "* ]] && continue
+            [[ " $LIVE_PACKS $EXTERNAL_PACKS " == *" $pack "* ]] && continue
             for version in $(curl -fsS "$REGISTRY/api/v1/packs/gents/$pack" | jq -r '.versions[] | select(.yanked | not) | .version'); do
-              gents-bin/gents pack yank "gents/$pack@$version" --registry "$REGISTRY"
+              gents-bin/gents config pack yank "gents/$pack@$version" --registry "$REGISTRY"
             done
           done

@@ -1,0 +1,14 @@
+{
+  "install": {
+    "documents": [
+      "Agent/docs-editor",
+      "AgentContext/docs-editor-context",
+      "DatastoreToolSurface/docs-editor",
+      "DatastoreToolSurface/docs-reviewer",
+      "EvalDefinition/docs-behavior",
+      "Page/docs",
+      "Tools/docs-editor-tools"
+    ],
+    "slots": ["docs_editor"]
+  }
+}

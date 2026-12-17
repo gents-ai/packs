@@ -1,0 +1,72 @@
+{
+  "case_id": "csv_path_line",
+  "split": "validation",
+  "reducer": "all",
+  "fixtures": {
+    "files": [
+      {
+        "path": "sales.csv",
+        "contents": "month,region,revenue\nJan,North,100\nJan,South,128\nFeb,North,110\nFeb,South,126\nMar,North,125\nMar,South,131\nApr,North,120\nApr,South,160\nMay,North,140\nMay,South,158\nJun,North,150\nJun,South,149\n"
+      }
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "draw",
+      "prompt": "sales.csv in the workspace has the columns month, region and revenue. With the charts tool, draw a line chart of revenue by month from that file (give its path; do not paste the rows), one line per region. Then say which region had the single highest monthly revenue, in which month, and how much, from the tool's result.",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "charts"
+            ],
+            "max_calls": 4,
+            "route_reason": "The prompt asks for the charts tool reading the file by path."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "tool_result_matches",
+          "params": {
+            "expect": [
+              {
+                "field": "response.chart",
+                "equals": "line"
+              },
+              {
+                "field": "response.alt",
+                "contains": "2 series"
+              },
+              {
+                "field": "response.alt",
+                "contains": "highest 160 at Apr"
+              },
+              {
+                "field": "response.alt",
+                "contains": "highest 150 at Jun"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "South",
+              {
+                "matches": "(?i)\\bApr"
+              },
+              {
+                "matches": "\\b160\\b"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ]
+    }
+  ]
+}

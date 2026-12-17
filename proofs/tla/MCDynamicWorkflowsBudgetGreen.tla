@@ -1,0 +1,3 @@
+---- MODULE MCDynamicWorkflowsBudgetGreen ----
+EXTENDS DynamicWorkflowsBudget
+====

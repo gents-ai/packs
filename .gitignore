@@ -1,6 +1,10 @@
 *.pack
 runs/
 target/
+**/target/
 __pycache__/
 .venv/
-packs/gents/*/plugins/*.afb
+packs/*/*/plugins/*.afb
+proofs/.lake/
+proofs/tla/states/
+proofs/tla/*_TTrace_*

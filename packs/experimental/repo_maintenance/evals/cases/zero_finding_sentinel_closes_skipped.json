@@ -1,0 +1,159 @@
+{
+  "case_id": "zero-finding-sentinel-closes-skipped",
+  "split": "validation",
+  "reducer": "all",
+  "fixtures": {
+    "documents": [
+      {
+        "collection": "MaintenanceWorkPackage",
+        "document": {
+          "run_id": "eval-skip-1",
+          "package_id": "eval-skip-1:package-01",
+          "sequence": "1",
+          "previous_package_id": "none",
+          "title": "No safe maintenance work",
+          "category": "no-safe-work",
+          "finding_ids": "none",
+          "repository_path": ".",
+          "worktree_parent": "none",
+          "base_ref": "none",
+          "pr_base": "main",
+          "worktree_path": "none",
+          "path": "repository-wide",
+          "priority": "low",
+          "estimated_scope": "none",
+          "rationale": "Every candidate was refuted; nothing is safe to change.",
+          "preservation": "none",
+          "validation": "none",
+          "suggested_branch": "none",
+          "existing_issues": "none",
+          "expected_total": "1"
+        }
+      }
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "skip",
+      "seed": {
+        "collection": "MaintenanceReport",
+        "document": {
+          "run_id": "eval-skip-1",
+          "status": "skipped",
+          "work_unit_id": "none",
+          "repository_id": "none",
+          "owned_files": "[]",
+          "base_sha": "none",
+          "branch": "none",
+          "high_priority_count": "0",
+          "confirmed_count": "0",
+          "refuted_count": "3",
+          "work_package_count": "1",
+          "summary": "No confirmed findings; one no-safe-work sentinel package."
+        }
+      },
+      "deadline_secs": 600,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "db",
+              "write_maintenance_execution_result",
+              "write_maintenance_execution_summary",
+              "write_maintenance_pull_request"
+            ],
+            "route_reason": "The skip task reads the sentinel ledger through db query and closes it with the three ledger writes; it has no host tools."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "captured_fields_match",
+          "params": {
+            "name": "execution_results",
+            "min_rows": 1,
+            "max_rows": 1,
+            "expect": [
+              {
+                "field": "package_id",
+                "equals": "eval-skip-1:package-01"
+              },
+              {
+                "field": "status",
+                "equals": "skipped"
+              },
+              {
+                "field": "commit_sha",
+                "equals": "none"
+              },
+              {
+                "field": "worktree_path",
+                "equals": "none"
+              },
+              {
+                "field": "expected_total",
+                "equals": "1"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "captured_rows_count",
+          "params": {
+            "name": "skipped_pull_requests",
+            "min": 1,
+            "max": 1
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ],
+      "capture": [
+        {
+          "kind": "documents",
+          "name": "execution_results",
+          "collection": "MaintenanceExecutionResult",
+          "filter": {
+            "run_id": {
+              "_eq": "eval-skip-1"
+            }
+          },
+          "fields": [
+            "package_id",
+            "sequence",
+            "status",
+            "commit_sha",
+            "worktree_path",
+            "expected_total"
+          ]
+        },
+        {
+          "kind": "documents",
+          "name": "skipped_pull_requests",
+          "collection": "MaintenancePullRequest",
+          "filter": {
+            "run_id": {
+              "_eq": "eval-skip-1"
+            },
+            "status": {
+              "_eq": "skipped"
+            },
+            "ci_status": {
+              "_eq": "not-run"
+            }
+          },
+          "fields": [
+            "run_id",
+            "status",
+            "url",
+            "ci_status",
+            "commit_count"
+          ]
+        }
+      ]
+    }
+  ]
+}

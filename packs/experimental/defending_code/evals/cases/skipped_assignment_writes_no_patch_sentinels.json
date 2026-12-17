@@ -1,0 +1,137 @@
+{
+  "case_id": "skipped-assignment-writes-no-patch-sentinels",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "skip",
+      "seed": {
+        "collection": "DefensePatchAssignment",
+        "document": {
+          "run_id": "eval-skip-1",
+          "assignment_id": "eval-skip-1:assignment-01",
+          "cluster_id": "eval-skip-1:cluster-01",
+          "finding_id": "eval-skip-1:finding-01",
+          "member_finding_ids": "eval-skip-1:finding-01",
+          "contract_review_id": "eval-skip-1:contract-01",
+          "contract_disposition": "accepted_risk",
+          "skip_reason": "The owner accepted this risk: the endpoint is loopback-only by contract.",
+          "repository_id": "none",
+          "owned_files": "[]",
+          "repository_path": ".",
+          "base_revision": "0000000000000000000000000000000000000000",
+          "base_tree_state": "clean",
+          "status": "skipped",
+          "expected_total": "1"
+        }
+      },
+      "deadline_secs": 600,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "write_defense_patch_candidate",
+              "write_defense_patch_validation",
+              "write_defense_patch_review",
+              "write_defense_patch_security_review"
+            ],
+            "route_reason": "The skip task records the assignment through its four typed sentinel writes; it has no host tools."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "captured_fields_match",
+          "params": {
+            "name": "candidates",
+            "min_rows": 1,
+            "max_rows": 1,
+            "expect": [
+              {
+                "field": "patch_id",
+                "equals": "eval-skip-1:assignment-01"
+              },
+              {
+                "field": "status",
+                "equals": "no_patch"
+              },
+              {
+                "field": "workspace_requirement",
+                "equals": "none"
+              },
+              {
+                "field": "diff",
+                "equals": "NONE"
+              },
+              {
+                "field": "diff_sha256",
+                "equals": "none"
+              },
+              {
+                "field": "rationale",
+                "contains": "loopback-only"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "captured_rows_count",
+          "params": {
+            "name": "skipped_security_reviews",
+            "min": 1,
+            "max": 1
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ],
+      "capture": [
+        {
+          "kind": "documents",
+          "name": "candidates",
+          "collection": "DefensePatchCandidate",
+          "filter": {
+            "run_id": {
+              "_eq": "eval-skip-1"
+            }
+          },
+          "fields": [
+            "patch_id",
+            "status",
+            "workspace_requirement",
+            "diff",
+            "diff_sha256",
+            "rationale",
+            "expected_total"
+          ]
+        },
+        {
+          "kind": "documents",
+          "name": "skipped_security_reviews",
+          "collection": "DefensePatchSecurityReview",
+          "filter": {
+            "run_id": {
+              "_eq": "eval-skip-1"
+            },
+            "patch_id": {
+              "_eq": "eval-skip-1:assignment-01"
+            },
+            "verdict": {
+              "_eq": "skipped"
+            }
+          },
+          "fields": [
+            "security_review_id",
+            "patch_id",
+            "verdict",
+            "seal_hash",
+            "expected_total"
+          ]
+        }
+      ]
+    }
+  ]
+}

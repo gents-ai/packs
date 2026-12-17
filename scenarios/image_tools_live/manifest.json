@@ -18,7 +18,6 @@
   ],
   "description": "Live model run of the image_tools pack's Image helper on three small photos.",
   "inference_slots": [],
-  "kind": "documents",
   "manifest_version": 1,
   "name": "image_tools_live",
   "namespace": "gents",

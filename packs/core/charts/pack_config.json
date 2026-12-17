@@ -1,0 +1,25 @@
+{
+  "eval_definitions": [
+    {
+      "definition_id": "charts-core",
+      "comparability_version": 1,
+      "title": "Charts: inline data, files, saving, help and limits",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": [
+          "engineer"
+        ],
+        "core_packs": [
+          "gents/charts"
+        ]
+      },
+      "cases": [
+        "./evals/cases/inline_bar.json",
+        "./evals/cases/csv_path_line.json",
+        "./evals/cases/save_files.json",
+        "./evals/cases/help_types_limits.json",
+        "./evals/cases/pie_slice_limit.json"
+      ]
+    }
+  ]
+}

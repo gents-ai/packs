@@ -1,0 +1,96 @@
+{
+  "case_id": "compose_caller_tools",
+  "split": "validation",
+  "reducer": "all",
+  "fixtures": {
+    "files": [
+      {
+        "path": "orders/north.json",
+        "contents": "{\"region\": \"north\", \"orders\": [{\"sku\": \"A\", \"qty\": 12, \"unit_price\": 4}, {\"sku\": \"B\", \"qty\": 4, \"unit_price\": 19}]}\n"
+      },
+      {
+        "path": "orders/south.json",
+        "contents": "{\"region\": \"south\", \"orders\": [{\"sku\": \"A\", \"qty\": 7, \"unit_price\": 4}, {\"sku\": \"C\", \"qty\": 3, \"unit_price\": 125}]}\n"
+      },
+      {
+        "path": "orders/west.json",
+        "contents": "{\"region\": \"west\", \"orders\": [{\"sku\": \"B\", \"qty\": 10, \"unit_price\": 19}, {\"sku\": \"C\", \"qty\": 1, \"unit_price\": 125}, {\"sku\": \"A\", \"qty\": 2, \"unit_price\": 4}]}\n"
+      }
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "compose",
+      "prompt": "The workspace holds orders/north.json, orders/south.json and orders/west.json, each {\"region\": ..., \"orders\": [{\"sku\", \"qty\", \"unit_price\"}]}. Do all of the work inside the script tool, with your own tools composed through tools.*: first discover which granted tools read and write files (the script tool's discover or listTools), then in a single script read the three files, compute each region's revenue (the sum of qty * unit_price) and the grand total, and write report.json in the workspace root as {\"north\": n, \"south\": n, \"west\": n, \"total\": n} with plain numbers. Reply with the grand total.",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "script"
+            ],
+            "forbidden": [
+              "bash",
+              "process"
+            ],
+            "max_calls": 12,
+            "route_reason": "The prompt asks for the work to be composed inside the script tool."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "captured_files_match",
+          "params": {
+            "name": "report",
+            "expect": [
+              {
+                "path": "report.json",
+                "exists": true
+              },
+              {
+                "path": "report.json",
+                "pointer": "/north",
+                "equals": 124
+              },
+              {
+                "path": "report.json",
+                "pointer": "/south",
+                "equals": 403
+              },
+              {
+                "path": "report.json",
+                "pointer": "/west",
+                "equals": 323
+              },
+              {
+                "path": "report.json",
+                "pointer": "/total",
+                "equals": 850
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              {
+                "matches": "\\b850\\b"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ],
+      "capture": [
+        {
+          "kind": "file",
+          "name": "report",
+          "glob": "report.json"
+        }
+      ]
+    }
+  ]
+}

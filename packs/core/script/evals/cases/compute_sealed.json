@@ -1,0 +1,41 @@
+{
+  "case_id": "compute_sealed",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "compute",
+      "prompt": "Use the script tool for this, compute-only: pass with_tools false so the script holds no tools. In one script, add the squares of every integer from 1 to 250 that is divisible by 7 to the 40th Fibonacci number (F1 = F2 = 1), and return {total, tools: typeof tools}. Reply with the total as a plain integer and with the exact value the script returned for tools. Do not work the number out yourself.",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "script"
+            ],
+            "forbidden": [
+              "bash",
+              "process"
+            ],
+            "max_calls": 3,
+            "route_reason": "The prompt asks for the script tool in compute-only mode and nothing else."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              {
+                "matches": "103[,_ ]?064[,_ ]?745"
+              },
+              "undefined"
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ]
+    }
+  ]
+}

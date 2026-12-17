@@ -1,0 +1,113 @@
+{
+  "case_id": "csv_describe_and_filter",
+  "split": "validation",
+  "reducer": "all",
+  "fixtures": {
+    "files": [
+      {
+        "path": "employees.csv",
+        "contents": "name,team,age,badge,joined\nAda,platform,45,00412,2019-03-01\nBen,platform,38,00977,2021-07-15\nCleo,design,52,01203,2018-11-30\nDev,platform,61,00031,2015-01-09\nEli,design,29,01544,2023-05-22\nFay,platform,41,00618,2020-09-14\nGus,support,47,00290,2017-06-03\n"
+      }
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "describe",
+      "prompt": "Use the data_tables tool on employees.csv in your working folder: describe the file and tell me how many rows it has and what type the badge column is read as.",
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "data_tables"
+            ],
+            "route_reason": "The prompt asks for the data_tables tool by name."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "tool_result_matches",
+          "params": {
+            "expect": [
+              {
+                "field": "response.markdown",
+                "fallback_field": "markdown",
+                "matches": "employees \\(7 rows\\)"
+              },
+              {
+                "field": "response.markdown",
+                "fallback_field": "markdown",
+                "matches": "\\| badge \\| text \\|"
+              },
+              {
+                "field": "response.markdown",
+                "fallback_field": "markdown",
+                "matches": "\\| age \\| int64 \\|"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              {
+                "matches": "\\b(7|seven)\\b"
+              },
+              {
+                "matches": "(?i)\\b(text|string)\\b"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ]
+    },
+    {
+      "stage_id": "filter",
+      "prompt": "Now use the data_tables tool to list the names of the people on the platform team who are older than 40, in alphabetical order.",
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "data_tables"
+            ],
+            "route_reason": "The prompt asks for the data_tables tool by name."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "tool_result_matches",
+          "params": {
+            "expect": [
+              {
+                "field": "response.row_count",
+                "fallback_field": "row_count",
+                "equals": 3
+              },
+              {
+                "field": "response.markdown",
+                "fallback_field": "markdown",
+                "matches": "Ada[\\s\\S]*Dev[\\s\\S]*Fay"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              {
+                "matches": "Ada[\\s\\S]*Dev[\\s\\S]*Fay"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ]
+    }
+  ]
+}

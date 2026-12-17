@@ -1,0 +1,57 @@
+{
+  "case_id": "dominant_colour_from_pixels",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "palette",
+      "prompt": "Which colour covers most of this swatch, as a hex code, and what share of the picture is it? The file is swatch.png and its content, base64 encoded, is:\n\niVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAAGElEQVR42mNgaGggiA4oZMERw6gGWmgAAFDgiUHmF5AIAAAAAElFTkSuQmCC\n",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "image_tools"
+            ],
+            "max_calls": 6,
+            "route_reason": "The prompt gives the image inline and asks for facts only the image_tools tool can measure."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "tool_result_matches",
+          "params": {
+            "expect": [
+              {
+                "field": "results",
+                "fallback_field": "response.results",
+                "matches": "\"op\":\"palette\""
+              },
+              {
+                "field": "results",
+                "fallback_field": "response.results",
+                "matches": "\"hex\":\"#008080\""
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              {
+                "matches": "(?i)#?008080"
+              },
+              {
+                "matches": "\\b(75\\s*%|0\\.75|three[- ]quarters)"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+---- MODULE MCSecurityScanTriageUnlatched ----
+EXTENDS SecurityScanTriage
+====

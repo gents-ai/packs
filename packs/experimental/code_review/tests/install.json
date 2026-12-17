@@ -1,0 +1,34 @@
+{
+  "install": {
+    "documents": [
+      "Agent/review-recon",
+      "Agent/review-scan",
+      "Agent/review-triage",
+      "Agent/review-verify",
+      "AgentContext/review-recon-context",
+      "AgentContext/review-scan-context",
+      "AgentContext/review-triage-context",
+      "AgentContext/review-verify-context",
+      "AgentTarget/code-review-recon",
+      "AgentTarget/code-review-scan",
+      "AgentTarget/code-review-triage",
+      "AgentTarget/code-review-verify",
+      "CompactionConfig/review-compaction",
+      "EvalDefinition/code-review-behavior",
+      "Tools/review-changes-caller",
+      "Tools/review-recon",
+      "Tools/review-scan",
+      "Tools/review-triage",
+      "Tools/review-verify-tools"
+    ],
+    "slots": [
+      "coordinator",
+      "verifier",
+      "worker"
+    ],
+    "dependencies": [],
+    "plugins": [
+      "review_changes"
+    ]
+  }
+}

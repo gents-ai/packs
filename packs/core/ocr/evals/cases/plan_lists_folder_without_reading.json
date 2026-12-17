@@ -1,0 +1,89 @@
+{
+  "case_id": "plan_lists_folder_without_reading",
+  "split": "validation",
+  "reducer": "all",
+  "fixtures": {
+    "files": [
+      {
+        "path": "handbook/01-welcome.md",
+        "contents": "# Welcome\n\nBadge pickup is at the north desk, weekdays 08:30 to 10:00.\n"
+      },
+      {
+        "path": "handbook/02-shifts.csv",
+        "contents": "team,start,end\ndock,06:00,14:00\npacking,14:00,22:00\n"
+      },
+      {
+        "path": "handbook/03-safety.html",
+        "contents": "<!doctype html><html><head><title>Safety</title></head><body><h1>Safety</h1><p>Forklift lanes are marked in <b>yellow</b>.</p></body></html>\n"
+      }
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "plan",
+      "prompt": "Before I decide what to open: without reading their contents, list the files in the handbook folder with the format of each one.",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "ocr"
+            ],
+            "max_calls": 6,
+            "route_reason": "The prompt names a file in the working folder and asks what it holds, which only the ocr tool can read."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "tool_result_matches",
+          "params": {
+            "expect": [
+              {
+                "field": "documents",
+                "fallback_field": "response.documents",
+                "matches": "\"read\":\"cursor\""
+              },
+              {
+                "field": "documents",
+                "fallback_field": "response.documents",
+                "contains": "01-welcome.md"
+              },
+              {
+                "field": "documents",
+                "fallback_field": "response.documents",
+                "contains": "02-shifts.csv"
+              },
+              {
+                "field": "documents",
+                "fallback_field": "response.documents",
+                "contains": "03-safety.html"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "01-welcome.md",
+              "02-shifts.csv",
+              "03-safety.html",
+              {
+                "matches": "(?i)markdown"
+              },
+              {
+                "matches": "(?i)csv"
+              },
+              {
+                "matches": "(?i)html"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ]
+    }
+  ]
+}

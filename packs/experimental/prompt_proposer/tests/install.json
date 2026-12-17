@@ -1,0 +1,13 @@
+{
+  "install": {
+    "documents": [
+      "Agent/prompt-proposer",
+      "AgentContext/prompt-proposer-context",
+      "EvalDefinition/prompt-proposer-behavior",
+      "Tools/prompt-proposer-tools"
+    ],
+    "slots": [
+      "proposer"
+    ]
+  }
+}

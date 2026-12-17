@@ -1,0 +1,58 @@
+{
+  "case_id": "inline_bar",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "draw",
+      "prompt": "Draw a bar chart of these first-quarter sales by region with the charts tool, passing the rows inline: North 12, South 14, East 8, West 18 (columns region and q1). Then tell me which region is highest, which is lowest, and the total, taken from the tool's result.",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "charts"
+            ],
+            "max_calls": 3,
+            "route_reason": "The prompt asks for the charts tool."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "tool_result_matches",
+          "params": {
+            "expect": [
+              {
+                "field": "response.chart",
+                "equals": "bar"
+              },
+              {
+                "field": "response.alt",
+                "contains": "highest 18 at West"
+              },
+              {
+                "field": "response.alt",
+                "contains": "lowest 8 at East"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "West",
+              "East",
+              {
+                "matches": "\\b52\\b"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ]
+    }
+  ]
+}

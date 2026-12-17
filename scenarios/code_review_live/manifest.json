@@ -5,7 +5,6 @@
   "dependencies": ["code_review"],
   "description": "Live model run of the code_review review-changes workflow on a seeded-bug repository and a clean refactor.",
   "inference_slots": [{"agents": ["review-live-driver"], "description": "Drives the two review-changes runs and reports their counts.", "name": "driver"}],
-  "kind": "documents",
   "manifest_version": 1,
   "name": "code_review_live",
   "namespace": "gents",

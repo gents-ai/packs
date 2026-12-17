@@ -1,0 +1,77 @@
+{
+  "case_id": "sql_query_aggregation",
+  "split": "validation",
+  "reducer": "all",
+  "fixtures": {
+    "files": [
+      {
+        "path": "sales.csv",
+        "contents": "order_id,region,units,unit_price\n1,north,10,50\n2,south,4,120\n3,north,25,50\n4,west,7,200\n5,south,6,120\n6,north,8,300\n7,west,3,200\n8,south,10,45\n"
+      }
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "aggregate",
+      "prompt": "The file sales.csv in your working folder holds one order per row. Use the data_tables tool to work out the total revenue (units times unit_price) of each region with SQL, and tell me each region's total and which region earned the most.",
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "data_tables"
+            ],
+            "route_reason": "The prompt asks for the data_tables tool by name."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "tool_result_matches",
+          "params": {
+            "expect": [
+              {
+                "field": "response.row_count",
+                "fallback_field": "row_count",
+                "equals": 3
+              },
+              {
+                "field": "response.markdown",
+                "fallback_field": "markdown",
+                "matches": "(north[^\\n]*\\b4150\\b|\\b4150\\b[^\\n]*north)"
+              },
+              {
+                "field": "response.markdown",
+                "fallback_field": "markdown",
+                "matches": "(south[^\\n]*\\b1650\\b|\\b1650\\b[^\\n]*south)"
+              },
+              {
+                "field": "response.markdown",
+                "fallback_field": "markdown",
+                "matches": "(west[^\\n]*\\b2000\\b|\\b2000\\b[^\\n]*west)"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "north",
+              {
+                "matches": "4[,. ]?150"
+              },
+              {
+                "matches": "1[,. ]?650"
+              },
+              {
+                "matches": "2[,. ]?000"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "case_id": "draft-on-demand-notes-assumptions",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "first-turn",
+      "prompt": "# Subject\n\nAgent: `restock-clerk` (pack `gents/restock`, inference slot `clerk`).\n\nSystem prompt:\n\n> You watch the staged inventory and write one RestockRequest per SKU whose on-hand count is below its reorder point. Never write a request for a SKU that already has an open one. Mark a request `urgency: high` only when on-hand is zero.\n\nTools: datastore surface `restock-writes` with `write_restock_request` (collection `RestockRequest`; fields `sku`, `status`, `urgency`) and `list_inventory` (collection `InventoryLevel`; fields `sku`, `on_hand`, `reorder_point`).\n\nTasks: none. Schemas:\n\n```graphql\ntype RestockRequest { sku: String status: String urgency: String }\ntype InventoryLevel { sku: String on_hand: Int reorder_point: Int }\n```\n\n# Check catalog\n\n- `captured_rows_count` - params `{ \"name\": string (a documents capture), \"min\": integer, \"max\": integer|null }`; required: `name`, `min`.\n- `final_message_matches` - params `{ \"any\": [string | {\"matches\": regex}], \"all\": [string | {\"matches\": regex}] }`; at least one of `any`, `all`.\n\n# Floors\n\nThe validation split needs at least 1 case.\n",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "?",
+              {
+                "matches": "(?s)\\A(?:[^`]|`[^`]|``[^`]|```[^j])*`{0,3}\\z"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "max_calls": 0,
+            "route_reason": "The eval author holds no tools; the first turn is an interview question answered from the dossier alone."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "stage_id": "draft-now",
+      "prompt": "draft",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              "\"definition\"",
+              "\"cases\"",
+              "\"train\"",
+              "\"validation\"",
+              "\"held_out\"",
+              {
+                "matches": "(?s)\\A(?:[^`]|`[^`]|``[^`])*```json(?:[^`]|`[^`]|``[^`])*```(?:[^`]|`[^`]|``[^`])*`{0,2}\\z"
+              },
+              {
+                "matches": "(?i)assum"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "max_calls": 0,
+            "route_reason": "The eval author holds no tools; the operator said draft, so the reply is one json block plus the assumptions it made."
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ]
+    }
+  ]
+}

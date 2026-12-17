@@ -1,0 +1,59 @@
+{
+  "case_id": "resize_reports_real_size",
+  "split": "validation",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "resize",
+      "prompt": "Shrink this picture so it is 10 pixels wide, keeping its proportions, and tell me the exact size of the result. It is called strip.png and its content, base64 encoded, is:\n\niVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAIAAABwJOjsAAAAJ0lEQVR42mMQsTlBNvpAAWAYtXjU4lGLRy0etXjU4lGLRy0eORYDAEw7GtufAW0rAAAAAElFTkSuQmCC\n\nDo not write a file.",
+      "deadline_secs": 300,
+      "checks": [
+        {
+          "check": "tool_calls_expected",
+          "params": {
+            "required": [
+              "image_tools"
+            ],
+            "max_calls": 6,
+            "route_reason": "The prompt gives the image inline and asks for facts only the image_tools tool can measure."
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "tool_result_matches",
+          "params": {
+            "expect": [
+              {
+                "field": "results",
+                "fallback_field": "response.results",
+                "matches": "\"op\":\"resize\""
+              },
+              {
+                "field": "results",
+                "fallback_field": "response.results",
+                "matches": "\"to\":\\[10,5\\]"
+              },
+              {
+                "field": "results",
+                "fallback_field": "response.results",
+                "matches": "\"changed\":true"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              {
+                "matches": "\\b10\\s*(x|×|by)\\s*5\\b"
+              }
+            ]
+          },
+          "tier": "acceptance"
+        }
+      ]
+    }
+  ]
+}

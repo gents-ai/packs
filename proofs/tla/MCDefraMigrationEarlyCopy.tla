@@ -1,0 +1,3 @@
+---- MODULE MCDefraMigrationEarlyCopy ----
+EXTENDS DefraMigration
+====
