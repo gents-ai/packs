@@ -44,6 +44,59 @@ class MigrationTests(unittest.TestCase):
         self.assertIn({"file": "Podfile", "line": 1, "operation": "GRDB"}, result["sites"])
         self.assertNotIn("private", str(result))
 
+    def test_schema_semantics_are_grouped_without_copying_literals(self):
+        (self.root / "upgrade.sqm").write_text(
+            "PRAGMA key = 'secret_passphrase';\n"
+            "CREATE VIRTUAL TABLE docs USING fts5(body);\n"
+            "SAVEPOINT data; CREATE TABLE items (id INTEGER PRIMARY KEY, "
+            "doc INTEGER REFERENCES docs ON DELETE CASCADE, data BLOB DEFAULT NULL, "
+            "count INTEGER CHECK (count > 0)); RELEASE SAVEPOINT data;"
+        )
+        result = migrate.plan(self.root)
+        self.assertIn("upgrade.sqm", result["schema_files"])
+        topics = result["review_topics"]
+        for group, token in (("encryption", "PRAGMA KEY"), ("schema", "CREATE VIRTUAL TABLE"),
+                             ("constraints", "ON DELETE CASCADE"), ("constraints", "CHECK"),
+                             ("values", "BLOB"), ("queries", "FTS5"),
+                             ("transactions", "RELEASE SAVEPOINT")):
+            self.assertIn(token, topics[group])
+        self.assertNotIn("secret_passphrase", str(result))
+        self.assertIsNone(result["adapter"])
+
+    def test_build_dependencies_and_test_conventions(self):
+        (self.root / "app.csproj").write_text('<PackageReference Include="sqlite-net-pcl"/>')
+        (self.root / "Package.resolved").write_text('{"identity":"GRDB"}')
+        tests = ["androidTest/Store.kt", "test_store.py", "store.spec.ts", "store_test.go"]
+        for name in tests:
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.touch()
+        result = migrate.plan(self.root)
+        self.assertTrue(set(tests).issubset(result["test_sources"]))
+        self.assertIn("app.csproj", result["build_files"])
+        self.assertIn("Package.resolved", result["build_files"])
+        self.assertIn("SQLITE-NET-PCL", result["review_topics"]["bindings"])
+        self.assertIsNone(result["adapter"])
+
+    def test_unrecognized_schema_or_dynamic_query_blocks_rewrite(self):
+        for name, text in (("extra.sq", "-- unknown dialect"), ("Store.kt", "db.rawQuery(sql, args)")):
+            path = self.root / name
+            path.write_text(text)
+            result = migrate.plan(self.root)
+            self.assertIn(f"Additional persistence candidate: {name}", result["manual_review"])
+            self.assertEqual(result["edits"], {})
+            path.unlink()
+
+    def test_database_header_and_sidecars_are_excluded(self):
+        (self.root / "backup.swift").write_bytes(b"SQLite format 3\0SELECT")
+        (self.root / "app.DB-WAL").write_bytes(b"private")
+        result = migrate.plan(self.root)
+        for name in ("backup.swift", "app.DB-WAL"):
+            self.assertNotIn(name, result["files"])
+            self.assertFalse(any(site["file"] == name for site in result["sites"]))
+            self.assertTrue(any(name in warning for warning in result["manual_review"]))
+        self.assertIsNone(result["adapter"])
+
     def test_existing_destination_is_preserved(self):
         path = self.root / "Sources/Tasks/DefraStore.swift"
         path.write_text("custom")

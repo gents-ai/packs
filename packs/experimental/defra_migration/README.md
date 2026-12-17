@@ -180,3 +180,44 @@ generated app directory with `xcodebuild -scheme Tasks -destination
 'platform=iOS Simulator,id=<simulator-udid>' -parallel-testing-enabled NO test`.
 The tests use fresh temporary directories. The proof models cover approval,
 copy ordering, interruption and cutover under the stated two-row bound.
+
+## Review an unfamiliar app
+
+Run `python3 -B scripts/migrate.py plan APP --out /outside/app-plan.json` on
+a clean source copy. Inspect `schema_files` and `review_topics` alongside
+the detected build and test commands. These are source matches. Resolve
+dynamic queries, constraints, transaction scopes, encryption and driver
+bindings by hand before approving a rewrite. Never run discovered commands
+without inspecting them first.
+
+* [Flaskr rehearsal](fixtures/flaskr/README.md) covers a separate Python
+  application with an explicit adapter and its upstream tests.
+* [Ownership rehearsal](governance.md) exercises a proposed policy with
+  disposable identities. Replication stays off.
+
+## Verify the reviewed tree
+
+Export one record each from the trusted home into a single JSON object
+outside the checkout. Use keys `request`, `plan`, `approval`, `implementation`,
+`receipt` (the writer's WorkspaceReceipt) and `review` for the corresponding
+documents. Keep JSON-encoded path fields as strings. Verify the origin of
+the records independently. The script checks consistency, not authenticity.
+
+Run this while the sealed Git workspace still holds the tree object.
+
+```sh
+python3 -B scripts/test_handoff.py
+python3 -B scripts/handoff.py "$WORKSPACE" "$RECORDS" > "$REPORT"
+```
+
+On success, check the printed evidence against the actual logs, including
+skipped checks, deployment risks and rollback instructions. Stop on any
+unverified requirement. In the writer repository inspect the **two printed
+object IDs** with `git diff --no-renames BASE TREE --`. Never substitute the
+live working directory. To integrate manually, export that exact diff with
+`git diff --binary --full-index --no-ext-diff --no-textconv --no-renames BASE TREE --`
+to a new private patch file. In a separate clean checkout at BASE, run
+`git apply --check --index PATCH`, then `git apply --index PATCH` if approved.
+Require `git write-tree` to equal TREE before testing and committing. A
+different base or tree requires another review. Retain the old application
+and unchanged source until cutover has been verified.
