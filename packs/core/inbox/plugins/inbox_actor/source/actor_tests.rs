@@ -9,7 +9,7 @@ const NOW_TEXT: &str = "2026-12-17T12:00:00Z";
 const TWO_HOURS: u64 = 2 * 3_600_000;
 
 #[derive(Default)]
-struct Node {
+pub(crate) struct Node {
     docs: Vec<(String, Map<String, Value>)>,
     events: VecDeque<(Value, Vec<(String, Value)>)>,
     requests: Vec<Value>,
@@ -34,19 +34,19 @@ fn matches(doc: &Map<String, Value>, filter: &Value) -> bool {
 }
 
 impl Node {
-    fn add(&mut self, collection: &str, doc: Value) {
+    pub(crate) fn add(&mut self, collection: &str, doc: Value) {
         self.docs
             .push((collection.to_owned(), doc.as_object().unwrap().clone()));
     }
 
-    fn notice(&mut self, id: &str, status: &str, expires_at: Option<&str>) {
+    pub(crate) fn notice(&mut self, id: &str, status: &str, expires_at: Option<&str>) {
         self.add(
             "Notice",
             json!({"_docID": format!("doc-{id}"), "notice_id": id, "status": status, "expires_at": expires_at}),
         );
     }
 
-    fn action(&mut self, id: &str, notice_id: &str, action: &str) {
+    pub(crate) fn action(&mut self, id: &str, notice_id: &str, action: &str) {
         self.add(
             "NoticeAction",
             json!({"_docID": format!("doc-{id}"), "action_id": id, "notice_id": notice_id, "action": action, "status": "pending"}),
@@ -62,7 +62,7 @@ impl Node {
             .1
     }
 
-    fn notice_state(&self, id: &str) -> (Value, Value) {
+    pub(crate) fn notice_state(&self, id: &str) -> (Value, Value) {
         let doc = self.doc("Notice", "notice_id", id);
         (
             doc["status"].clone(),
@@ -70,7 +70,7 @@ impl Node {
         )
     }
 
-    fn action_state(&self, id: &str) -> Map<String, Value> {
+    pub(crate) fn action_state(&self, id: &str) -> Map<String, Value> {
         let mut doc = self.doc("NoticeAction", "action_id", id).clone();
         for field in ["_docID", "action_id", "notice_id", "action"] {
             doc.remove(field);

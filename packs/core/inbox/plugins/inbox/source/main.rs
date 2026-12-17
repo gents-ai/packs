@@ -5,6 +5,8 @@ use std::io::{Read, Write};
 
 #[cfg(test)]
 mod case_files_tests;
+#[cfg(test)]
+mod conformance_tests;
 mod help;
 #[cfg(test)]
 mod help_tests;
