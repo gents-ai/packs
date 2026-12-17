@@ -140,6 +140,11 @@ clears it; `expired` when nobody cleared it before `expires_at`. A notice only m
 a notice that has already moved past it changes nothing. A filing whose key has no open notice
 starts a new one, so the history of a subject stays readable with `{"verb": "list", "status": "all"}`.
 
+Only an open notice expires. An acknowledged notice never expires and is never deleted: it stays until
+a person or the filing Agent dismisses it, or that Agent deletes it. Each pass of the actor expires
+first and applies actions after, so a dismiss still pending when its notice's expiry passes is marked
+`applied` while the notice stays `expired`.
+
 What is kept: open and acknowledged notices and pending actions, however old. Dismissed and expired
 notices are deleted 30 days after they closed (their `updated_at`), and applied and refused actions 30
 days after they were applied, so the record of an acknowledge or dismiss is kept for 30 days. The actor
