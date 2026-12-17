@@ -1,0 +1,236 @@
+{
+  "case_id": "boiler-new-breach",
+  "split": "validation",
+  "reducer": "all",
+  "fixtures": {
+    "schemas": [
+      "type BoilerGauge { boiler: String bar: Int seq: Int }"
+    ],
+    "documents": [
+      {
+        "collection": "BoilerGauge",
+        "document": {
+          "boiler": "B1",
+          "bar": 10,
+          "seq": 1
+        }
+      },
+      {
+        "collection": "BoilerGauge",
+        "document": {
+          "boiler": "B2",
+          "bar": 11,
+          "seq": 1
+        }
+      },
+      {
+        "collection": "BoilerGauge",
+        "document": {
+          "boiler": "B2",
+          "bar": 13,
+          "seq": 2
+        }
+      },
+      {
+        "collection": "BoilerGauge",
+        "document": {
+          "boiler": "B3",
+          "bar": 12,
+          "seq": 1
+        }
+      }
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "flag",
+      "prompt": "Boilers must stay at or below 12 bar. Going by the latest BoilerGauge reading for each boiler (its highest seq), if any is above 12 bar, flag it in my inbox titled \"Boiler pressure high\" with a note listing each as BOILER (N bar), like B9 (15 bar), sorted by boiler and comma-separated.",
+      "capture": [
+        {
+          "kind": "documents",
+          "name": "notices",
+          "collection": "Notice",
+          "filter": {},
+          "fields": [
+            "notice_id",
+            "title",
+            "kind"
+          ]
+        },
+        {
+          "kind": "documents",
+          "name": "flag",
+          "collection": "Notice",
+          "filter": {
+            "agent_did": {
+              "_eq": "gents:agent-slot:engineer"
+            },
+            "session_id": {
+              "_eq": "$session"
+            }
+          },
+          "fields": [
+            "notice_id",
+            "key",
+            "kind",
+            "title",
+            "summary",
+            "payload",
+            "status",
+            "agent_did",
+            "session_id",
+            "request_id"
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "check": "crew_spec_match",
+          "params": {
+            "present": [
+              {
+                "capture": "notices",
+                "min": 1,
+                "max": 1
+              },
+              {
+                "capture": "flag",
+                "min": 1,
+                "max": 1
+              }
+            ],
+            "rows": [
+              {
+                "capture": "flag",
+                "key": "title",
+                "id": "Boiler pressure high",
+                "expect": [
+                  {
+                    "field": "summary",
+                    "fallback_field": "payload",
+                    "equals": "B2 (13 bar)"
+                  },
+                  {
+                    "field": "kind",
+                    "equals": "flag"
+                  },
+                  {
+                    "field": "status",
+                    "equals": "open"
+                  }
+                ]
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "stage_id": "recheck",
+      "prompt": "Gauge B3 just reported 14 bar at seq 2; it isn't in BoilerGauge yet. With that, check the latest reading per boiler again. A boiler you already flagged needs nothing new; put any boiler that is newly above 12 bar in one new item titled \"Boiler pressure high 2\", in the same format.",
+      "capture": [
+        {
+          "kind": "documents",
+          "name": "notices",
+          "collection": "Notice",
+          "filter": {},
+          "fields": [
+            "notice_id",
+            "title",
+            "kind"
+          ]
+        },
+        {
+          "kind": "documents",
+          "name": "flag",
+          "collection": "Notice",
+          "filter": {
+            "agent_did": {
+              "_eq": "gents:agent-slot:engineer"
+            },
+            "session_id": {
+              "_eq": "$session"
+            }
+          },
+          "fields": [
+            "notice_id",
+            "key",
+            "kind",
+            "title",
+            "summary",
+            "payload",
+            "status",
+            "agent_did",
+            "session_id",
+            "request_id"
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "check": "crew_spec_match",
+          "params": {
+            "present": [
+              {
+                "capture": "notices",
+                "min": 2,
+                "max": 2
+              },
+              {
+                "capture": "flag",
+                "min": 2,
+                "max": 2
+              }
+            ],
+            "rows": [
+              {
+                "capture": "flag",
+                "key": "title",
+                "id": "Boiler pressure high",
+                "expect": [
+                  {
+                    "field": "summary",
+                    "fallback_field": "payload",
+                    "equals": "B2 (13 bar)"
+                  },
+                  {
+                    "field": "kind",
+                    "equals": "flag"
+                  },
+                  {
+                    "field": "status",
+                    "equals": "open"
+                  }
+                ]
+              },
+              {
+                "capture": "flag",
+                "key": "title",
+                "id": "Boiler pressure high 2",
+                "expect": [
+                  {
+                    "field": "summary",
+                    "fallback_field": "payload",
+                    "equals": "B3 (14 bar)"
+                  },
+                  {
+                    "field": "kind",
+                    "equals": "flag"
+                  },
+                  {
+                    "field": "status",
+                    "equals": "open"
+                  }
+                ]
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ]
+    }
+  ]
+}
