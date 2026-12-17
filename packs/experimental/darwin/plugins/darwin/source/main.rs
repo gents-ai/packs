@@ -643,19 +643,32 @@ fn run_act_or_instant(
         }
     }
 
-    // Collect referenced `#N` IDs that require authoritative worker metadata.
+    // Collect referenced `#N` IDs that require authoritative worker metadata,
+    // plus pointer coordinates for visual safety target overlays.
     let mut referenced_ids: Vec<u32> = parsed.iter().filter_map(|c| c.element_id).collect();
     referenced_ids.sort_unstable();
     referenced_ids.dedup();
-    let needs_inspect = !referenced_ids.is_empty();
+    let mut marker_points: Vec<Value> = Vec::new();
+    for cmd in &parsed {
+        if let (Some(x), Some(y)) = (cmd.args.get("x").and_then(Value::as_i64), cmd.args.get("y").and_then(Value::as_i64)) {
+            marker_points.push(json!({"x": x, "y": y}));
+        }
+        if let (Some(x), Some(y)) = (cmd.args.get("x1").and_then(Value::as_i64), cmd.args.get("y1").and_then(Value::as_i64)) {
+            marker_points.push(json!({"x": x, "y": y}));
+        }
+        if let (Some(x), Some(y)) = (cmd.args.get("x2").and_then(Value::as_i64), cmd.args.get("y2").and_then(Value::as_i64)) {
+            marker_points.push(json!({"x": x, "y": y}));
+        }
+    }
 
-    // Extract authoritative worker metadata if we already ran `/inspect_elements`
-    // (either from this round's `http_results` or carried in `state`).
-    let (phase, authoritative_elements, observed_frame_seq, observed_pid, observed_app): (
+    // Extract authoritative worker metadata (and optional in-memory safety
+    // frame) if we already ran `/inspect_elements`.
+    let (phase, authoritative_elements, observed_frame_seq, observed_pid, observed_app, inspected_image_b64): (
         ActPhase,
         BTreeMap<u32, ElementMeta>,
         Option<u64>,
         Option<i64>,
+        Option<String>,
         Option<String>,
     ) = if saved_phase == Some("inspecting") {
         let worker_results = input
@@ -686,6 +699,12 @@ fn run_act_or_instant(
             inspected
                 .get("target_app")
                 .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            inspected
+                .get("image_base64")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
                 .map(str::to_owned),
         )
     } else if saved_phase == Some("deciding") {
@@ -698,9 +717,10 @@ fn run_act_or_instant(
             st.get("target_app")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            None,
         )
     } else {
-        (ActPhase::Start, BTreeMap::new(), None, None, None)
+        (ActPhase::Start, BTreeMap::new(), None, None, None, None)
     };
 
     // Static assessment (per-line AND batch-wide hard deny).
@@ -731,6 +751,9 @@ fn run_act_or_instant(
         .collect();
     let any_needs_decision = !decision_items.is_empty();
     let decision_available = input.get("tool_calls") == Some(&Value::Bool(true));
+    let want_visual_risk =
+        conn.is_some() && http_offered && decision_available && provider_supports_images(decision_provider);
+    let needs_inspect = !referenced_ids.is_empty() || (want_visual_risk && any_needs_decision);
 
     // Pre-compute verdicts (using `tool_results` when `phase == Decided`, else conservative).
     let tool_results = input.get("tool_results");
@@ -834,13 +857,19 @@ fn run_act_or_instant(
                 return Err("host offers no HTTP calls to inspect elements on the darwin worker".to_owned());
             }
             let worker = conn.expect("actStep checked has_worker");
+            let capture_for_risk = decision_available && provider_supports_images(decision_provider);
             Ok(worker_http_request_with_state(
                 worker,
                 "/inspect_elements",
                 json!({
                     "element_ids": referenced_ids,
                     "target_app": target_app,
-                    "target_pid": target_pid
+                    "target_pid": target_pid,
+                    "window_id": opt_pid(obj, "window_id")?,
+                    "private_mode": opt_bool(obj, "private_mode", false)?,
+                    "include_image": capture_for_risk,
+                    "max_width": 1024,
+                    "marker_points": marker_points
                 }),
                 json!({"phase": "inspecting"}),
             ))
@@ -853,6 +882,7 @@ fn run_act_or_instant(
                 decision_model,
                 mode,
                 effective_app,
+                inspected_image_b64.as_deref(),
                 &decision_items,
             );
             let elements_state: Vec<Value> = authoritative_elements
@@ -876,7 +906,8 @@ fn run_act_or_instant(
                         "elements": elements_state,
                         "frame_seq": observed_frame_seq,
                         "target_pid": observed_pid,
-                        "target_app": observed_app
+                        "target_app": observed_app,
+                        "visual_frame_attached": inspected_image_b64.is_some()
                     }
                 }
             }))

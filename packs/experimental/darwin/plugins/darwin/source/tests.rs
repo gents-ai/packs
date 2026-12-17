@@ -299,25 +299,85 @@ fn decide_checks_capabilities_early_and_compacts_large_ax_trees() {
 }
 
 #[test]
-fn act_risk_check_uses_d3_mini_schema_with_provenance_and_hosted_provider_omits_endpoint() {
-    let out = run(&json!({
+fn act_risk_check_captures_in_memory_frame_and_attaches_it_to_multimodal_decision() {
+    // Round 1: with a multimodal provider (d3_mini), even pixel/open commands
+    // first ask the worker `/inspect_elements` with `include_image: true` and `marker_points`.
+    let r1 = run(&json!({
+        "op": "act",
+        "mode": "drive",
+        "allow_drive": true,
+        "lines": ["click 520 310"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true
+    }))
+    .unwrap();
+    assert_eq!(
+        r1["http_calls"]["requests"][0]["url"],
+        "http://127.0.0.1:18775/inspect_elements"
+    );
+    let r1_body: Value = serde_json::from_str(r1["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
+    assert_eq!(r1_body["include_image"], true);
+    assert_eq!(r1_body["marker_points"], json!([{"x": 520, "y": 310}]));
+
+    // Round 2: worker returns annotated in-memory JPEG -> darwin attaches it to gents/decision!
+    let r2 = run(&json!({
+        "op": "act",
+        "mode": "drive",
+        "allow_drive": true,
+        "lines": ["click 520 310"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {
+            "worker": {
+                "status": 200,
+                "body": json!({
+                    "frame_seq": 9,
+                    "target_pid": 2655,
+                    "target_app": "Google Chrome",
+                    "elements": [],
+                    "width": 1024,
+                    "height": 640,
+                    "image_base64": "ANNOTATED_JPEG_B64",
+                    "image_mime": "image/jpeg"
+                }).to_string()
+            }
+        }
+    }))
+    .unwrap();
+    let args = &r2["tool_calls"]["requests"][0]["arguments"];
+    assert_eq!(args["provider"], "d3_mini");
+    assert_eq!(args["endpoint"], "local");
+    assert_eq!(args["schema"]["name"], "DarwinActionRisk");
+    assert_eq!(args["record"], true);
+    assert_eq!(args["triggered_by"], "tool:darwin/act");
+    assert_eq!(args["tags"], json!(["darwin", "safety", "drive", "visual"]));
+    assert_eq!(args["context"]["visual_target_highlighted"], true);
+    assert_eq!(args["images"][0]["mime"], "image/jpeg");
+    assert_eq!(args["images"][0]["data_base64"], "ANNOTATED_JPEG_B64");
+    // Image is never persisted in host state!
+    assert_eq!(r2["tool_calls"]["state"]["visual_frame_attached"], true);
+    assert!(r2["tool_calls"]["state"].get("image_base64").is_none());
+
+    // Text-only nemotron skips visual capture for non-element commands and goes straight to decision.
+    let nem = run(&json!({
         "op": "act",
         "mode": "background",
+        "decision_provider": "nemotron",
         "lines": ["open \"Safari\""],
         "service": service(),
         "http_calls": true,
         "tool_calls": true
     }))
     .unwrap();
-    let args = &out["tool_calls"]["requests"][0]["arguments"];
-    assert_eq!(args["provider"], "d3_mini");
-    assert_eq!(args["endpoint"], "local");
-    assert_eq!(args["schema"]["name"], "DarwinActionRisk");
-    assert_eq!(args["record"], true);
-    assert_eq!(args["triggered_by"], "tool:darwin/act");
-    assert_eq!(args["tags"], json!(["darwin", "safety", "background"]));
+    let n_args = &nem["tool_calls"]["requests"][0]["arguments"];
+    assert_eq!(n_args["provider"], "nemotron");
+    assert!(n_args.get("images").is_none());
+    assert_eq!(n_args["tags"], json!(["darwin", "safety", "background"]));
 
-    // Hosted provider omits self-hosted `endpoint` so gents/decision uses its pinned HTTPS origin.
+    // Hosted multimodal provider omits self-hosted `endpoint` and still attaches the frame.
     let hosted = run(&json!({
         "op": "act",
         "mode": "background",
@@ -326,13 +386,27 @@ fn act_risk_check_uses_d3_mini_schema_with_provenance_and_hosted_provider_omits_
         "lines": ["open \"Safari\""],
         "service": service(),
         "http_calls": true,
-        "tool_calls": true
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {
+            "worker": {
+                "status": 200,
+                "body": json!({
+                    "frame_seq": 10,
+                    "target_pid": 2655,
+                    "target_app": "Safari",
+                    "elements": [],
+                    "image_base64": "HOSTED_B64"
+                }).to_string()
+            }
+        }
     }))
     .unwrap();
     let h_args = &hosted["tool_calls"]["requests"][0]["arguments"];
     assert_eq!(h_args["provider"], "google");
     assert_eq!(h_args["model"], "gemini-decision-2");
     assert!(h_args.get("endpoint").is_none());
+    assert_eq!(h_args["images"][0]["data_base64"], "HOSTED_B64");
 }
 
 #[test]

@@ -27,11 +27,14 @@ third-party packages.
 
 - `help`: offline documentation (`topic`: `overview`, `commands`, `modes`,
   `safety`, `decision`, `setup`).
-- `doctor`: check macOS TCC permissions, displays, and frontmost app.
+- `doctor`: check macOS TCC permissions (`request_permissions: true` triggers native OS prompts), displays, and frontmost app.
 - `apps`: list running GUI apps (`pid`, `name`, `bundle_id`, `active`).
-- `observe`: capture frame JPEG + sanitized AX element table (`#N`).
+- `observe`: capture frame JPEG + sanitized AX element table (`#N`) + `windows` list (`window_id` selects a specific window; `include_ocr: true` runs on-device Vision OCR in memory).
 - `act`: parse, safety-gate, and execute `lines` in `mode` (`dry_run` default,
-  `background`, or `drive` with `allow_drive: true`).
+  `background`, or `drive` with `allow_drive: true`). When using a multimodal
+  decision provider (`d3_mini`, `systemone`, `typesafe`, `openrouter`, `openai`,
+  `google`), `act` automatically captures an in-memory frame with red target
+  highlights/crosshairs and attaches it to the `gents/decision` risk check.
 - `instant`: execute short phrases (`scroll down`, `next tab`, `zoom in`,
   `open Safari`, `press cmd+t`) through the same safety gate without planning.
 - `decide`: observe current state and ask `gents/decision` typed `questions`.

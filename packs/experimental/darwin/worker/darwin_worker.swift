@@ -393,7 +393,7 @@ final class DesktopEngine: @unchecked Sendable {
         return (200, out)
     }
 
-    // MARK: Authoritative Element Inspection (called by plugin before safety gate)
+    // MARK: Authoritative Element Inspection & Visual Safety Frame (called by plugin before safety gate)
 
     func inspectElements(params: [String: Any]) -> (Int, [String: Any]) {
         guard let ids = params["element_ids"] as? [Int] else {
@@ -401,35 +401,152 @@ final class DesktopEngine: @unchecked Sendable {
         }
         let targetApp = params["target_app"] as? String
         let targetPid = parsePositivePid(params["target_pid"])
+        let includeImage = (params["include_image"] as? Bool) ?? false
+        let privateMode = (params["private_mode"] as? Bool) ?? false
+        let windowIdParam = (params["window_id"] as? Int).flatMap { $0 > 0 ? UInt32($0) : nil }
+        let maxWidth = max(320, min(1600, (params["max_width"] as? Int) ?? 1024))
+        let pointerPoints = parseMarkerPoints(params["marker_points"])
 
         lock.lock()
         let frame = latestFrame
         lock.unlock()
 
-        guard let current = frame else {
-            return (409, ["error": "no active observation; call op=observe first"])
-        }
-        if let wantPid = targetPid, wantPid != current.pid {
-            return (409, ["error": "cached observation belongs to pid \(current.pid), not requested pid \(wantPid); re-observe"])
-        }
-        if let wantApp = targetApp?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !wantApp.isEmpty,
-           current.appName.lowercased() != wantApp.lowercased() {
-            return (409, ["error": "cached observation belongs to \(current.appName), not \(wantApp); re-observe"])
+        var found: [[String: Any]] = []
+        var targetBoxes: [[String: Int]] = []
+        var respFrameSeq: Any = NSNull()
+        var respPid: pid_t? = targetPid
+        var respApp: String = targetApp ?? ""
+
+        if !ids.isEmpty {
+            guard let current = frame else {
+                return (409, ["error": "no active observation; call op=observe first"])
+            }
+            if let wantPid = targetPid, wantPid != current.pid {
+                return (409, ["error": "cached observation belongs to pid \(current.pid), not requested pid \(wantPid); re-observe"])
+            }
+            if let wantApp = targetApp?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !wantApp.isEmpty,
+               current.appName.lowercased() != wantApp.lowercased() {
+                return (409, ["error": "cached observation belongs to \(current.appName), not \(wantApp); re-observe"])
+            }
+            respFrameSeq = current.frameSeq
+            respPid = current.pid
+            respApp = current.appName
+            for id in ids {
+                if let el = current.elements[id] {
+                    found.append(serializeElement(el))
+                    if let f = el.frame {
+                        targetBoxes.append(f)
+                    }
+                }
+            }
+        } else if let current = frame {
+            respFrameSeq = current.frameSeq
+            if respPid == nil { respPid = current.pid }
+            if respApp.isEmpty { respApp = current.appName }
+        } else if !fake, let resolved = resolveTargetApp(targetApp: targetApp, targetPid: targetPid) {
+            respPid = resolved.pid
+            respApp = resolved.name
         }
 
-        var found: [[String: Any]] = []
-        for id in ids {
-            if let el = current.elements[id] {
-                found.append(serializeElement(el))
+        var out: [String: Any] = [
+            "frame_seq": respFrameSeq,
+            "target_pid": respPid.map { Int($0) } as Any? ?? NSNull(),
+            "target_app": respApp,
+            "elements": found,
+        ]
+
+        if includeImage {
+            if fake {
+                out["width"] = 640
+                out["height"] = 400
+                out["image_base64"] = tinyFakeJpegBase64()
+                out["image_mime"] = "image/jpeg"
+            } else {
+                let capturePid: pid_t? = (privateMode || windowIdParam != nil) ? respPid : nil
+                if let captured = captureImageWithOrigin(privatePid: capturePid, windowId: windowIdParam, maxWidth: maxWidth) {
+                    let annotated = annotateSafetyTargets(
+                        captured.image,
+                        sourceRect: captured.sourceRect,
+                        boxes: targetBoxes,
+                        points: pointerPoints
+                    ) ?? captured.image
+                    if let encoded = encodeBoundedJpeg(annotated, maxBase64Bytes: 220_000) {
+                        out["width"] = encoded.width
+                        out["height"] = encoded.height
+                        out["image_base64"] = encoded.base64
+                        out["image_mime"] = "image/jpeg"
+                    }
+                } else {
+                    out["image_error"] = "Screen Recording permission required or target window unavailable"
+                }
             }
         }
-        return (200, [
-            "frame_seq": current.frameSeq,
-            "target_pid": Int(current.pid),
-            "target_app": current.appName,
-            "elements": found,
-        ])
+        return (200, out)
+    }
+
+    private func parseMarkerPoints(_ raw: Any?) -> [(x: Int, y: Int)] {
+        guard let arr = raw as? [[String: Any]] else { return [] }
+        var out: [(Int, Int)] = []
+        for item in arr.prefix(16) {
+            if let x = item["x"] as? Int, let y = item["y"] as? Int {
+                out.append((x, y))
+            }
+        }
+        return out
+    }
+
+    /// Draws high-contrast target highlights directly on an in-memory copy of
+    /// the captured frame so multimodal decision models see the exact button or
+    /// pixel coordinate an action is about to hit.
+    private func annotateSafetyTargets(
+        _ image: CGImage,
+        sourceRect: CGRect,
+        boxes: [[String: Int]],
+        points: [(x: Int, y: Int)]
+    ) -> CGImage? {
+        if boxes.isEmpty && points.isEmpty { return image }
+        let w = image.width
+        let h = image.height
+        guard w > 0, h > 0, sourceRect.width > 0, sourceRect.height > 0 else { return image }
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return image
+        }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let sx = CGFloat(w) / sourceRect.width
+        let sy = CGFloat(h) / sourceRect.height
+
+        ctx.setStrokeColor(red: 1.0, green: 0.15, blue: 0.15, alpha: 0.95)
+        ctx.setFillColor(red: 1.0, green: 0.15, blue: 0.15, alpha: 0.18)
+        ctx.setLineWidth(max(2.5, CGFloat(w) / 360.0))
+
+        for b in boxes {
+            guard let bx = b["x"], let by = b["y"], let bw = b["w"], let bh = b["h"], bw > 0, bh > 0 else { continue }
+            let rx = (CGFloat(bx) - sourceRect.origin.x) * sx
+            // CoreGraphics origin is bottom-left; macOS screen/AX coordinates are top-left.
+            let ryTop = (CGFloat(by) - sourceRect.origin.y) * sy
+            let rw = CGFloat(bw) * sx
+            let rh = CGFloat(bh) * sy
+            let rect = CGRect(x: rx, y: CGFloat(h) - ryTop - rh, width: rw, height: rh)
+            ctx.fill(rect)
+            ctx.stroke(rect)
+        }
+        for pt in points {
+            let px = (CGFloat(pt.x) - sourceRect.origin.x) * sx
+            let py = CGFloat(h) - ((CGFloat(pt.y) - sourceRect.origin.y) * sy)
+            let r: CGFloat = max(12.0, CGFloat(w) / 70.0)
+            ctx.strokeEllipse(in: CGRect(x: px - r, y: py - r, width: r * 2, height: r * 2))
+            ctx.move(to: CGPoint(x: px - r * 1.4, y: py))
+            ctx.addLine(to: CGPoint(x: px + r * 1.4, y: py))
+            ctx.move(to: CGPoint(x: px, y: py - r * 1.4))
+            ctx.addLine(to: CGPoint(x: px, y: py + r * 1.4))
+            ctx.strokePath()
+        }
+        return ctx.makeImage()
     }
 
     private func serializeElement(_ el: CachedElement) -> [String: Any] {
@@ -578,16 +695,19 @@ final class DesktopEngine: @unchecked Sendable {
     }
 
     private func captureImage(privatePid: pid_t?, windowId: UInt32?, maxWidth: Int) -> CGImage? {
+        return captureImageWithOrigin(privatePid: privatePid, windowId: windowId, maxWidth: maxWidth)?.image
+    }
+
+    private func captureImageWithOrigin(privatePid: pid_t?, windowId: UInt32?, maxWidth: Int) -> (image: CGImage, sourceRect: CGRect)? {
         guard CGPreflightScreenCaptureAccess() else { return nil }
         let sem = DispatchSemaphore(value: 0)
-        let box = LockedBox<CGImage?>(nil)
+        let box = LockedBox<(CGImage, CGRect)?>(nil)
         Task {
             defer { sem.signal() }
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                 let filter: SCContentFilter
-                let origW: CGFloat
-                let origH: CGFloat
+                let sourceRect: CGRect
                 if let wantId = windowId {
                     guard let win = content.windows.first(where: {
                         $0.windowID == wantId
@@ -598,8 +718,7 @@ final class DesktopEngine: @unchecked Sendable {
                         return
                     }
                     filter = SCContentFilter(desktopIndependentWindow: win)
-                    origW = win.frame.width
-                    origH = win.frame.height
+                    sourceRect = win.frame
                 } else if let pid = privatePid {
                     guard let win = content.windows.first(where: {
                         $0.owningApplication?.processID == pid
@@ -610,14 +729,14 @@ final class DesktopEngine: @unchecked Sendable {
                         return
                     }
                     filter = SCContentFilter(desktopIndependentWindow: win)
-                    origW = win.frame.width
-                    origH = win.frame.height
+                    sourceRect = win.frame
                 } else {
                     guard let display = content.displays.first else { return }
                     filter = SCContentFilter(display: display, excludingWindows: [])
-                    origW = CGFloat(display.width)
-                    origH = CGFloat(display.height)
+                    sourceRect = CGRect(x: CGFloat(display.frame.origin.x), y: CGFloat(display.frame.origin.y), width: CGFloat(display.width), height: CGFloat(display.height))
                 }
+                let origW = sourceRect.width
+                let origH = sourceRect.height
                 let targetW = max(1, min(Int(origW), maxWidth))
                 let targetH = max(1, Int(Double(origH) * (Double(targetW) / Double(max(1.0, origW)))))
                 let cfg = SCStreamConfiguration()
@@ -629,7 +748,7 @@ final class DesktopEngine: @unchecked Sendable {
                     contentFilter: filter,
                     configuration: cfg
                 )
-                box.set(img)
+                box.set((img, sourceRect))
             } catch {
                 logErr("ScreenCaptureKit error: \(error)")
             }

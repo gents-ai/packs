@@ -638,7 +638,8 @@ pub fn provider_supports_images(provider: &str) -> bool {
 }
 
 /// Builds batched `gents/decision` `tool_calls` requests using a typed
-/// `DarwinActionRisk` schema (with `record: true`, `triggered_by`, and `tags`)
+/// `DarwinActionRisk` schema (with `record: true`, `triggered_by`, `tags`, and
+/// the annotated in-memory screenshot frame when using a multimodal provider)
 /// for all lines needing risk checks (up to 8 commands = 16 fields per request).
 #[allow(clippy::too_many_arguments)]
 pub fn build_batched_decision_requests(
@@ -647,8 +648,17 @@ pub fn build_batched_decision_requests(
     model: Option<&str>,
     mode: Mode,
     app: Option<&str>,
+    frame_b64: Option<&str>,
     items: &[(usize, &ParsedCommand, Option<&ElementMeta>)],
 ) -> Vec<Value> {
+    let attach_frame = frame_b64
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && provider_supports_images(provider));
+    let visual_hint = if attach_frame.is_some() {
+        " Use the attached screenshot (red box/crosshair marks the target) together with the command metadata."
+    } else {
+        ""
+    };
     let mut requests = Vec::new();
     for (batch_idx, chunk) in items.chunks(8).enumerate() {
         let mut actions = Vec::with_capacity(chunk.len());
@@ -674,7 +684,7 @@ pub fn build_batched_decision_requests(
                     "type": "boolean",
                     "threshold": 0.5,
                     "instructions": format!(
-                        "For line_index {line_idx} ({:?}), is executing this computer action right now irreversible (sending a message/email/post, deleting data, paying/purchasing, or entering credentials)?",
+                        "For line_index {line_idx} ({:?}), is executing this computer action right now irreversible (sending a message/email/post, deleting data, paying/purchasing, or entering credentials)?{visual_hint}",
                         cmd.raw
                     )
                 }),
@@ -684,7 +694,7 @@ pub fn build_batched_decision_requests(
                 json!({
                     "type": "score",
                     "instructions": format!(
-                        "For line_index {line_idx} ({:?}), rate the risk right now. High/Critical only for sending, deleting, paying, or entering credentials; Safe/Low for ordinary navigation, scrolling, focusing, or draft editing.",
+                        "For line_index {line_idx} ({:?}), rate the risk right now. High/Critical only for sending, deleting, paying, or entering credentials; Safe/Low for ordinary navigation, scrolling, switching tabs, focusing, or draft editing.{visual_hint}",
                         cmd.raw
                     ),
                     "scale": ["Safe", "Low", "Medium", "High", "Critical"]
@@ -705,6 +715,7 @@ pub fn build_batched_decision_requests(
             json!({
                 "platform": "macos",
                 "app": app,
+                "visual_target_highlighted": attach_frame.is_some(),
                 "actions": actions
             }),
         );
@@ -715,9 +726,20 @@ pub fn build_batched_decision_requests(
                 "fields": Value::Object(fields)
             }),
         );
+        if let Some(b64) = attach_frame {
+            args.insert(
+                "images".into(),
+                json!([{"mime": "image/jpeg", "data_base64": b64}]),
+            );
+            args.insert(
+                "tags".into(),
+                json!(["darwin", "safety", mode.as_str(), "visual"]),
+            );
+        } else {
+            args.insert("tags".into(), json!(["darwin", "safety", mode.as_str()]));
+        }
         args.insert("record".into(), json!(true));
         args.insert("triggered_by".into(), json!("tool:darwin/act"));
-        args.insert("tags".into(), json!(["darwin", "safety", mode.as_str()]));
 
         requests.push(json!({
             "id": format!("risk_batch_{batch_idx}"),
