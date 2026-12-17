@@ -164,7 +164,9 @@ moves a notice forward and never opens one; and that the actor never deletes an 
 notice or a pending action, and deletes the rest only once they have been closed for more than 30 days.
 Two filings racing are not modelled: that case ends at the unique `notice_id`, as above.
 `source/conformance_tests.rs` in each plugin replays every case the model emits into
-`proofs/families.schema.json` against the plugin's own code.
+`proofs/families.schema.json` against the plugin's own code; the actor's replay also checks that every
+notice the actor moves or expires gets `updated_at` of that pass, which the 30 days of an expired notice
+rest on.
 
 ## Evals
 

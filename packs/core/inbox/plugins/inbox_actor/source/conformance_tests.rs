@@ -5,7 +5,9 @@
 //! not what the model emits now), so no Lean runs here; each family of the
 //! actor in that file must be replayed here exactly once. The node is the
 //! fake one of `actor_tests`, which compares times as the text they are
-//! written in.
+//! written in. Beyond the model, the replay checks that a notice an action
+//! moves or the sweep expires gets `updated_at` of that run and any other
+//! keeps it: pruning counts an expired notice's 30 days from that stamp.
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
@@ -105,6 +107,7 @@ fn next_status(case: &Value) -> Value {
 /// One pending action on a node holding its notice or not.
 fn settle(case: &Value) -> Value {
     let found = case["found"] == json!(true);
+    let before = &case["status"];
     let mut node = Node::default();
     if found {
         node.notice("k#1", text(&case["status"]), None);
@@ -116,12 +119,24 @@ fn settle(case: &Value) -> Value {
     node.action("a1", "k#1", action);
     assert_eq!(actions::apply(&mut node, NOW), Ok(1), "{case}");
     let notice = if found {
-        node.notice_state("k#1").0
+        let (status, updated_at) = node.notice_state("k#1");
+        let stamp = if status == *before {
+            Value::Null
+        } else {
+            json!(rfc3339(NOW))
+        };
+        assert_eq!(updated_at, stamp, "{case}: updated_at");
+        status
     } else {
         Value::Null
     };
-    let action = node.action_state("a1")["status"].clone();
-    json!({"action": action, "notice": notice})
+    let state = node.action_state("a1");
+    assert_eq!(
+        state["applied_at"],
+        json!(rfc3339(NOW)),
+        "{case}: applied_at"
+    );
+    json!({"action": state["status"], "notice": notice})
 }
 
 /// One notice on a node the sweep runs over.
@@ -130,8 +145,17 @@ fn expires(case: &Value) -> Value {
     let expires_at = written(&case["expires_at"]);
     node.notice("k#1", text(&case["status"]), Some(expires_at.as_str()));
     let expired = expiry::sweep(&mut node, clock(&case["now"])).expect("the sweep runs");
+    let (status, updated_at) = node.notice_state("k#1");
     if expired == 1 {
-        assert_eq!(node.notice_state("k#1").0, json!("expired"), "{case}");
+        assert_eq!(status, json!("expired"), "{case}");
+        assert_eq!(
+            updated_at,
+            json!(written(&case["now"])),
+            "{case}: updated_at"
+        );
+    } else {
+        assert_eq!(status, case["status"], "{case}");
+        assert_eq!(updated_at, Value::Null, "{case}: updated_at");
     }
     json!(expired == 1)
 }
@@ -154,7 +178,11 @@ fn every_family_of_the_actor_replays_the_model() {
     families.replay("next_status", next_status);
     families.replay("settle", settle);
     families.replay("expiry", expires);
-    families.replay("notice_pruning", |case| prunes("Notice", "updated_at", case));
-    families.replay("action_pruning", |case| prunes("NoticeAction", "applied_at", case));
+    families.replay("notice_pruning", |case| {
+        prunes("Notice", "updated_at", case)
+    });
+    families.replay("action_pruning", |case| {
+        prunes("NoticeAction", "applied_at", case)
+    });
     families.finish();
 }
