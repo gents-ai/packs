@@ -27,6 +27,8 @@ pub struct Finding {
     pub fix_kind: FixKind,
     pub fix: Option<String>,
     pub line_count: u32,
+    pub fingerprint: String,
+    pub confidence: f64,
 }
 
 /// One inline comment as the draft stores it and the post sends it.
@@ -39,6 +41,10 @@ pub struct Comment {
     pub severity: Severity,
     pub title: String,
     pub body: String,
+    #[serde(default)]
+    pub fingerprint: String,
+    #[serde(default)]
+    pub confidence: f64,
 }
 
 pub struct Draft {
@@ -106,7 +112,15 @@ fn location(f: &Finding) -> String {
     }
 }
 
-pub fn assemble(lead: &str, findings: &[Finding], notes: &[String], not_reviewed: &[(String, String)], files_read: u64) -> Draft {
+/// Body sections the program adds after the points.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Extras {
+    pub also_noticed: Vec<String>,
+    pub earlier: Vec<String>,
+    pub limitations: Vec<String>,
+}
+
+pub fn assemble(lead: &str, findings: &[Finding], notes: &[String], not_reviewed: &[(String, String)], files_read: u64, extras: &Extras) -> Draft {
     let mut body = String::new();
     let lead = clean(lead);
     if findings.is_empty() {
@@ -134,6 +148,19 @@ pub fn assemble(lead: &str, findings: &[Finding], notes: &[String], not_reviewed
     for f in findings.iter().filter(|f| !f.inline) {
         body.push_str(&format!("\n\n**{}** ({})\n\n{}", clean(&f.title), location(f), comment_body(f)));
     }
+    if !extras.earlier.is_empty() {
+        body.push_str("\n\nEarlier points:\n\n");
+        for line in &extras.earlier {
+            body.push_str(&format!("- {}\n", clean(line)));
+        }
+    }
+    if !extras.also_noticed.is_empty() {
+        body.push_str("\n\n<details><summary>Also noticed</summary>\n\n");
+        for line in &extras.also_noticed {
+            body.push_str(&format!("- {}\n", clean(line)));
+        }
+        body.push_str("\n</details>");
+    }
     let notes: Vec<String> = notes.iter().map(|n| clean(n)).filter(|n| !n.is_empty()).take(3).collect();
     if !notes.is_empty() {
         body.push_str("\n\n<details><summary>Already there before this change</summary>\n\n");
@@ -143,7 +170,10 @@ pub fn assemble(lead: &str, findings: &[Finding], notes: &[String], not_reviewed
         body.push_str("\n</details>");
     }
     let mut coverage = String::new();
-    if !not_reviewed.is_empty() {
+    for line in &extras.limitations {
+        coverage.push_str(&format!("- {}\n", clean(line)));
+    }
+    if !not_reviewed.is_empty() || !coverage.is_empty() {
         for (path, why) in not_reviewed.iter().take(30) {
             coverage.push_str(&format!("- `{path}`: {why}\n"));
         }
@@ -162,6 +192,8 @@ pub fn assemble(lead: &str, findings: &[Finding], notes: &[String], not_reviewed
             severity: f.severity,
             title: clean(&f.title),
             body: comment_body(f),
+            fingerprint: f.fingerprint.clone(),
+            confidence: f.confidence,
         })
         .collect();
     Draft { body: body.trim().to_owned(), comments, coverage }
@@ -186,6 +218,8 @@ mod tests {
             fix_kind: FixKind::Suggestion,
             fix: Some("    for i in 0..=n {".into()),
             line_count: 1,
+            fingerprint: "f".into(),
+            confidence: 0.9,
         }
     }
 
@@ -196,7 +230,7 @@ mod tests {
 
     #[test]
     fn layout_is_the_programs() {
-        let draft = assemble("Clear split of the parser.", &[finding(true, Severity::Blocker), finding(false, Severity::Issue)], &[], &[("big.bin".into(), "binary".into())], 3);
+        let draft = assemble("Clear split of the parser.", &[finding(true, Severity::Blocker), finding(false, Severity::Issue)], &[], &[("big.bin".into(), "binary".into())], 3, &Extras::default());
         assert!(draft.body.starts_with("Clear split of the parser."));
         assert!(draft.body.contains("One point needs a change before this merges: Off by one."));
         assert!(draft.body.contains("- `src/a.rs:12` Off by one"));
@@ -204,7 +238,7 @@ mod tests {
         assert_eq!(draft.comments.len(), 1);
         assert!(draft.comments[0].body.contains("```suggestion\n    for i in 0..=n {\n```"));
         assert!(!draft.comments[0].body.contains('\u{2014}'));
-        let empty = assemble("", &[], &[], &[], 1);
+        let empty = assemble("", &[], &[], &[], 1, &Extras::default());
         assert_eq!(empty.body, "Read the changes in 1 file; nothing to raise.");
     }
 }

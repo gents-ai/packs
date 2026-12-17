@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::answers::Side;
 use crate::markdown::Comment;
-use crate::settings::Settings;
+use crate::config::Settings;
 use crate::{wire, Call, NO_TOKEN};
 
 const DRAFT_FIELDS: &[&str] = &[
@@ -21,29 +21,17 @@ fn draft_query(call: &Call) -> Value {
     wire::data_query("draft", "ReviewDraft", json!({ "draft_id": { "_eq": call.draft_id } }), DRAFT_FIELDS, 1)
 }
 
-pub fn discard(call: &Call) -> Value {
-    if call.input.get("data_results").is_none() {
-        return wire::data_round(vec![draft_query(call)], json!({ "step": "load" }));
-    }
-    let Some(draft) = wire::rows(call.input, "draft").ok().and_then(|r| r.into_iter().next()) else {
-        return call.fail("no such draft", Vec::new());
-    };
-    if !POSTABLE.contains(&wire::text(&draft, "status")) {
-        return call.finish(Vec::new(), "info", &format!("the draft is already {}", wire::text(&draft, "status")), Vec::new());
-    }
-    let writes = vec![wire::update("ReviewDraft", wire::text(&draft, "_docID"), json!({ "status": "discarded", "updated_at": call.now }))];
-    call.finish(Vec::new(), "info", "draft discarded", writes)
-}
-
 pub fn run(call: &Call) -> Value {
     match call.step() {
         "start" => {
             let today = crate::time::iso(crate::time::day_start(call.now_ms));
             wire::data_round(
                 vec![
-                    crate::settings::query(),
+                    crate::config::query(),
                     draft_query(call),
-                    wire::data_query("posted_today", "ReviewDraft", json!({ "status": { "_eq": "posted" }, "posted_at": { "_ge": today } }), &["_docID"], 100),
+                    wire::data_query("posted_today", "ReviewDraft", json!({ "status": { "_eq": "posted" }, "posted_at": { "_ge": today }, "posted_by": { "_eq": "auto" } }), &["_docID"], 200),
+                    crate::target::query(&call.target_id),
+                    crate::record::query(&call.draft_id),
                 ],
                 json!({ "step": "load" }),
             )
@@ -64,7 +52,10 @@ fn set_draft(doc: &str, status: &str, call: &Call, extra: Value) -> Value {
 }
 
 fn load(call: &Call) -> Value {
-    let settings = Settings::from_input(call.input).unwrap_or_else(|_| Settings::off());
+    let (settings, refused) = Settings::from_input(call.input);
+    if let Some(error) = refused {
+        return call.fail(&error, Vec::new());
+    }
     let Some(draft) = wire::rows(call.input, "draft").ok().and_then(|r| r.into_iter().next()) else {
         return call.fail("no such draft", Vec::new());
     };
@@ -81,11 +72,13 @@ fn load(call: &Call) -> Value {
     }
     if call.origin == "auto" {
         let posted_today = wire::rows(call.input, "posted_today").map(|r| r.len()).unwrap_or(usize::MAX);
-        if !settings.enabled || !settings.auto_post || status != "approved" {
+        let mode = settings.repo(repo).map(|r| r.text("autopost").to_owned()).unwrap_or_default();
+        let own = crate::wire::rows(call.input, "target").ok().and_then(|r| r.into_iter().next()).is_some_and(|t| wire::flag(&t, "own"));
+        if !settings.enabled || !settings.flag("auto_post") || status != "approved" || mode == "off" || (mode == "own" && !own) {
             let doc = wire::text(&draft, "_docID");
-            return call.finish(Vec::new(), "info", "auto-post is off; the draft waits for the owner", vec![set_draft(doc, "draft", call, json!({}))]);
+            return call.finish(Vec::new(), "info", "automatic posting is off for this pull request; the draft waits for the owner", vec![set_draft(doc, "draft", call, json!({}))]);
         }
-        if posted_today >= settings.daily_post_limit {
+        if posted_today >= settings.usize("daily_post_limit") {
             let doc = wire::text(&draft, "_docID");
             return call.finish(Vec::new(), "warning", "the daily auto-post limit is reached; the draft waits for the owner", vec![set_draft(doc, "draft", call, json!({}))]);
         }
@@ -93,20 +86,48 @@ fn load(call: &Call) -> Value {
     let Some(token) = call.token.as_deref() else {
         return call.fail(NO_TOKEN, Vec::new());
     };
-    let number = wire::int(&draft, "number");
+    let mut number = wire::int(&draft, "number");
+    if number == 0 {
+        // A local review: it goes to the pull request the owner names, and
+        // only as what that pull request turns out to be.
+        if call.origin != "page" {
+            return call.fail("a local review is posted only by the owner", Vec::new());
+        }
+        let Some(record) = wire::rows(call.input, "record").ok().and_then(|r| r.into_iter().next()) else {
+            return call.fail("this draft has no local review record", Vec::new());
+        };
+        if !wire::flag(&record, "verified") {
+            return call.fail("the local review is not verified; check it again before posting", Vec::new());
+        }
+        if let Some(problem) = crate::record::integrity(&record) {
+            return call.fail(&problem, Vec::new());
+        }
+        number = call.payload_json()["number"].as_i64().unwrap_or(0);
+        if number <= 0 {
+            return call.fail("name the pull request to post this local review on", Vec::new());
+        }
+        let mut requests = vec![wire::github_get("pull", &format!("/repos/{repo}/pulls/{number}"), token), wire::github_get("user", "/user", token)];
+        for page in 1..=3 {
+            requests.push(wire::github_get(&format!("files{page}"), &format!("/repos/{repo}/pulls/{number}/files?per_page=100&page={page}"), token));
+        }
+        let mut draft = draft;
+        draft.insert("number".into(), json!(number));
+        return wire::http_round(requests, json!({ "step": "head", "draft": draft, "record": record, "auto_request_changes": false }));
+    }
     wire::http_round(
         vec![wire::github_get("pull", &format!("/repos/{repo}/pulls/{number}"), token), wire::github_get("user", "/user", token)],
-        json!({ "step": "head", "draft": draft }),
+        json!({ "step": "head", "draft": draft, "auto_request_changes": settings.flag("autopost_request_changes") }),
     )
 }
 
 /// The review GitHub receives. The event is the program's: REQUEST_CHANGES
 /// only for a draft with blockers on someone else's pull request, sent by
-/// the owner's own click; everything else is a COMMENT.
-pub fn review_request(draft: &serde_json::Map<String, Value>, own_pull: bool, by_owner: bool, inline: bool) -> Value {
+/// the owner's own click or by an automatic post the owner allowed to
+/// request changes; everything else is a COMMENT. APPROVE is never sent.
+pub fn review_request(draft: &serde_json::Map<String, Value>, own_pull: bool, may_request_changes: bool, inline: bool) -> Value {
     let comments: Vec<Comment> = serde_json::from_str(wire::text(draft, "findings")).unwrap_or_default();
     let wants_changes = wire::text(draft, "event") == "REQUEST_CHANGES";
-    let event = if wants_changes && by_owner && !own_pull { "REQUEST_CHANGES" } else { "COMMENT" };
+    let event = if wants_changes && may_request_changes && !own_pull { "REQUEST_CHANGES" } else { "COMMENT" };
     debug_assert!(EVENTS.contains(&event));
     let mut body = wire::text(draft, "body").to_owned();
     let mut inline_comments = Vec::new();
@@ -146,6 +167,27 @@ fn head(call: &Call) -> Value {
     if pull.get("state").and_then(Value::as_str) != Some("open") {
         return call.finish(Vec::new(), "warning", "the pull request is closed; the draft is stale", vec![set_draft(&doc, "stale", call, json!({}))]);
     }
+    let mut draft = draft;
+    let mut inline = true;
+    let mut record_writes = Vec::new();
+    if let Some(record) = call.state["record"].as_object() {
+        let files: Vec<Value> = (1..=3).filter_map(|p| wire::http(call.input, &format!("files{p}")).ok().filter(|a| a.ok()).and_then(|a| a.json())).flat_map(|v| v.as_array().cloned().unwrap_or_default()).collect();
+        let found = crate::local::pull_match(&crate::record::state_of(record), head_now, &files);
+        record_writes.push(wire::update("LocalReview", wire::text(record, "_docID"), json!({ "pr_number": wire::int(&draft, "number"), "pr_head_sha": head_now, "pr_match": found, "updated_at": call.now })));
+        if found == "differs" {
+            // The pull request is not what was read: the notes go as
+            // commentary in the body, never as comments on its lines.
+            inline = false;
+            let note = format!(
+                "These notes come from a review of a local state of this change that differs from the pull request's head `{}`; line references may not match.\n\n{}",
+                &head_now[..head_now.len().min(12)],
+                wire::text(&draft, "body")
+            );
+            draft.insert("body".into(), json!(note));
+            draft.insert("event".into(), json!("COMMENT"));
+        }
+        draft.insert("head_sha".into(), json!(head_now));
+    }
     if head_now != wire::text(&draft, "head_sha") {
         let message = format!("the head moved to {} since this draft was written; it is stale and was not posted", &head_now[..head_now.len().min(12)]);
         return call.finish(Vec::new(), "warning", &message, vec![set_draft(&doc, "stale", call, json!({ "error": message }))]);
@@ -159,12 +201,15 @@ fn head(call: &Call) -> Value {
     };
     let repo = wire::text(&draft, "repo");
     let number = wire::int(&draft, "number");
-    let body = review_request(&draft, own, call.origin == "page", true);
+    let may = call.origin == "page" || (call.origin == "auto" && call.state["auto_request_changes"].as_bool() == Some(true));
+    let body = review_request(&draft, own, may, inline);
     let path = format!("/repos/{repo}/pulls/{number}/reviews");
     let mut state = call.state.clone();
     state["step"] = json!("posted");
     state["own"] = json!(own);
-    state["inline"] = json!(true);
+    state["inline"] = json!(inline);
+    state["draft"] = Value::Object(draft.clone());
+    state["record_writes"] = Value::Array(record_writes);
     wire::http_round(vec![wire::github_post("review", &path, token, &body)], state)
 }
 
@@ -179,7 +224,9 @@ fn posted(call: &Call) -> Value {
     if answer.ok() {
         let url = answer.json().and_then(|v| v["html_url"].as_str().map(str::to_owned)).unwrap_or_default();
         let note = if inline { "posted" } else { "posted with the comments in the body (GitHub refused their lines)" };
-        return call.finish(Vec::new(), "info", &format!("{note}: {url}"), vec![set_draft(&doc, "posted", call, json!({ "posted_url": url, "posted_at": call.now, "error": "" }))]);
+        let mut writes = vec![set_draft(&doc, "posted", call, json!({ "number": wire::int(&draft, "number"), "posted_url": url, "posted_at": call.now, "posted_by": if call.origin == "auto" { "auto" } else { "owner" }, "error": "" }))];
+        writes.extend(call.state["record_writes"].as_array().cloned().unwrap_or_default());
+        return call.finish(Vec::new(), "info", &format!("{note}: {url}"), writes);
     }
     // GitHub refuses a review whose comment lines it cannot place; the
     // comments then go into the body rather than onto unchecked lines.
@@ -188,7 +235,8 @@ fn posted(call: &Call) -> Value {
             return call.fail(NO_TOKEN, Vec::new());
         };
         let own = call.state["own"].as_bool().unwrap_or(true);
-        let body = review_request(&draft, own, call.origin == "page", false);
+        let may = call.origin == "page" || (call.origin == "auto" && call.state["auto_request_changes"].as_bool() == Some(true));
+        let body = review_request(&draft, own, may, false);
         let path = format!("/repos/{}/pulls/{}/reviews", wire::text(&draft, "repo"), wire::int(&draft, "number"));
         let mut state = call.state.clone();
         state["inline"] = json!(false);

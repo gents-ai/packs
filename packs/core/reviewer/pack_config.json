@@ -30,11 +30,7 @@
           "fields": [
             "settings_id",
             "enabled",
-            "repos",
-            "auto_post",
-            "max_reviews",
-            "daily_post_limit",
-            "check_minutes",
+            "config",
             "updated_at"
           ],
           "filter_fields": [
@@ -50,7 +46,7 @@
           "key_fields": [
             "settings_id"
           ],
-          "description": "Save the reviewer settings: on or off, the repository allowlist, automatic posting and limits.",
+          "description": "Save the reviewer settings: on or off, and the validated configuration JSON.",
           "fields": [
             {
               "name": "settings_id",
@@ -61,23 +57,7 @@
               "required": true
             },
             {
-              "name": "repos",
-              "required": true
-            },
-            {
-              "name": "auto_post",
-              "required": true
-            },
-            {
-              "name": "max_reviews",
-              "required": true
-            },
-            {
-              "name": "daily_post_limit",
-              "required": true
-            },
-            {
-              "name": "check_minutes",
+              "name": "config",
               "required": true
             },
             {
@@ -90,12 +70,13 @@
           "kind": "query",
           "tool_name": "get_status",
           "collection": "ReviewerStatus",
-          "description": "Read the result of the last discovery check.",
+          "description": "Read the last check's status.",
           "fields": [
             "status_id",
             "level",
             "message",
-            "checked_at"
+            "checked_at",
+            "owner_login"
           ],
           "filter_fields": [
             {
@@ -114,29 +95,45 @@
             "number",
             "title",
             "author",
+            "author_type",
             "url",
             "head_sha",
             "base_ref",
             "is_draft",
             "pr_state",
             "pr_updated_at",
+            "own",
+            "requested",
+            "labels",
             "stage",
             "stage_note",
             "queued_at",
+            "run_id",
             "reviewed_sha",
             "failed_sha",
             "draft_id",
+            "review_count",
+            "last_review_at",
+            "hold",
+            "hold_reason",
+            "skip_until_sha",
+            "skip_reason",
+            "needs_you",
+            "dismissed",
             "updated_at"
           ],
           "filter_fields": [
-            {
-              "name": "target_id"
-            },
             {
               "name": "repo"
             },
             {
               "name": "stage"
+            },
+            {
+              "name": "pr_state"
+            },
+            {
+              "name": "target_id"
             }
           ]
         },
@@ -148,31 +145,151 @@
           "fields": [
             "draft_id",
             "target_id",
+            "run_id",
             "repo",
             "number",
             "head_sha",
             "event",
             "body",
             "findings",
+            "points",
             "findings_count",
             "blockers_count",
             "coverage",
+            "stats",
             "status",
+            "hold_note",
+            "edited",
+            "export",
             "posted_url",
             "posted_at",
+            "posted_by",
             "error",
             "created_at",
             "updated_at"
           ],
           "filter_fields": [
             {
-              "name": "draft_id"
+              "name": "status"
             },
             {
               "name": "target_id"
             },
             {
+              "name": "draft_id"
+            }
+          ]
+        },
+        {
+          "kind": "query",
+          "tool_name": "list_runs",
+          "collection": "ReviewRun",
+          "description": "List review runs.",
+          "fields": [
+            "run_id",
+            "target_id",
+            "repo",
+            "number",
+            "head_sha",
+            "mode",
+            "status",
+            "stage",
+            "data",
+            "retries",
+            "error",
+            "created_at",
+            "updated_at"
+          ],
+          "filter_fields": [
+            {
               "name": "status"
+            },
+            {
+              "name": "target_id"
+            },
+            {
+              "name": "run_id"
+            }
+          ]
+        },
+        {
+          "kind": "query",
+          "tool_name": "list_passes",
+          "collection": "ReviewPass",
+          "description": "List what each stage of a run did, with its usage.",
+          "fields": [
+            "pass_id",
+            "run_id",
+            "target_id",
+            "stage",
+            "unit",
+            "status",
+            "result",
+            "turns",
+            "model_calls",
+            "tool_calls",
+            "prompt_bytes",
+            "answer_bytes",
+            "ms",
+            "error",
+            "at"
+          ],
+          "filter_fields": [
+            {
+              "name": "run_id"
+            },
+            {
+              "name": "stage"
+            },
+            {
+              "name": "target_id"
+            }
+          ]
+        },
+        {
+          "kind": "query",
+          "tool_name": "list_local",
+          "collection": "LocalReview",
+          "description": "List the verifiable records of local reviews.",
+          "fields": [
+            "local_id",
+            "target_id",
+            "run_id",
+            "draft_id",
+            "repo",
+            "root",
+            "branch",
+            "commit_sha",
+            "base_sha",
+            "base_source",
+            "tree_hash",
+            "diff_hash",
+            "files",
+            "pack_version",
+            "prompts_version",
+            "stages",
+            "findings",
+            "record_hash",
+            "verified",
+            "verified_at",
+            "verified_against",
+            "mismatches",
+            "summary",
+            "pr_number",
+            "pr_head_sha",
+            "pr_match",
+            "created_at",
+            "updated_at"
+          ],
+          "filter_fields": [
+            {
+              "name": "target_id"
+            },
+            {
+              "name": "draft_id"
+            },
+            {
+              "name": "local_id"
             }
           ]
         },
@@ -180,7 +297,7 @@
           "kind": "query",
           "tool_name": "list_events",
           "collection": "ReviewerEvent",
-          "description": "List the reviewer's activity.",
+          "description": "List recent reviewer activity.",
           "fields": [
             "event_id",
             "chain_id",
@@ -192,7 +309,7 @@
           ],
           "filter_fields": [
             {
-              "name": "action"
+              "name": "target_id"
             },
             {
               "name": "level"
@@ -200,9 +317,10 @@
           ]
         },
         {
+          "kind": "create",
           "tool_name": "send_command",
           "collection": "ReviewCommand",
-          "description": "Ask the reviewer to check now, review again, post or discard a draft.",
+          "description": "Ask the reviewer to do something: sync, review, rereview, local, check, post, discard, edit, hold, release, skip, unskip, cancel or retry.",
           "fields": [
             {
               "name": "command_id",
@@ -218,11 +336,11 @@
             },
             {
               "name": "target_id",
-              "required": true
+              "required": false
             },
             {
               "name": "draft_id",
-              "required": true
+              "required": false
             },
             {
               "name": "origin",
@@ -234,7 +352,11 @@
             },
             {
               "name": "payload",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "path",
+              "required": false
             }
           ]
         }
@@ -247,16 +369,332 @@
       "display_name": "reviewer-commands",
       "source_collection": "ReviewCommand",
       "event_kind": "created",
-      "correlation_field": "chain_id"
+      "correlation_field": "chain_id",
+      "filter": "{ action: { _in: [\"sync\", \"review\", \"rereview\", \"local\", \"check\", \"finish\", \"post\", \"discard\", \"hold\", \"release\", \"skip\", \"unskip\", \"cancel\", \"edit\", \"retry\"] } }"
+    },
+    {
+      "event_source_id": "reviewer-triage",
+      "display_name": "reviewer-triage",
+      "source_collection": "ReviewCommand",
+      "event_kind": "created",
+      "correlation_field": "chain_id",
+      "filter": "{ action: { _eq: \"triage\" } }"
+    },
+    {
+      "event_source_id": "reviewer-find",
+      "display_name": "reviewer-find",
+      "source_collection": "ReviewCommand",
+      "event_kind": "created",
+      "correlation_field": "chain_id",
+      "filter": "{ action: { _eq: \"find\" } }"
+    },
+    {
+      "event_source_id": "reviewer-cross-check",
+      "display_name": "reviewer-cross-check",
+      "source_collection": "ReviewCommand",
+      "event_kind": "created",
+      "correlation_field": "chain_id",
+      "filter": "{ action: { _eq: \"cross_check\" } }"
+    },
+    {
+      "event_source_id": "reviewer-second-look",
+      "display_name": "reviewer-second-look",
+      "source_collection": "ReviewCommand",
+      "event_kind": "created",
+      "correlation_field": "chain_id",
+      "filter": "{ action: { _eq: \"second_look\" } }"
+    },
+    {
+      "event_source_id": "reviewer-audit",
+      "display_name": "reviewer-audit",
+      "source_collection": "ReviewCommand",
+      "event_kind": "created",
+      "correlation_field": "chain_id",
+      "filter": "{ action: { _eq: \"audit\" } }"
+    },
+    {
+      "event_source_id": "reviewer-verify",
+      "display_name": "reviewer-verify",
+      "source_collection": "ReviewCommand",
+      "event_kind": "created",
+      "correlation_field": "chain_id",
+      "filter": "{ action: { _eq: \"verify\" } }"
+    },
+    {
+      "event_source_id": "reviewer-escalate",
+      "display_name": "reviewer-escalate",
+      "source_collection": "ReviewCommand",
+      "event_kind": "created",
+      "correlation_field": "chain_id",
+      "filter": "{ action: { _eq: \"escalate\" } }"
+    },
+    {
+      "event_source_id": "reviewer-write",
+      "display_name": "reviewer-write",
+      "source_collection": "ReviewCommand",
+      "event_kind": "created",
+      "correlation_field": "chain_id",
+      "filter": "{ action: { _eq: \"write\" } }"
+    },
+    {
+      "event_source_id": "reviewer-suggest",
+      "display_name": "reviewer-suggest",
+      "source_collection": "ReviewCommand",
+      "event_kind": "created",
+      "correlation_field": "chain_id",
+      "filter": "{ action: { _eq: \"suggest\" } }"
     }
   ],
   "callbacks": [
     {
-      "callback_id": "reviewer-command",
-      "display_name": "reviewer-command",
+      "callback_id": "reviewer-commands",
+      "display_name": "reviewer-commands",
       "handler": {
         "kind": "plugin",
         "plugin": "reviewer",
+        "digest": "",
+        "correlation_field": "chain_id",
+        "max_attempts": 1,
+        "outputs": [
+          {
+            "name": "commands",
+            "collection": "ReviewCommand",
+            "schema": "ReviewCommand/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "many"
+          },
+          {
+            "name": "log",
+            "collection": "ReviewerEvent",
+            "schema": "ReviewerEvent/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "one"
+          }
+        ]
+      }
+    },
+    {
+      "callback_id": "reviewer-triage",
+      "display_name": "reviewer-triage",
+      "handler": {
+        "kind": "plugin",
+        "plugin": "reviewer_triage",
+        "digest": "",
+        "correlation_field": "chain_id",
+        "max_attempts": 1,
+        "outputs": [
+          {
+            "name": "commands",
+            "collection": "ReviewCommand",
+            "schema": "ReviewCommand/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "many"
+          },
+          {
+            "name": "log",
+            "collection": "ReviewerEvent",
+            "schema": "ReviewerEvent/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "one"
+          }
+        ]
+      }
+    },
+    {
+      "callback_id": "reviewer-find",
+      "display_name": "reviewer-find",
+      "handler": {
+        "kind": "plugin",
+        "plugin": "reviewer_find",
+        "digest": "",
+        "correlation_field": "chain_id",
+        "max_attempts": 1,
+        "outputs": [
+          {
+            "name": "commands",
+            "collection": "ReviewCommand",
+            "schema": "ReviewCommand/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "many"
+          },
+          {
+            "name": "log",
+            "collection": "ReviewerEvent",
+            "schema": "ReviewerEvent/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "one"
+          }
+        ]
+      }
+    },
+    {
+      "callback_id": "reviewer-cross-check",
+      "display_name": "reviewer-cross-check",
+      "handler": {
+        "kind": "plugin",
+        "plugin": "reviewer_cross_check",
+        "digest": "",
+        "correlation_field": "chain_id",
+        "max_attempts": 1,
+        "outputs": [
+          {
+            "name": "commands",
+            "collection": "ReviewCommand",
+            "schema": "ReviewCommand/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "many"
+          },
+          {
+            "name": "log",
+            "collection": "ReviewerEvent",
+            "schema": "ReviewerEvent/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "one"
+          }
+        ]
+      }
+    },
+    {
+      "callback_id": "reviewer-second-look",
+      "display_name": "reviewer-second-look",
+      "handler": {
+        "kind": "plugin",
+        "plugin": "reviewer_second_look",
+        "digest": "",
+        "correlation_field": "chain_id",
+        "max_attempts": 1,
+        "outputs": [
+          {
+            "name": "commands",
+            "collection": "ReviewCommand",
+            "schema": "ReviewCommand/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "many"
+          },
+          {
+            "name": "log",
+            "collection": "ReviewerEvent",
+            "schema": "ReviewerEvent/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "one"
+          }
+        ]
+      }
+    },
+    {
+      "callback_id": "reviewer-audit",
+      "display_name": "reviewer-audit",
+      "handler": {
+        "kind": "plugin",
+        "plugin": "reviewer_audit",
+        "digest": "",
+        "correlation_field": "chain_id",
+        "max_attempts": 1,
+        "outputs": [
+          {
+            "name": "commands",
+            "collection": "ReviewCommand",
+            "schema": "ReviewCommand/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "many"
+          },
+          {
+            "name": "log",
+            "collection": "ReviewerEvent",
+            "schema": "ReviewerEvent/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "one"
+          }
+        ]
+      }
+    },
+    {
+      "callback_id": "reviewer-verify",
+      "display_name": "reviewer-verify",
+      "handler": {
+        "kind": "plugin",
+        "plugin": "reviewer_verify",
+        "digest": "",
+        "correlation_field": "chain_id",
+        "max_attempts": 1,
+        "outputs": [
+          {
+            "name": "commands",
+            "collection": "ReviewCommand",
+            "schema": "ReviewCommand/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "many"
+          },
+          {
+            "name": "log",
+            "collection": "ReviewerEvent",
+            "schema": "ReviewerEvent/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "one"
+          }
+        ]
+      }
+    },
+    {
+      "callback_id": "reviewer-escalate",
+      "display_name": "reviewer-escalate",
+      "handler": {
+        "kind": "plugin",
+        "plugin": "reviewer_escalate",
+        "digest": "",
+        "correlation_field": "chain_id",
+        "max_attempts": 1,
+        "outputs": [
+          {
+            "name": "commands",
+            "collection": "ReviewCommand",
+            "schema": "ReviewCommand/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "many"
+          },
+          {
+            "name": "log",
+            "collection": "ReviewerEvent",
+            "schema": "ReviewerEvent/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "one"
+          }
+        ]
+      }
+    },
+    {
+      "callback_id": "reviewer-write",
+      "display_name": "reviewer-write",
+      "handler": {
+        "kind": "plugin",
+        "plugin": "reviewer_write",
+        "digest": "",
+        "correlation_field": "chain_id",
+        "max_attempts": 1,
+        "outputs": [
+          {
+            "name": "commands",
+            "collection": "ReviewCommand",
+            "schema": "ReviewCommand/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "many"
+          },
+          {
+            "name": "log",
+            "collection": "ReviewerEvent",
+            "schema": "ReviewerEvent/v1",
+            "correlation_field": "chain_id",
+            "cardinality": "one"
+          }
+        ]
+      }
+    },
+    {
+      "callback_id": "reviewer-suggest",
+      "display_name": "reviewer-suggest",
+      "handler": {
+        "kind": "plugin",
+        "plugin": "reviewer_suggest",
         "digest": "",
         "correlation_field": "chain_id",
         "max_attempts": 1,
@@ -281,10 +719,10 @@
   ],
   "callback_bindings": [
     {
-      "binding_id": "reviewer-command",
+      "binding_id": "reviewer-commands",
       "agent_did": "gents:agent-slot:reviewer",
       "event_source_id": "reviewer-commands",
-      "callback_id": "reviewer-command",
+      "callback_id": "reviewer-commands",
       "input_fields": [
         "command_id",
         "chain_id",
@@ -293,7 +731,161 @@
         "draft_id",
         "origin",
         "requested_at",
-        "payload"
+        "payload",
+        "path"
+      ]
+    },
+    {
+      "binding_id": "reviewer-triage",
+      "agent_did": "gents:agent-slot:reviewer",
+      "event_source_id": "reviewer-triage",
+      "callback_id": "reviewer-triage",
+      "input_fields": [
+        "command_id",
+        "chain_id",
+        "action",
+        "target_id",
+        "draft_id",
+        "origin",
+        "requested_at",
+        "payload",
+        "path"
+      ]
+    },
+    {
+      "binding_id": "reviewer-find",
+      "agent_did": "gents:agent-slot:reviewer",
+      "event_source_id": "reviewer-find",
+      "callback_id": "reviewer-find",
+      "input_fields": [
+        "command_id",
+        "chain_id",
+        "action",
+        "target_id",
+        "draft_id",
+        "origin",
+        "requested_at",
+        "payload",
+        "path"
+      ]
+    },
+    {
+      "binding_id": "reviewer-cross-check",
+      "agent_did": "gents:agent-slot:reviewer",
+      "event_source_id": "reviewer-cross-check",
+      "callback_id": "reviewer-cross-check",
+      "input_fields": [
+        "command_id",
+        "chain_id",
+        "action",
+        "target_id",
+        "draft_id",
+        "origin",
+        "requested_at",
+        "payload",
+        "path"
+      ]
+    },
+    {
+      "binding_id": "reviewer-second-look",
+      "agent_did": "gents:agent-slot:reviewer",
+      "event_source_id": "reviewer-second-look",
+      "callback_id": "reviewer-second-look",
+      "input_fields": [
+        "command_id",
+        "chain_id",
+        "action",
+        "target_id",
+        "draft_id",
+        "origin",
+        "requested_at",
+        "payload",
+        "path"
+      ]
+    },
+    {
+      "binding_id": "reviewer-audit",
+      "agent_did": "gents:agent-slot:reviewer",
+      "event_source_id": "reviewer-audit",
+      "callback_id": "reviewer-audit",
+      "input_fields": [
+        "command_id",
+        "chain_id",
+        "action",
+        "target_id",
+        "draft_id",
+        "origin",
+        "requested_at",
+        "payload",
+        "path"
+      ]
+    },
+    {
+      "binding_id": "reviewer-verify",
+      "agent_did": "gents:agent-slot:reviewer",
+      "event_source_id": "reviewer-verify",
+      "callback_id": "reviewer-verify",
+      "input_fields": [
+        "command_id",
+        "chain_id",
+        "action",
+        "target_id",
+        "draft_id",
+        "origin",
+        "requested_at",
+        "payload",
+        "path"
+      ]
+    },
+    {
+      "binding_id": "reviewer-escalate",
+      "agent_did": "gents:agent-slot:reviewer",
+      "event_source_id": "reviewer-escalate",
+      "callback_id": "reviewer-escalate",
+      "input_fields": [
+        "command_id",
+        "chain_id",
+        "action",
+        "target_id",
+        "draft_id",
+        "origin",
+        "requested_at",
+        "payload",
+        "path"
+      ]
+    },
+    {
+      "binding_id": "reviewer-write",
+      "agent_did": "gents:agent-slot:reviewer",
+      "event_source_id": "reviewer-write",
+      "callback_id": "reviewer-write",
+      "input_fields": [
+        "command_id",
+        "chain_id",
+        "action",
+        "target_id",
+        "draft_id",
+        "origin",
+        "requested_at",
+        "payload",
+        "path"
+      ]
+    },
+    {
+      "binding_id": "reviewer-suggest",
+      "agent_did": "gents:agent-slot:reviewer",
+      "event_source_id": "reviewer-suggest",
+      "callback_id": "reviewer-suggest",
+      "input_fields": [
+        "command_id",
+        "chain_id",
+        "action",
+        "target_id",
+        "draft_id",
+        "origin",
+        "requested_at",
+        "payload",
+        "path"
       ]
     }
   ],
@@ -302,7 +894,7 @@
       "page_id": "reviewer",
       "display_name": "Reviewer",
       "description": "Pull-request review drafts, posted only when you approve them.",
-      "module": "./pages/reviewer/page.js",
+      "module": "./pages/reviewer/page.jsx",
       "data": [
         {
           "surface": "reviewer",
@@ -312,6 +904,9 @@
             "get_status",
             "list_targets",
             "list_drafts",
+            "list_runs",
+            "list_passes",
+            "list_local",
             "list_events",
             "send_command"
           ]

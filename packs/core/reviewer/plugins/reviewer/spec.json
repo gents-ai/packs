@@ -1,0 +1,646 @@
+{
+  "max_repos": 16,
+  "groups": [
+    {
+      "title": "Schedule",
+      "fields": [
+        {
+          "key": "check_minutes",
+          "type": "int",
+          "min": 1,
+          "max": 60,
+          "default": 5,
+          "label": "Check every (minutes)"
+        },
+        {
+          "key": "max_reviews",
+          "type": "int",
+          "min": 1,
+          "max": 5,
+          "default": 2,
+          "label": "Reviews at a time"
+        },
+        {
+          "key": "daily_review_limit",
+          "type": "int",
+          "min": 1,
+          "max": 500,
+          "default": 40,
+          "label": "Reviews started per day"
+        }
+      ]
+    },
+    {
+      "title": "Posting",
+      "fields": [
+        {
+          "key": "auto_post",
+          "type": "bool",
+          "default": false,
+          "label": "Post automatically (master switch)"
+        },
+        {
+          "key": "autopost_request_changes",
+          "type": "bool",
+          "default": false,
+          "label": "Automatic posts may request changes"
+        },
+        {
+          "key": "auto_post_quality_holds",
+          "type": "bool",
+          "default": true,
+          "label": "Hold automatic posts that look unsound"
+        },
+        {
+          "key": "auto_max_inline_comments",
+          "type": "int",
+          "min": 0,
+          "max": 20,
+          "default": 5,
+          "label": "Inline comments an automatic post may carry"
+        },
+        {
+          "key": "auto_min_confidence",
+          "type": "number",
+          "min": 0.5,
+          "max": 1,
+          "default": 0.85,
+          "label": "Confidence an automatic post needs"
+        },
+        {
+          "key": "daily_post_limit",
+          "type": "int",
+          "min": 0,
+          "max": 100,
+          "default": 10,
+          "label": "Automatic posts per day"
+        },
+        {
+          "key": "post_clean_reviews",
+          "type": "bool",
+          "default": false,
+          "label": "Post automatically when there is nothing to raise"
+        },
+        {
+          "key": "request_changes_when",
+          "type": "enum",
+          "values": [
+            "blockers",
+            "never"
+          ],
+          "default": "blockers",
+          "label": "Request changes"
+        },
+        {
+          "key": "suggest_changes",
+          "type": "bool",
+          "default": false,
+          "label": "Add suggested changes to findings"
+        }
+      ]
+    },
+    {
+      "title": "Authors",
+      "fields": [
+        {
+          "key": "trusted_author_org",
+          "type": "login",
+          "default": "",
+          "label": "Review only members of this organization"
+        },
+        {
+          "key": "trusted_author_teams",
+          "type": "list",
+          "item": "team",
+          "max_items": 20,
+          "default": [],
+          "label": "Only these teams of that organization"
+        },
+        {
+          "key": "skip_authors",
+          "type": "list",
+          "item": "login",
+          "max_items": 50,
+          "default": [],
+          "label": "Never review these authors"
+        },
+        {
+          "key": "skip_bot_authors",
+          "type": "bool",
+          "default": true,
+          "label": "Skip bot authors"
+        }
+      ]
+    },
+    {
+      "title": "Skipping",
+      "fields": [
+        {
+          "key": "skip_drafts",
+          "type": "bool",
+          "default": true,
+          "label": "Skip draft pull requests"
+        },
+        {
+          "key": "skip_batch_prs",
+          "type": "bool",
+          "default": true,
+          "label": "Skip aggregate batch pull requests"
+        },
+        {
+          "key": "skip_approved",
+          "type": "enum",
+          "values": [
+            "any",
+            "owner",
+            "off"
+          ],
+          "default": "any",
+          "label": "Skip approved pull requests"
+        },
+        {
+          "key": "skip_merge_queue",
+          "type": "bool",
+          "default": true,
+          "label": "Skip pull requests in the merge queue"
+        },
+        {
+          "key": "skip_labels",
+          "type": "list",
+          "item": "text",
+          "max_items": 20,
+          "default": [
+            "no-review",
+            "skip-review"
+          ],
+          "label": "Skip labels"
+        },
+        {
+          "key": "skip_title_phrases",
+          "type": "list",
+          "item": "text",
+          "max_items": 20,
+          "default": [
+            "do not review",
+            "don't review"
+          ],
+          "label": "Skip title phrases"
+        },
+        {
+          "key": "generated_globs",
+          "type": "list",
+          "item": "glob",
+          "max_items": 60,
+          "default": [
+            "Cargo.lock",
+            "*.lock",
+            "package-lock.json",
+            "pnpm-lock.yaml",
+            "go.sum",
+            "vendor/**",
+            "**/vendor/**",
+            "**/*.snap",
+            "**/__snapshots__/**",
+            "*.schema.json",
+            "*.generated.*",
+            "*.pb.go",
+            "*.min.js"
+          ],
+          "label": "Generated or vendored files (globs)"
+        }
+      ]
+    },
+    {
+      "title": "Findings",
+      "fields": [
+        {
+          "key": "max_candidates",
+          "type": "int",
+          "min": 1,
+          "max": 40,
+          "default": 20,
+          "label": "Candidates verified per review"
+        },
+        {
+          "key": "min_confidence",
+          "type": "number",
+          "min": 0.5,
+          "max": 1,
+          "default": 0.7,
+          "label": "Confidence a finding needs"
+        },
+        {
+          "key": "min_blocking_confidence",
+          "type": "number",
+          "min": 0.5,
+          "max": 1,
+          "default": 0.9,
+          "label": "Confidence a blocker needs"
+        },
+        {
+          "key": "max_inline_comments",
+          "type": "int",
+          "min": 1,
+          "max": 30,
+          "default": 7,
+          "label": "Inline comments per review"
+        },
+        {
+          "key": "max_also_noticed",
+          "type": "int",
+          "min": 0,
+          "max": 20,
+          "default": 5,
+          "label": "Also-noticed points per review"
+        },
+        {
+          "key": "confirm_findings",
+          "type": "bool",
+          "default": true,
+          "label": "Confirm blockers with a second verification"
+        },
+        {
+          "key": "max_escalations",
+          "type": "int",
+          "min": 0,
+          "max": 30,
+          "default": 14,
+          "label": "Second verifications per review"
+        }
+      ]
+    },
+    {
+      "title": "Reading",
+      "fields": [
+        {
+          "key": "max_turns_find",
+          "type": "int",
+          "min": 2,
+          "max": 40,
+          "default": 24,
+          "label": "Turns: find"
+        },
+        {
+          "key": "max_turns_cross_check",
+          "type": "int",
+          "min": 2,
+          "max": 40,
+          "default": 14,
+          "label": "Turns: cross-check"
+        },
+        {
+          "key": "max_turns_second_look",
+          "type": "int",
+          "min": 2,
+          "max": 40,
+          "default": 10,
+          "label": "Turns: second look"
+        },
+        {
+          "key": "max_turns_audit",
+          "type": "int",
+          "min": 2,
+          "max": 40,
+          "default": 8,
+          "label": "Turns: audit"
+        },
+        {
+          "key": "max_turns_verify",
+          "type": "int",
+          "min": 2,
+          "max": 40,
+          "default": 12,
+          "label": "Turns: verify"
+        },
+        {
+          "key": "max_turns_triage",
+          "type": "int",
+          "min": 2,
+          "max": 40,
+          "default": 12,
+          "label": "Turns: triage"
+        },
+        {
+          "key": "max_turns_suggest",
+          "type": "int",
+          "min": 2,
+          "max": 40,
+          "default": 8,
+          "label": "Turns: suggest"
+        },
+        {
+          "key": "max_tool_calls_find",
+          "type": "int",
+          "min": 0,
+          "max": 200,
+          "default": 80,
+          "label": "Reads per slice: find"
+        },
+        {
+          "key": "max_tool_calls_cross_check",
+          "type": "int",
+          "min": 0,
+          "max": 200,
+          "default": 60,
+          "label": "Reads per slice: cross-check"
+        },
+        {
+          "key": "max_tool_calls_second_look",
+          "type": "int",
+          "min": 0,
+          "max": 200,
+          "default": 40,
+          "label": "Reads per slice: second look"
+        },
+        {
+          "key": "max_tool_calls_audit",
+          "type": "int",
+          "min": 0,
+          "max": 200,
+          "default": 30,
+          "label": "Reads per slice: audit"
+        },
+        {
+          "key": "max_tool_calls_verify",
+          "type": "int",
+          "min": 0,
+          "max": 200,
+          "default": 30,
+          "label": "Reads per candidate: verify"
+        },
+        {
+          "key": "max_tool_calls_triage",
+          "type": "int",
+          "min": 0,
+          "max": 200,
+          "default": 30,
+          "label": "Reads: triage"
+        },
+        {
+          "key": "max_tool_calls_suggest",
+          "type": "int",
+          "min": 0,
+          "max": 200,
+          "default": 20,
+          "label": "Reads: suggest"
+        },
+        {
+          "key": "max_tool_calls_per_review",
+          "type": "int",
+          "min": 10,
+          "max": 5000,
+          "default": 3000,
+          "label": "Reads per review"
+        },
+        {
+          "key": "max_coverage_nudges",
+          "type": "int",
+          "min": 0,
+          "max": 5,
+          "default": 2,
+          "label": "Times an incomplete reading is sent back"
+        },
+        {
+          "key": "cross_check_min_changed_lines",
+          "type": "int",
+          "min": 0,
+          "max": 100000,
+          "default": 0,
+          "label": "Changed lines before a cross-check"
+        },
+        {
+          "key": "second_look_min_changed_lines",
+          "type": "int",
+          "min": 0,
+          "max": 100000,
+          "default": 0,
+          "label": "Changed lines before a second look"
+        },
+        {
+          "key": "min_risk",
+          "type": "number",
+          "min": 0,
+          "max": 20,
+          "default": 12,
+          "label": "Risk score that earns an audit"
+        },
+        {
+          "key": "max_audits",
+          "type": "int",
+          "min": 0,
+          "max": 20,
+          "default": 10,
+          "label": "Audits per review"
+        },
+        {
+          "key": "slice_above_changed_lines",
+          "type": "int",
+          "min": 50,
+          "max": 100000,
+          "default": 400,
+          "label": "Slice a change above (changed lines)"
+        },
+        {
+          "key": "slice_max_changed_lines",
+          "type": "int",
+          "min": 50,
+          "max": 5000,
+          "default": 600,
+          "label": "Changed lines per slice"
+        },
+        {
+          "key": "slice_max_files",
+          "type": "int",
+          "min": 1,
+          "max": 50,
+          "default": 12,
+          "label": "Files per slice"
+        },
+        {
+          "key": "max_slices",
+          "type": "int",
+          "min": 1,
+          "max": 24,
+          "default": 12,
+          "label": "Slices per review"
+        },
+        {
+          "key": "max_changed_lines",
+          "type": "int",
+          "min": 100,
+          "max": 200000,
+          "default": 60000,
+          "label": "Largest change reviewed (changed lines)"
+        },
+        {
+          "key": "tool_max_bytes",
+          "type": "int",
+          "min": 4000,
+          "max": 100000,
+          "default": 40000,
+          "label": "Bytes per read"
+        },
+        {
+          "key": "max_rule_file_bytes",
+          "type": "int",
+          "min": 1000,
+          "max": 200000,
+          "default": 60000,
+          "label": "Bytes of house rules"
+        }
+      ]
+    },
+    {
+      "title": "Re-reviews",
+      "fields": [
+        {
+          "key": "rereview_min_gap_minutes",
+          "type": "int",
+          "min": 0,
+          "max": 10080,
+          "default": 180,
+          "label": "Minutes between re-reviews"
+        },
+        {
+          "key": "rereview_max_per_day",
+          "type": "int",
+          "min": 0,
+          "max": 50,
+          "default": 4,
+          "label": "Re-reviews per pull request per day"
+        },
+        {
+          "key": "rereview_max_per_pr",
+          "type": "int",
+          "min": 0,
+          "max": 100,
+          "default": 5,
+          "label": "Re-reviews per pull request"
+        },
+        {
+          "key": "rereview_min_changed_lines",
+          "type": "int",
+          "min": 0,
+          "max": 10000,
+          "default": 1,
+          "label": "Changed lines that earn a re-review"
+        }
+      ]
+    },
+    {
+      "title": "Local changes",
+      "fields": [
+        {
+          "key": "local_max_files",
+          "type": "int",
+          "min": 100,
+          "max": 100000,
+          "default": 20000,
+          "label": "Most files walked in a local working tree"
+        },
+        {
+          "key": "local_max_changed_files",
+          "type": "int",
+          "min": 1,
+          "max": 200,
+          "default": 120,
+          "label": "Most changed files in a local change"
+        }
+      ]
+    }
+  ],
+  "repo_fields": [
+    {
+      "key": "name",
+      "type": "repo",
+      "label": "Repository"
+    },
+    {
+      "key": "scope",
+      "type": "enum",
+      "values": [
+        "requested+mine",
+        "mine",
+        "requested",
+        "all"
+      ],
+      "default": "requested+mine",
+      "label": "Which pull requests"
+    },
+    {
+      "key": "include_drafts",
+      "type": "bool",
+      "default": false,
+      "label": "Include drafts"
+    },
+    {
+      "key": "rereview_on_push",
+      "type": "bool",
+      "default": false,
+      "label": "Re-review others' pull requests on push"
+    },
+    {
+      "key": "autopost",
+      "type": "enum",
+      "values": [
+        "off",
+        "own",
+        "all"
+      ],
+      "default": "off",
+      "label": "Automatic posting"
+    },
+    {
+      "key": "notes",
+      "type": "text",
+      "max_length": 4000,
+      "default": "",
+      "label": "Notes for the reviewer"
+    },
+    {
+      "key": "rule_files",
+      "type": "list",
+      "item": "path",
+      "max_items": 20,
+      "default": [
+        "AGENTS.md",
+        "AGENT.md",
+        ".cursorrules",
+        ".windsurfrules",
+        ".github/pull_request_template.md",
+        "CONTRIBUTING.md"
+      ],
+      "label": "House-rule files (read from the base branch)"
+    },
+    {
+      "key": "trusted_author_teams",
+      "type": "list",
+      "item": "team",
+      "max_items": 20,
+      "default": [],
+      "label": "Also trust these teams of the repository owner"
+    },
+    {
+      "key": "review_author_exceptions",
+      "type": "exceptions",
+      "max_items": 20,
+      "default": [],
+      "label": "Review these pull requests anyway (number:login)"
+    },
+    {
+      "key": "local_paths",
+      "type": "list",
+      "item": "dir",
+      "max_items": 8,
+      "default": [],
+      "label": "Local working trees of this repository to review before they are pushed (absolute folders you allowed for plugins)"
+    },
+    {
+      "key": "local_base",
+      "type": "text",
+      "max_length": 200,
+      "default": "",
+      "label": "Base branch for local changes (empty: the repository's default branch)"
+    }
+  ]
+}

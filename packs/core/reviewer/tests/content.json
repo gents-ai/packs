@@ -2,8 +2,8 @@
   "defs": "def plug($n): (.manifest.plugins[] | select(.name == $n));",
   "jq": [
     {
-      "name": "the reviewer plugin reaches only api.github.com and reads only GITHUB_TOKEN",
-      "expr": "plug(\"reviewer\").manifold | .net == {\"OutboundHttp\": [\"api.github.com\"]} and .env == {\"AllowList\": [\"GITHUB_TOKEN\"]} and .fs == \"None\" and .child_process == false"
+      "name": "every review plugin reaches only api.github.com and reads only GITHUB_TOKEN",
+      "expr": "[.manifest.plugins[] | select(.name != \"reviewer_clock\") | .manifold | .net == {\"OutboundHttp\": [\"api.github.com\"]} and .env == {\"AllowList\": [\"GITHUB_TOKEN\"]} and .fs == \"None\" and .child_process == false] | all"
     },
     {
       "name": "no plugin may delete documents",
@@ -15,7 +15,31 @@
     },
     {
       "name": "the page calls exactly the tools of its surface",
-      "expr": "([.config.pages[] | .. | objects | .tools? // empty | .[]] | unique | select(length == 7)) == ([.config.datastore_tool_surfaces[] | select(.surface_id == \"reviewer\") | .. | objects | .tool_name // empty] | unique)"
+      "expr": "([.config.pages[] | .. | objects | .tools? // empty | .[]] | unique | select(length == 10)) == ([.config.datastore_tool_surfaces[] | select(.surface_id == \"reviewer\") | .. | objects | .tool_name // empty] | unique)"
+    },
+    {
+      "name": "each stage plugin has its own slot, and the main plugin has none",
+      "expr": "([.manifest.plugins[] | select(.name | startswith(\"reviewer_\")) | select(.name != \"reviewer_clock\") | (.model_slot == (.name | ltrimstr(\"reviewer_\")))] | all) and (plug(\"reviewer\") | has(\"model_slot\") | not)"
+    },
+    {
+      "name": "every stage slot is optional and has no agent",
+      "expr": "[.manifest.inference_slots[] | select(.name != \"reviewer_agent\") | .optional == true and ((.agents // []) | length == 0)] | all"
+    },
+    {
+      "name": "stage plugins cannot touch drafts, records or settings writes",
+      "expr": "[.manifest.plugins[] | select(.model_slot != null) | .data.collections | (index(\"ReviewDraft\") == null and index(\"LocalReview\") == null and index(\"ReviewerStatus\") == null)] | all"
+    },
+    {
+      "name": "a working tree is bound only read-only, from the command's path",
+      "expr": "[.manifest.plugins[] | select(.bind_dir != null) | .bind_dir.input_field == \"path\" and ((.bind_dir.access // \"read\") | ascii_downcase | startswith(\"read\")) and (.bind_dir.access // \"read\" | ascii_downcase) != \"readwrite\"] | all"
+    },
+    {
+      "name": "each stage plugin hears only its own action",
+      "expr": "[.config.event_sources[] | select(.event_source_id != \"reviewer-commands\") | .filter | test(\"_eq\")] | all"
+    },
+    {
+      "name": "the page is one module that imports only the SDK and react",
+      "expr": ".assets[\"pages/reviewer/page.jsx\"] | [scan(\"from '([^']+)'\")[0]] | all(. == \"@gents/ux-sdk\" or startswith(\"react\"))"
     }
   ]
 }

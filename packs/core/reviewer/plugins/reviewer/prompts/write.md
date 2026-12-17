@@ -1,13 +1,11 @@
 # Task: write the review
 
-Turn the confirmed findings below into review comments.
+Turn the verified findings in the JSON below into the review, in the voice and with the parts described above.
 
-Voice: friendly, professional, economical. Disagree with the code, never with the author. An inline comment is one or two sentences, often under fifteen words. A change request is a question or a suggestion ("Shouldn't this be ...?", "I'd suggest ... What do you think?"). A nit says so ("Minor thing, but ..."). A blocking point is a plain fact with a concrete example, said politely. No severity labels, no emoji, no headers, no lists, no sign-off, no praise words. Never "please verify", "please confirm", "consider", "it might be worth". Never an em dash or an en dash. Put identifiers, paths and flags in backticks.
-
-- `findings`: exactly one entry per confirmed finding, with its `index` unchanged. Write `title` (a few words naming the point), `point` (the comment itself; it must stand alone), `evidence` (null for a short point, otherwise two to four sentences naming the code locations that make it true; never a repeat of the point), `fix_kind` and `fix`:
-  - `suggestion`: `fix` is the exact replacement text for the finding's anchored lines, with the file's own indentation, at most six lines, only when committing it fixes the issue entirely;
-  - `diff`: `fix` is a small unified diff when the fix is bigger or lives elsewhere;
-  - `none`: `fix` is null.
-- `verdict_paragraph`: at most two sentences leading into the points: what is sound, in one specific clause naming the thing, and what the points are about. Never describe what the pull request does, never count the points, never list what was read.
-- `preexisting_notes`: at most three, one sentence each, from the notes given, or an empty list.
-- Do not add findings, and claim no more than each finding's evidence shows.
+- `findings`: exactly one entry per item of `confirmed_findings`, in the same order. Copy `kind`, `path`, `line`, `start_line`, `side`, `confidence` and `rule_citation` unchanged. Write `title` (a few words: it names the comment in the short list in the review body, and names a blocker in the one sentence about blockers) and the parts `point`, `evidence`, `related`, `fix_kind`, `fix`. Do not add findings that are not in `confirmed_findings`.
+- Each item of `confirmed_findings` carries the verifier's `evidence`. Use it; do not claim more than it shows. Give the author the context needed to judge the point: which code does what, and what follows.
+- A `house_rule` point names its rule file and section once, in passing.
+- When one finding covers several places, name the others in `related`.
+- `verdict_paragraph`: the lead-in, see the voice notes. `examined` lists what was read in substance, with an impression of what is sound; draw the one specific good thing from there if there is one. Never list what was read.
+- `preexisting_notes`: at most three, one sentence each, or an empty list.
+- If `nothing_to_raise` is true, `findings` is empty and `verdict_paragraph` is one or two honest sentences that name what was actually examined in substance and say there is nothing to raise, for example "Followed the new refusal path through `document_acp.rs` and its callers; nothing to raise." Name real code from `examined`, never an inventory, never what the PR does. No alert, no diagram.

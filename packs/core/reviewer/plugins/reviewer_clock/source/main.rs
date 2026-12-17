@@ -60,13 +60,19 @@ fn settings() -> (bool, u64) {
     let answer = call(&json!({
         "op": "doc_query",
         "collection": "ReviewerSettings",
-        "fields": ["enabled", "check_minutes"],
+        "fields": ["enabled", "config"],
         "filter": { "settings_id": { "_eq": "default" } },
         "limit": 1,
     }));
     let row = answer.and_then(|a| a.get("rows").and_then(|r| r.get(0)).cloned()).unwrap_or(Value::Null);
     let on = row.get("enabled").and_then(Value::as_bool).unwrap_or(false);
-    let minutes = row.get("check_minutes").and_then(Value::as_u64).unwrap_or(DEFAULT_MINUTES).clamp(1, 60);
+    let minutes = row
+        .get("config")
+        .and_then(Value::as_str)
+        .and_then(|c| serde_json::from_str::<Value>(c).ok())
+        .and_then(|c| c.get("check_minutes").and_then(Value::as_u64))
+        .unwrap_or(DEFAULT_MINUTES)
+        .clamp(1, 60);
     (on, minutes)
 }
 

@@ -1,11 +1,7 @@
 type ReviewerSettings {
   settings_id: String @index(unique: true)
   enabled: Boolean
-  repos: String
-  auto_post: Boolean
-  max_reviews: Int
-  daily_post_limit: Int
-  check_minutes: Int
+  config: String
   updated_at: String
 }
 
@@ -14,17 +10,19 @@ type ReviewerStatus {
   level: String
   message: String
   checked_at: String
+  owner_login: String
 }
 
 type ReviewCommand {
   command_id: String @index(unique: true) @immutable
   chain_id: String @index @immutable
-  action: String @immutable
+  action: String @index @immutable
   target_id: String @immutable
   draft_id: String @immutable
   origin: String @immutable
   requested_at: String @index @immutable
   payload: String @immutable
+  path: String @immutable
 }
 
 type ReviewTarget {
@@ -33,38 +31,123 @@ type ReviewTarget {
   number: Int
   title: String
   author: String
+  author_type: String
   url: String
   head_sha: String
   base_ref: String
   is_draft: Boolean
   pr_state: String @index
   pr_updated_at: String
+  own: Boolean
+  requested: Boolean
+  labels: String
   stage: String @index
   stage_note: String
   queued_at: String
+  run_id: String
   reviewed_sha: String
   failed_sha: String
   draft_id: String
+  review_count: Int
+  last_review_at: String
+  hold: Boolean
+  hold_reason: String
+  skip_until_sha: String
+  skip_reason: String
+  needs_you: String
+  dismissed: String
   updated_at: String
+}
+
+type ReviewRun {
+  run_id: String @index(unique: true)
+  target_id: String @index
+  repo: String
+  number: Int
+  head_sha: String
+  mode: String
+  status: String @index
+  stage: String
+  data: String
+  retries: Int
+  error: String
+  created_at: String @index
+  updated_at: String
+}
+
+type ReviewPass {
+  pass_id: String @index(unique: true)
+  run_id: String @index
+  target_id: String @index
+  stage: String @index
+  unit: String
+  status: String
+  result: String
+  turns: Int
+  model_calls: Int
+  tool_calls: Int
+  prompt_bytes: Int
+  answer_bytes: Int
+  ms: Int
+  error: String
+  at: String @index
 }
 
 type ReviewDraft {
   draft_id: String @index(unique: true)
   target_id: String @index
+  run_id: String
   repo: String
   number: Int
   head_sha: String
   event: String
   body: String
   findings: String
+  points: String
   findings_count: Int
   blockers_count: Int
   coverage: String
+  stats: String
   status: String @index
+  hold_note: String
+  edited: Boolean
+  export: String
   posted_url: String
   posted_at: String @index
+  posted_by: String
   error: String
-  created_at: String
+  created_at: String @index
+  updated_at: String
+}
+
+type LocalReview {
+  local_id: String @index(unique: true)
+  target_id: String @index
+  run_id: String
+  draft_id: String @index
+  repo: String
+  root: String
+  branch: String
+  commit_sha: String
+  base_sha: String
+  base_source: String
+  tree_hash: String @index
+  diff_hash: String
+  files: String
+  pack_version: String
+  prompts_version: String
+  stages: String
+  findings: String
+  record_hash: String
+  verified: Boolean
+  verified_at: String
+  verified_against: String
+  mismatches: String
+  summary: String
+  pr_number: Int
+  pr_head_sha: String
+  pr_match: String
+  created_at: String @index
   updated_at: String
 }
 
@@ -72,7 +155,7 @@ type ReviewerEvent {
   event_id: String @index(unique: true) @immutable
   chain_id: String @index @immutable
   action: String @immutable
-  target_id: String @immutable
+  target_id: String @index @immutable
   level: String @immutable
   message: String @immutable
   at: String @index @immutable

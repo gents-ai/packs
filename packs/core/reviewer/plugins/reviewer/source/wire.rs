@@ -73,7 +73,7 @@ pub fn model_request(id: &str, prompt: String, max_tokens: u64) -> Value {
     json!({ "id": id, "prompt": prompt, "max_tokens": max_tokens })
 }
 
-fn encode_component(text: &str) -> String {
+pub fn encode_component(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
         match byte {
