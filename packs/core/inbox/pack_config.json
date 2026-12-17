@@ -1,0 +1,41 @@
+{
+  "datastore_tool_surfaces": [
+    {
+      "surface_id": "inbox-page",
+      "display_name": "Read the inbox",
+      "entries": [
+        {
+          "kind": "query",
+          "tool_name": "list_notices",
+          "collection": "Notice",
+          "description": "Read the notices on this node, optionally only those in one status.",
+          "fields": ["notice_id", "key", "kind", "title", "summary", "payload", "status", "agent_did", "session_id", "expires_at", "created_at", "updated_at"],
+          "filter_fields": [{"name": "status"}]
+        }
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "page_id": "inbox",
+      "display_name": "Inbox",
+      "description": "Notices Agents filed: what finished, what failed and what needs a look.",
+      "module": "./ux/inbox/plugin.js",
+      "css": "./ux/inbox/plugin.css",
+      "data": [
+        {
+          "surface": "inbox-page",
+          "tools": ["list_notices"]
+        }
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "skill_id": "gents::inbox",
+      "name": "gents::inbox",
+      "description": "When to file a notice in the inbox, how to keep one notice per subject with a key, and why a decision is asked with the ask tool instead.",
+      "instructions": "./skills/inbox/SKILL.md"
+    }
+  ]
+}

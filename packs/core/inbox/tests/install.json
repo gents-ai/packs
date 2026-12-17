@@ -1,0 +1,14 @@
+{
+  "install": {
+    "documents": [
+      "DatastoreToolSurface/inbox-page",
+      "Page/inbox",
+      "Skill/gents::inbox"
+    ],
+    "plugins": [
+      "inbox",
+      "inbox_expiry"
+    ],
+    "slots": []
+  }
+}
