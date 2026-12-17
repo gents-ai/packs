@@ -18,10 +18,9 @@ use crate::config::Settings;
 use crate::prompts::PrMeta;
 use crate::run::{Plan, RUN_FIELDS};
 use crate::slices::ChangedFile;
-use crate::{target, wire, Call, NO_TOKEN};
+use crate::{target, wire, Call};
 
 const MAX_TEXT: u64 = 1 << 20;
-const FETCH_PER_ROUND: usize = 16;
 const CONTEXT: usize = 3;
 const MAX_DIFF_WORK: usize = 4_000_000;
 const ALWAYS_SKIPPED: &[&str] = &[".git", "node_modules", "target", ".venv", "__pycache__", ".DS_Store"];
@@ -58,6 +57,9 @@ pub struct LocalState {
     pub diff_hash: String,
     pub files: Vec<LocalFile>,
     pub walked: usize,
+    /// The working tree held edits not yet committed on `commit`.
+    #[serde(default)]
+    pub uncommitted: bool,
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -436,14 +438,12 @@ pub fn run(call: &Call) -> Value {
     match call.step() {
         "start" => start(call),
         "load" => load(call),
-        "based" => based(call),
-        "tree" => tree(call),
-        "contents" => contents(call),
         _ => crate::prepare::run(call),
     }
 }
 
 const LOCAL_FIELDS: &[&str] = &["_docID", "local_id", "tree_hash", "created_at"];
+const BASE_GUESSES: &[&str] = &["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"];
 
 fn start(call: &Call) -> Value {
     if call.path.is_empty() {
@@ -460,6 +460,24 @@ fn start(call: &Call) -> Value {
     )
 }
 
+/// The base commit: the merge base of HEAD with the configured base branch
+/// (its remote-tracking ref first, then the local branch), or with the
+/// remote's default branch.
+fn base_of(repo: &crate::gitobj::Repo, head: &str, base_ref: &str) -> Option<(String, String)> {
+    let names: Vec<String> = if base_ref.is_empty() {
+        BASE_GUESSES.iter().map(|s| (*s).to_owned()).collect()
+    } else {
+        vec![format!("refs/remotes/origin/{base_ref}"), format!("refs/heads/{base_ref}")]
+    };
+    names.iter().find_map(|n| {
+        let tip = repo.resolve(n)?;
+        Some((repo.merge_base(head, &tip)?, n.clone()))
+    })
+}
+
+/// Reads the change from the folder alone: HEAD, its merge base with the
+/// base branch, both trees and the working tree, from local git objects and
+/// files. Nothing here reaches GitHub.
 fn load(call: &Call) -> Value {
     let (settings, refused) = Settings::from_input(call.input);
     if let Some(error) = refused {
@@ -468,10 +486,10 @@ fn load(call: &Call) -> Value {
     if !settings.enabled && call.origin != "page" {
         return call.finish(Vec::new(), "info", "the reviewer is off", Vec::new());
     }
-    let Some(repo) = repo_of(&settings, &call.path) else {
+    let Some(repo_name) = repo_of(&settings, &call.path) else {
         return call.fail("this folder is not a configured local working tree of an allowlisted repository", Vec::new());
     };
-    if call.target_id != target_id(&repo, &call.path) {
+    if call.target_id != target_id(&repo_name, &call.path) {
         return call.fail("the command's target does not name this folder", Vec::new());
     }
     let busy = wire::rows(call.input, "runs").unwrap_or_default().iter().any(|r| {
@@ -481,184 +499,124 @@ fn load(call: &Call) -> Value {
         return call.finish(Vec::new(), "info", "a review of this local change is already running", Vec::new());
     }
     let root = call.path.trim_end_matches('/').to_owned();
+    let Some(git) = crate::gitobj::Repo::open(&root) else {
+        return call.fail("the folder has no readable .git folder (a linked worktree keeps its metadata outside the folder; configure the main checkout)", Vec::new());
+    };
+    let Some(head) = git.resolve("HEAD") else { return call.fail("HEAD names no commit", Vec::new()) };
+    let base_ref = settings.repo(&repo_name).map(|r| r.text("local_base").to_owned()).unwrap_or_default();
+    let Some((base_sha, base_source)) = base_of(&git, &head, &base_ref) else {
+        return call.fail("no merge base with the base branch was found in the folder's git history", Vec::new());
+    };
+    let (Some(base_files), Some(head_files)) = (git.tree_of(&base_sha).and_then(|t| git.files(&t)), git.tree_of(&head).and_then(|t| git.files(&t))) else {
+        return call.fail("the folder's git objects could not be read", Vec::new());
+    };
     let rules = ignore_rules(&read_text(&root, ".gitignore").unwrap_or_default());
-    let (paths, truncated) = walk(&root, "", &rules, settings.usize("local_max_files"));
-    if truncated {
-        return call.fail(&format!("the working tree holds more than {} files; raise local_max_files or ignore more", settings.usize("local_max_files")), Vec::new());
-    }
-    let blobs: BTreeMap<String, String> = paths.iter().filter_map(|p| read_bytes(&root, p).map(|b| (p.clone(), blob_sha(&b)))).collect();
+    let uncommitted_too = settings.flag("local_include_uncommitted");
+    let blobs: BTreeMap<String, String> = if uncommitted_too {
+        let (paths, truncated) = walk(&root, "", &rules, settings.usize("local_max_files"));
+        if truncated {
+            return call.fail(&format!("the working tree holds more than {} files; raise local_max_files or ignore more", settings.usize("local_max_files")), Vec::new());
+        }
+        // Untracked files count only when git would not ignore them and they
+        // are not in either tree's ignored set; tracked files always count.
+        paths.iter().filter_map(|p| read_bytes(&root, p).map(|b| (p.clone(), blob_sha(&b)))).collect()
+    } else {
+        head_files.clone()
+    };
     let tree = tree_hash(&blobs);
     let forced = call.origin == "page";
     if !forced && wire::rows(call.input, "records").unwrap_or_default().iter().any(|r| wire::text(r, "tree_hash") == tree) {
         return call.finish(Vec::new(), "info", "the working tree is as it was at its last review", Vec::new());
     }
-    let base_ref = settings.repo(&repo).map(|r| r.text("local_base").to_owned()).unwrap_or_default();
-    let (branch, commit, remote_base) = git_info(&root, &base_ref);
-    let Some(token) = call.token.as_deref() else { return call.fail(NO_TOKEN, Vec::new()) };
-    let (git_ref, source) = match &remote_base {
-        Some(sha) => (sha.clone(), "the folder's remote-tracking branch"),
-        None if !base_ref.is_empty() => (base_ref.clone(), "the base branch on GitHub"),
-        None => ("HEAD".to_owned(), "the default branch on GitHub"),
-    };
-    let state = LocalState { root, repo: repo.clone(), branch, commit, base_ref, base_source: source.into(), tree_hash: tree, walked: blobs.len(), ..LocalState::default() };
-    let carried = json!({
-        "settings": call.input.pointer("/data_results/settings"),
-        "target": wire::rows(call.input, "target").ok().and_then(|r| r.into_iter().next()),
-    });
-    wire::http_round(
-        vec![wire::github_get("base", &format!("/repos/{repo}/commits/{}", wire::encode_component(&git_ref)), token)],
-        json!({ "step": "based", "local": state, "blobs": blobs, "rules": rules, "carried": carried }),
-    )
-}
-
-fn local_of(call: &Call) -> LocalState {
-    serde_json::from_value(call.state["local"].clone()).unwrap_or_default()
-}
-
-fn based(call: &Call) -> Value {
-    let mut state = local_of(call);
-    let commit = match wire::http(call.input, "base") {
-        Ok(a) if a.ok() => a.json().unwrap_or(Value::Null),
-        Ok(a) => return call.fail(&format!("the base commit could not be read: {}", a.refusal()), Vec::new()),
-        Err(e) => return call.fail(&e, Vec::new()),
-    };
-    state.base_sha = commit["sha"].as_str().unwrap_or_default().to_owned();
-    let tree_sha = commit.pointer("/commit/tree/sha").and_then(Value::as_str).unwrap_or_default().to_owned();
-    if !is_sha(&state.base_sha) || !is_sha(&tree_sha) {
-        return call.fail("GitHub did not name the base commit", Vec::new());
-    }
-    let Some(token) = call.token.as_deref() else { return call.fail(NO_TOKEN, Vec::new()) };
-    let mut next = call.state.clone();
-    next["step"] = json!("tree");
-    next["local"] = serde_json::to_value(&state).unwrap_or_default();
-    wire::http_round(vec![wire::github_get("tree", &format!("/repos/{}/git/trees/{tree_sha}?recursive=1", state.repo), token)], next)
-}
-
-fn tree(call: &Call) -> Value {
-    let mut state = local_of(call);
-    let settings = Settings::from_input(&json!({ "data_results": { "settings": call.state["carried"]["settings"] } })).0;
-    let listing = match wire::http(call.input, "tree") {
-        Ok(a) if a.ok() => a.json().unwrap_or(Value::Null),
-        Ok(a) => return call.fail(&a.refusal(), Vec::new()),
-        Err(e) => return call.fail(&e, Vec::new()),
-    };
-    if listing["truncated"].as_bool() == Some(true) {
-        return call.fail("GitHub truncated the base tree listing; the repository is too large to compare file by file", Vec::new());
-    }
-    let base: BTreeMap<String, String> = listing["tree"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|e| e["type"] == "blob")
-        .filter_map(|e| Some((e["path"].as_str()?.to_owned(), e["sha"].as_str()?.to_owned())))
-        .collect();
-    let blobs: BTreeMap<String, String> = serde_json::from_value(call.state["blobs"].clone()).unwrap_or_default();
-    let rules: Vec<String> = serde_json::from_value(call.state["rules"].clone()).unwrap_or_default();
-    state.files = changed(&blobs, &base, &rules);
-    if state.files.is_empty() {
+    let files = changed(&blobs, &base_files, &rules);
+    if files.is_empty() {
         return call.finish(Vec::new(), "info", "the working tree does not differ from its base", Vec::new());
     }
     let max = settings.usize("local_max_changed_files");
-    if state.files.len() > max {
-        return call.fail(&format!("the local change touches {} files; at most {max} are reviewed", state.files.len()), Vec::new());
+    if files.len() > max {
+        return call.fail(&format!("the local change touches {} files; at most {max} are reviewed", files.len()), Vec::new());
     }
-    let mut next = call.state.clone();
-    next["local"] = serde_json::to_value(&state).unwrap_or_default();
-    next["blobs"] = Value::Null;
-    next["base_texts"] = json!({});
-    next["fetched"] = json!(0);
-    fetch_round(call, next)
-}
-
-/// Base texts of modified and removed files, a round at a time.
-fn fetch_round(call: &Call, mut next: Value) -> Value {
-    let state: LocalState = serde_json::from_value(next["local"].clone()).unwrap_or_default();
-    let wanted: Vec<&LocalFile> = state.files.iter().filter(|f| f.status != "added").collect();
-    let from = next["fetched"].as_u64().unwrap_or(0) as usize;
-    let batch: Vec<&&LocalFile> = wanted.iter().skip(from).take(FETCH_PER_ROUND).collect();
-    let Some(token) = call.token.as_deref() else { return call.fail(NO_TOKEN, Vec::new()) };
-    next["step"] = json!("contents");
-    next["batch"] = json!(batch.iter().map(|f| f.path.clone()).collect::<Vec<_>>());
-    next["fetched"] = json!(from + batch.len());
-    if batch.is_empty() {
-        let sub = json!({});
-        return contents(&call.with_input(&sub).with_state(next));
-    }
-    let requests = batch.iter().enumerate().map(|(i, f)| wire::github_raw(&format!("b{i}"), &state.repo, &f.path, &state.base_sha, token)).collect();
-    wire::http_round(requests, next)
-}
-
-fn contents(call: &Call) -> Value {
-    let mut next = call.state.clone();
-    let batch: Vec<String> = serde_json::from_value(next["batch"].clone()).unwrap_or_default();
-    for (i, path) in batch.iter().enumerate() {
-        let text = wire::http(call.input, &format!("b{i}")).ok().filter(|a| a.ok()).map(|a| a.body);
-        next["base_texts"][path] = text.map_or(Value::Null, Value::String);
-    }
-    let state: LocalState = serde_json::from_value(next["local"].clone()).unwrap_or_default();
-    let total = state.files.iter().filter(|f| f.status != "added").count();
-    if next["fetched"].as_u64().unwrap_or(0) < total as u64 && !batch.is_empty() {
-        return fetch_round(call, next);
-    }
-    plan(call, &next, state)
-}
-
-fn plan(call: &Call, carried_state: &Value, mut state: LocalState) -> Value {
-    let settings = Settings::from_input(&json!({ "data_results": { "settings": carried_state["carried"]["settings"] } })).0;
-    let base_texts = &carried_state["base_texts"];
-    let mut files = Vec::new();
+    let dirty = uncommitted_too && !changed(&blobs, &head_files, &rules).is_empty();
+    let state = LocalState {
+        root: root.clone(),
+        repo: repo_name.clone(),
+        branch: git.branch(),
+        commit: head.clone(),
+        base_ref: base_ref.clone(),
+        base_sha: base_sha.clone(),
+        base_source: format!("merge base with {base_source}"),
+        tree_hash: tree,
+        files,
+        walked: blobs.len(),
+        uncommitted: dirty,
+        ..LocalState::default()
+    };
+    let new_text = |f: &LocalFile| if uncommitted_too { read_text(&root, &f.path) } else { git.text(&f.blob) };
+    let mut changed_files = Vec::new();
     let mut limitations = Vec::new();
     for f in &state.files {
-        let old = base_texts[&f.path].as_str();
-        let new = if f.status == "removed" { Some(String::new()) } else { read_text(&state.root, &f.path) };
-        let patch = match (f.status.as_str(), old, new) {
-            ("added", _, Some(new)) => Some(unified("", &new)),
-            ("removed", Some(old), _) => Some(unified(old, "")),
-            (_, Some(old), Some(new)) => Some(unified(old, &new)),
-            _ => None,
+        let old = (!f.base_blob.is_empty()).then(|| git.text(&f.base_blob)).flatten();
+        let patch = match f.status.as_str() {
+            "added" => new_text(f).map(|n| unified("", &n)),
+            "removed" => old.map(|o| unified(&o, "")),
+            _ => old.zip(new_text(f)).map(|(o, n)| unified(&o, &n)),
         };
         if patch.is_none() {
             limitations.push(format!("`{}` is binary, too large or unreadable and was compared by hash only", f.path));
         }
-        files.push(ChangedFile { path: f.path.clone(), previous: None, status: f.status.clone(), patch: patch.filter(|p| !p.is_empty()) });
+        changed_files.push(ChangedFile { path: f.path.clone(), previous: None, status: f.status.clone(), patch: patch.filter(|p| !p.is_empty()) });
     }
-    state.diff_hash = diff_hash(&files);
-    if !state.base_source.contains("remote-tracking") {
-        limitations.push("the base is the branch tip on GitHub, not the merge base; changes made upstream since the branch started show as part of this change".into());
+    let mut state = state;
+    state.diff_hash = diff_hash(&changed_files);
+    if dirty {
+        limitations.push("the working tree holds uncommitted edits; they are part of this review".into());
     }
-    let short = |s: &str| s.get(..12).unwrap_or(s).to_owned();
-    let head = if state.commit.is_empty() { format!("tree-{}", short(&state.tree_hash)) } else { state.commit.clone() };
-    let name = state.root.rsplit('/').next().unwrap_or_default().to_owned();
+    // House rules come from the base commit's tree, never from the change.
+    let mut house_rules = String::new();
+    let mut rule_files_read = Vec::new();
+    let max_rules = settings.usize("max_rule_file_bytes");
+    for name in settings.repo(&repo_name).map(|r| r.list("rule_files")).unwrap_or_default() {
+        let Some(text) = base_files.get(&name).and_then(|b| git.text(b)) else { continue };
+        if text.trim().is_empty() || house_rules.len() >= max_rules {
+            continue;
+        }
+        let room = max_rules - house_rules.len();
+        house_rules.push_str(&format!("## `{name}`\n\n{}\n\n", wire::clip(&text, room)));
+        rule_files_read.push(name);
+    }
+    let folder = root.rsplit('/').next().unwrap_or_default().to_owned();
     let pr = PrMeta {
-        repo: state.repo.clone(),
+        repo: repo_name.clone(),
         number: 0,
-        title: if state.branch.is_empty() { format!("Local change in {name}") } else { format!("Local change in {name} ({})", state.branch) },
+        title: if state.branch.is_empty() { format!("Local change in {folder}") } else { format!("Local change in {folder} ({})", state.branch) },
         author: String::new(),
         body: String::new(),
-        base_ref: state.base_sha.clone(),
-        base_sha: state.base_sha.clone(),
+        base_ref: base_sha.clone(),
+        base_sha,
         head_sha: head,
         own: true,
     };
-    let target_row: Map<String, Value> = serde_json::from_value(carried_state["carried"]["target"].clone()).unwrap_or_default();
-    let rule_files = settings.repo(&state.repo).map(|r| r.list("rule_files")).unwrap_or_default();
+    let target_row: Map<String, Value> = wire::rows(call.input, "target").ok().and_then(|r| r.into_iter().next()).unwrap_or_default();
     let plan = Plan {
         pr,
         mode: "local".into(),
         origin: call.origin.clone(),
-        notes: settings.repo(&state.repo).map(|r| r.text("notes").to_owned()).unwrap_or_default(),
-        files,
+        house_rules,
+        rule_files_read,
+        notes: settings.repo(&repo_name).map(|r| r.text("notes").to_owned()).unwrap_or_default(),
+        files: changed_files,
         dismissed: target::dismissed(&target_row),
         limitations,
-        local: Some(state.clone()),
+        local: Some(state),
         ..Plan::default()
     };
-    let Some(token) = call.token.as_deref() else { return call.fail(NO_TOKEN, Vec::new()) };
-    // House rules come from the base commit on GitHub, never from the
-    // working tree under review.
-    let requests: Vec<Value> = rule_files.iter().enumerate().map(|(i, p)| wire::github_raw(&format!("rule{i}"), &state.repo, p, &state.base_sha, token)).collect();
-    let next = json!({ "step": "rules", "plan": plan, "rule_files": rule_files, "carried": carried_state["carried"] });
-    wire::http_round(requests, next)
+    let carried = json!({
+        "settings": call.input.pointer("/data_results/settings"),
+        "target": wire::rows(call.input, "target").ok().and_then(|r| r.into_iter().next()),
+    });
+    let next = json!({ "step": "rules", "plan": plan, "rule_files": [], "carried": carried });
+    let sub = json!({});
+    crate::prepare::run(&call.with_input(&sub).with_state(next))
 }
 
 /// Lines in the working tree that match a pattern, for the reading tools

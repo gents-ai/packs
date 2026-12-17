@@ -105,6 +105,17 @@ fn load(call: &Call) -> Value {
     if settings.repos.is_empty() {
         return done(call, Vec::new(), "warning", "No repositories are listed; add one in the settings", Vec::new(), &owner);
     }
+    if !settings.flag("discover_pull_requests") {
+        // Local working trees only: nothing in this check reaches GitHub.
+        let mut plan = Plan { writes: Vec::new(), commands: local_commands(call, &settings), queued: 0, skipped: 0 };
+        let targets = rows(call, "targets");
+        let by_id: BTreeMap<String, &Map<String, Value>> = targets.iter().map(|t| (wire::text(t, "target_id").to_owned(), t)).collect();
+        let running = rows(call, "running");
+        let run_passes = state.get("run_passes").cloned().unwrap_or(Value::Null);
+        watchdog(call, &settings, &running, &run_passes, &by_id, &mut plan);
+        let message = format!("Checked {} local working tree(s); pull-request discovery is off", plan.commands.iter().filter(|c| c["action"] == "local").count());
+        return done(call, plan.commands, "info", &message, plan.writes, &owner);
+    }
     let Some(token) = call.token.as_deref() else {
         return done(call, Vec::new(), "error", NO_TOKEN, Vec::new(), &owner);
     };

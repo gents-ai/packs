@@ -298,7 +298,8 @@ fn rules(call: &Call) -> Value {
     let mut plan = plan_of(call);
     let max = settings.usize("max_rule_file_bytes");
     let names: Vec<String> = serde_json::from_value(call.state["rule_files"].clone()).unwrap_or_default();
-    let mut rules = String::new();
+    // A local plan arrives with its house rules already read from the base tree.
+    let mut rules = std::mem::take(&mut plan.house_rules);
     for (i, name) in names.iter().enumerate() {
         let Ok(answer) = wire::http(call.input, &format!("rule{i}")) else { continue };
         if !answer.ok() || answer.body.trim().is_empty() || rules.len() >= max {

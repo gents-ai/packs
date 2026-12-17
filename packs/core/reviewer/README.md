@@ -1,7 +1,8 @@
 # Reviewer pack
 
-Reviews your local changes before they are pushed, and open pull requests in
-the GitHub repositories you allowlist. Each change is read in stages, every
+Reviews your local changes from their git history before they are pushed,
+and, if you turn it on, open pull requests in the GitHub repositories you
+allowlist. Each change is read in stages, every
 point is verified against the code, and the result is a draft. A draft is posted
 only when you press Post, or when automatic posting is on and every guardrail
 allows it. A local review also keeps a verifiable record: anyone with the same
@@ -40,10 +41,10 @@ gents config pack plugin dirs add <folder holding your working trees>   # for lo
 GITHUB_TOKEN=<token> gents runtime server
 ```
 
-`--grant-authority` approves the grants listed under Authority. The token needs
-read access to pull requests and contents. It needs write access to pull
-requests only if you intend to post. Without `GITHUB_TOKEN` the reviewer stays
-idle and the page says so.
+`--grant-authority` approves the grants listed under Authority. Local reviews
+need no token. `GITHUB_TOKEN` is read only to share a review on a pull request
+(write access to pull requests) and, if you turn it on, to discover pull
+requests (read access to pull requests and contents).
 
 Each reading stage has its own slot, so each stage can use a different profile
 and effort. An unbound slot skips its stage, and the draft says so. `find` and
@@ -70,19 +71,23 @@ the reviewer is on, each check hashes every configured working tree and reviews
 it when it has changed since its last review. **Review again** on the page
 forces a review.
 
-1. **Pickup.** The `local` command binds the folder read-only for that one
-   command. The plugin walks the tree, skipping `.git`, links and the root
-   `.gitignore`'s patterns, and computes each file's git blob hash. It does not
-   run git or anything from the tree.
-2. **Base.** The base commit is the folder's remote-tracking branch
-   (`origin/<local_base>`, close to the merge base) when its `.git` folder is
-   readable, else the base branch on GitHub. The change is every file whose
-   blob differs from the base tree, committed or not. Patches are computed in
-   the plugin against the base text read from GitHub at that commit.
+1. **Pickup.** On each check, the `local` command binds the folder read-only
+   for that one command. The plugin computes the working tree's hash from
+   every file's git blob hash, skipping `.git`, links and the root
+   `.gitignore`'s patterns. It reviews the tree only when the hash changed since
+   its last review. It never runs git or anything from the tree.
+2. **The change from local git.** The plugin reads the repository's own
+   objects (loose and packed) from the folder's `.git`. The base is the merge
+   base of `HEAD` with `origin/<local_base>`, or with the local branch, or with
+   the remote's default branch. The change is every file whose blob differs
+   from the base tree. With `local_include_uncommitted` (on by default) this
+   includes uncommitted edits, and the record says so. Base texts, patches and
+   house rules all come from local git objects. A local review, from pickup to
+   verified record, makes no GitHub request and needs no token.
 3. **Reading.** The same stages, lenses, verification and anchoring as a
-   pull-request review run on the local diff. Reads come from the working tree,
-   never from GitHub, and house rules come from the base commit, never from the
-   tree under review.
+   pull-request review run on the local diff. Reads, searches and call sites
+   come from the working tree, and house rules come from the base commit's
+   tree, never from the change under review.
 4. **Record.** A `LocalReview` document keeps:
    - the base commit and where it came from;
    - the commit and branch when known;
@@ -99,7 +104,7 @@ forces a review.
    **Check PR** re-reads every excerpt at a pull request's head. Either one also
    re-checks the record hash. The record is verified only when every excerpt
    matches.
-6. **Post.** Once the change is pushed, name its pull request and press
+6. **Post.** GitHub is used only to share a finished review. Once the change is pushed, name its pull request and press
    **Post**. Only the owner posts a local review, and only a verified one.
    - When the pull request's head is the reviewed commit, or its changed files
      have exactly the blobs the review read, the review is posted on the pull
@@ -110,7 +115,9 @@ forces a review.
 7. **Share.** The record's hashed Markdown summary can be copied from the page
    and checked by anyone with the same files.
 
-## Pull-request reviews
+## Pull-request reviews (optional)
+
+`discover_pull_requests` is off by default. When it is on:
 
 1. **Sync** reads each allowlisted repository's open pull requests through
    GraphQL. It applies scope, author policy and skip rules, and marks drafts of
@@ -188,24 +195,24 @@ reviewer idle.
 
 | Group | Settings (defaults) |
 |-------|---------------------|
-| Schedule | `check_minutes` 5, `max_reviews` 2, `daily_review_limit` 40 |
+| Local changes | `local_include_uncommitted` on, `local_max_files` 20000, `local_max_changed_files` 120 |
+| Schedule | `check_minutes` 5, `max_reviews` 2, `daily_review_limit` 40, `discover_pull_requests` off |
 | Posting | `auto_post` off, `autopost_request_changes` off, `auto_post_quality_holds` on, `auto_max_inline_comments` 5, `auto_min_confidence` 0.85, `daily_post_limit` 10, `post_clean_reviews` off, `request_changes_when` blockers, `suggest_changes` off |
 | Authors | `trusted_author_org`, `trusted_author_teams`, `skip_authors`, `skip_bot_authors` on |
 | Skipping | `skip_drafts`, `skip_batch_prs`, `skip_approved` (any, owner, off), `skip_merge_queue`, `skip_labels`, `skip_title_phrases`, `generated_globs` |
 | Findings | `max_candidates` 20, `min_confidence` 0.7, `min_blocking_confidence` 0.9, `max_inline_comments` 7, `max_also_noticed` 5, `confirm_findings` on, `max_escalations` 14 |
 | Reading | turns and tool calls per stage, `max_tool_calls_per_review` 3000, `max_coverage_nudges` 2, `min_risk` 12, `max_audits` 10, slicing limits, `max_changed_lines` 60000, `tool_max_bytes` 40000, `max_rule_file_bytes` 60000 |
 | Re-reviews | `rereview_min_gap_minutes` 180, `rereview_max_per_day` 4, `rereview_max_per_pr` 5, `rereview_min_changed_lines` 1 |
-| Local changes | `local_max_files` 20000, `local_max_changed_files` 120 |
 
 Each repository (up to 16) has these settings:
 
+- `local_paths` and `local_base`, listed first;
 - `scope`: requested and mine, mine, requested, or all;
 - `include_drafts` and `rereview_on_push`;
 - `autopost`: off, own, or all;
 - `notes`;
 - `rule_files`, read from the base branch;
-- `trusted_author_teams` and `review_author_exceptions`;
-- `local_paths` and `local_base`.
+- `trusted_author_teams` and `review_author_exceptions`.
 
 ## The page
 
@@ -292,10 +299,15 @@ gents config pack check packs/core/reviewer
 - A plugin cannot see which profile a slot is bound to, or the token usage of
   an answer. The record names the slot of each stage, and usage is counted in
   inference calls and bytes.
-- Local reviews compare the working tree file by file. They cannot review
-  committed state apart from uncommitted edits, because plugins do not read git
-  objects. A linked worktree's `.git` metadata lives outside the folder, so its
-  commit and branch are not recorded.
+- A linked worktree keeps its git metadata outside its folder, so configure
+  the main checkout. Untracked files that the root `.gitignore` does not cover
+  count as part of a change that includes uncommitted edits.
 - Records are hashed, not signed: plugins have no signing key.
+- Packs cannot see Gents-managed workspace or repository-placement documents,
+  and no commit, seal or integrate event reaches a pack. Local working trees
+  are therefore configured by path and picked up by polling on each check.
 - Old command documents are not pruned, because a CLI install cannot grant
-  `delete`.
+  `delete` on released Gents builds. The clock cannot call GitHub itself
+  either, because actors have no HTTP host call there. Both are planned in
+  Gents and would let this pack prune commands and check without a plugin
+  round.

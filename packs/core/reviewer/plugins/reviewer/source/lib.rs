@@ -16,6 +16,7 @@ pub mod convo;
 pub mod diff;
 pub mod finish;
 pub mod flow;
+pub mod gitobj;
 pub mod judge;
 pub mod local;
 pub mod markdown;

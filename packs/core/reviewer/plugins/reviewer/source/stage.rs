@@ -311,7 +311,8 @@ fn load(call: &Call) -> Value {
         let why = format!("the {stage} inference slot is not bound, so this step was not run");
         return complete(call, &l, stage, &unit, "skipped", Output::None { why }, Usage::default());
     }
-    let Some(token) = call.token.clone() else {
+    // A local run reads only its working tree and needs no token.
+    let Some(token) = call.token.clone().or_else(|| l.run.plan.local.as_ref().map(|_| String::new())) else {
         return complete(call, &l, stage, &unit, "failed", Output::None { why: crate::NO_TOKEN.into() }, Usage::default());
     };
     let (mut conv, prefetch) = match conversation(call, &l, stage, &unit) {

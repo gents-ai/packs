@@ -449,7 +449,7 @@ fn auto_post_comments_only_unless_allowed_and_holds_what_it_should() {
 
 // ---- local changes ----
 
-struct Tree(PathBuf);
+struct Tree(PathBuf, String, String);
 
 impl Drop for Tree {
     fn drop(&mut self) {
@@ -457,17 +457,43 @@ impl Drop for Tree {
     }
 }
 
-fn working_tree(name: &str) -> Tree {
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git runs in the test only");
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// A real repository: `main` holds the original, `origin/main` names it, and
+/// branch `topic` commits the bug. `packed` packs every object.
+fn working_tree_with(name: &str, packed: bool) -> Tree {
     let dir = std::env::temp_dir().join(format!("reviewer-flow-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::create_dir_all(dir.join(".git/refs/heads")).unwrap();
-    std::fs::write(dir.join("src/total.rs"), BUGGY).unwrap();
+    git(&dir, &["init", "-q"]);
+    std::fs::write(dir.join("src/total.rs"), ORIGINAL).unwrap();
     std::fs::write(dir.join("README.md"), "# app\n").unwrap();
-    std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/topic\n").unwrap();
-    std::fs::write(dir.join(".git/refs/heads/topic"), format!("{HEAD}\n")).unwrap();
-    std::fs::write(dir.join(".git/packed-refs"), format!("{BASE} refs/remotes/origin/main\n")).unwrap();
-    Tree(dir)
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "base"]);
+    let base = git(&dir, &["rev-parse", "HEAD"]);
+    git(&dir, &["update-ref", "refs/remotes/origin/main", &base]);
+    git(&dir, &["checkout", "-qb", "topic"]);
+    std::fs::write(dir.join("src/total.rs"), BUGGY).unwrap();
+    git(&dir, &["commit", "-qam", "loop"]);
+    let head = git(&dir, &["rev-parse", "HEAD"]);
+    if packed {
+        git(&dir, &["gc", "-q", "--aggressive"]);
+        git(&dir, &["prune-packed"]);
+    }
+    Tree(dir, base, head)
+}
+
+fn working_tree(name: &str) -> Tree {
+    working_tree_with(name, false)
 }
 
 fn local_world(tree: &Tree) -> (World, String, String) {
@@ -496,7 +522,7 @@ fn a_local_change_is_reviewed_before_push_with_a_verified_record() {
     assert_eq!(target["stage"], "reviewed", "{:#?}", w.events);
     // Every stage command carried the folder, and stage plugins read it, not GitHub.
     assert!(w.rows("ReviewCommand").iter().filter(|c| c["action"] != "local").all(|c| c["path"] == root.as_str()));
-    assert!(!w.github_calls.iter().any(|(p, _, u)| p.is_some() && u.contains("/contents/src/total.rs")), "readers read the working tree");
+    assert!(w.github_calls.is_empty(), "a local review, from pickup to verified record, makes no GitHub request: {:?}", w.github_calls);
     let draft = w.draft();
     assert_eq!(draft["number"], 0);
     assert_eq!(draft["status"], "draft", "a local review is never posted on its own");
@@ -504,8 +530,8 @@ fn a_local_change_is_reviewed_before_push_with_a_verified_record() {
 
     let record = w.rows("LocalReview").into_iter().next().expect("a record");
     assert_eq!(record["verified"], true, "{record:#?}");
-    assert_eq!(record["base_sha"], BASE);
-    assert_eq!(record["commit_sha"], HEAD);
+    assert_eq!(record["base_sha"], tree.1.as_str());
+    assert_eq!(record["commit_sha"], tree.2.as_str());
     assert_eq!(record["branch"], "topic");
     assert_eq!(record["pack_version"], reviewer::record::PACK_VERSION);
     assert_eq!(record["prompts_version"], reviewer::record::prompts_version());
@@ -645,4 +671,50 @@ fn sync_looks_at_each_configured_working_tree_once_per_period() {
     let input2 = command("sync", "", "", "clock", "2026-12-17T09:01:00Z", Value::Null);
     let second = reviewer::sync::local_commands(&reviewer::Call::new(&input2, &env()), &settings);
     assert_eq!(first[0]["command_id"], second[0]["command_id"], "the same period gives the same command, which the host takes once");
+}
+
+#[test]
+fn a_packed_repository_reads_the_same_and_needs_no_token() {
+    let tree = working_tree_with("packed", true);
+    let (mut w, root, tid) = local_world(&tree);
+    let mut c = command("local", &tid, "", "page", "2026-12-17T09:00:00Z", Value::Null);
+    c["path"] = json!(root);
+    let none = Env { token: None, clock: None };
+    w.execute(c, &none);
+    w.drain(&none, "2026-12-17T09:01:00Z", &[]);
+    assert!(w.github_calls.is_empty());
+    let record = w.rows("LocalReview").into_iter().next().expect("a record");
+    assert_eq!(record["verified"], true);
+    assert_eq!(record["base_sha"], tree.1.as_str());
+    assert_eq!(record["commit_sha"], tree.2.as_str());
+    assert_eq!(w.draft()["blockers_count"], 1);
+}
+
+#[test]
+fn uncommitted_edits_are_part_of_the_review_and_change_the_tree_hash() {
+    let tree = working_tree("dirty");
+    let (mut w, root, tid) = local_world(&tree);
+    local_review(&mut w, &root, &tid);
+    let first = w.rows("LocalReview")[0]["tree_hash"].clone();
+    std::fs::write(tree.0.join("src/extra.rs"), "pub fn extra() {}\n").unwrap();
+    let mut again = command("local", &tid, "", "sync", "2026-12-17T09:30:00Z", Value::Null);
+    again["path"] = json!(root);
+    w.execute(again, &env());
+    w.drain(&env(), "2026-12-17T09:31:00Z", &[]);
+    let records = w.rows("LocalReview");
+    assert_eq!(records.len(), 2, "a new tree hash is picked up: {:#?}", w.events);
+    assert_ne!(records[1]["tree_hash"], first);
+    let files: Vec<local::LocalFile> = serde_json::from_str(records[1]["files"].as_str().unwrap()).unwrap();
+    assert!(files.iter().any(|f| f.path == "src/extra.rs" && f.status == "added"));
+    assert!(w.github_calls.is_empty());
+}
+
+#[test]
+fn with_discovery_off_a_check_reaches_only_local_trees() {
+    let tree = working_tree("sync-off");
+    let (mut w, root, _) = local_world(&tree);
+    let out = w.execute(command("sync", "", "", "clock", "2026-12-17T09:00:00Z", Value::Null), &env());
+    assert!(w.github_calls.is_empty(), "{:?}", w.github_calls);
+    assert_eq!(out["commands"][0]["action"], "local");
+    assert_eq!(out["commands"][0]["path"], root.as_str());
 }

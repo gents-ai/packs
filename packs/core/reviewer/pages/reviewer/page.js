@@ -8,6 +8,33 @@ export const SPEC = {
     "max_repos": 16,
     "groups": [
         {
+            "title": "Local changes",
+            "fields": [
+                {
+                    "key": "local_include_uncommitted",
+                    "type": "bool",
+                    "default": true,
+                    "label": "Include uncommitted edits in the working tree"
+                },
+                {
+                    "key": "local_max_files",
+                    "type": "int",
+                    "min": 100,
+                    "max": 100000,
+                    "default": 20000,
+                    "label": "Most files walked in a local working tree"
+                },
+                {
+                    "key": "local_max_changed_files",
+                    "type": "int",
+                    "min": 1,
+                    "max": 200,
+                    "default": 120,
+                    "label": "Most changed files in a local change"
+                }
+            ]
+        },
+        {
             "title": "Schedule",
             "fields": [
                 {
@@ -33,6 +60,12 @@ export const SPEC = {
                     "max": 500,
                     "default": 40,
                     "label": "Reviews started per day"
+                },
+                {
+                    "key": "discover_pull_requests",
+                    "type": "bool",
+                    "default": false,
+                    "label": "Also review open pull requests found on GitHub"
                 }
             ]
         },
@@ -532,27 +565,6 @@ export const SPEC = {
                     "label": "Changed lines that earn a re-review"
                 }
             ]
-        },
-        {
-            "title": "Local changes",
-            "fields": [
-                {
-                    "key": "local_max_files",
-                    "type": "int",
-                    "min": 100,
-                    "max": 100000,
-                    "default": 20000,
-                    "label": "Most files walked in a local working tree"
-                },
-                {
-                    "key": "local_max_changed_files",
-                    "type": "int",
-                    "min": 1,
-                    "max": 200,
-                    "default": 120,
-                    "label": "Most changed files in a local change"
-                }
-            ]
         }
     ],
     "repo_fields": [
@@ -560,6 +572,21 @@ export const SPEC = {
             "key": "name",
             "type": "repo",
             "label": "Repository"
+        },
+        {
+            "key": "local_paths",
+            "type": "list",
+            "item": "dir",
+            "max_items": 8,
+            "default": [],
+            "label": "Local working trees of this repository to review before they are pushed (absolute folders you allowed for plugins)"
+        },
+        {
+            "key": "local_base",
+            "type": "text",
+            "max_length": 200,
+            "default": "",
+            "label": "Base branch for local changes (empty: the repository's default branch)"
         },
         {
             "key": "scope",
@@ -632,21 +659,6 @@ export const SPEC = {
             "max_items": 20,
             "default": [],
             "label": "Review these pull requests anyway (number:login)"
-        },
-        {
-            "key": "local_paths",
-            "type": "list",
-            "item": "dir",
-            "max_items": 8,
-            "default": [],
-            "label": "Local working trees of this repository to review before they are pushed (absolute folders you allowed for plugins)"
-        },
-        {
-            "key": "local_base",
-            "type": "text",
-            "max_length": 200,
-            "default": "",
-            "label": "Base branch for local changes (empty: the repository's default branch)"
         }
     ]
 };
