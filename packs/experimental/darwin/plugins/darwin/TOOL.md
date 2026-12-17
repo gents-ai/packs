@@ -38,6 +38,24 @@ third-party packages.
   (recording target geometry and `_image_hashes` without storing pixels). When
   an action returns `status: "needs_confirmation"`, re-submit with both
   `confirmed: true` and the exact returned `confirm_digest`.
+- Element table: each `#N` carries `role`, `title`, `label`, `frame`, and when
+  available `value` (non-secure text-field content such as Finder file names,
+  or control state like checkbox `0`/`1`) and `actions` (`AXPress`, `AXPick`,
+  `AXShowMenu`, ...). Rows (`AXRow`) get a short descendant-text label. The
+  walk enables Electron (`AXManualAccessibility`) / Chromium
+  (`AXEnhancedUserInterface`) trees once per app, ignores unnamed pass-through
+  groups for depth, and reports its budget use in `ax_walk` (raise
+  `max_elements`, up to 500, when `truncated` is `max_elements`). Windows on
+  another Space expose almost no web content: bring them forward first.
+- OCR targets: `include_ocr: true` also returns `ocr_items`
+  (`[{id: "o3", text, confidence, frame, center}]`, global screen points).
+  In `drive` mode, `click #o3` or `click_text "Leave Server"` clicks one of
+  them; ambiguous/missing text returns `status: "ambiguous_target"` /
+  `"unresolved_target"` and nothing runs.
+- Extra commands: `select #N` (background row/list selection), `paste "text"`
+  (drive; clipboard restored). Drive `type "text"` sends real keycodes for the
+  current keyboard layout (Chromium/Electron need them) with a per-character
+  unicode fallback.
 - `instant`: execute short phrases (`scroll down`, `next tab`, `zoom in`,
   `open Safari`, `press cmd+t`) through the same safety gate without planning.
 - `decide`: observe current state and ask `gents/decision` typed `questions`.
@@ -56,6 +74,9 @@ Every mutating line passes five ordered checks:
 3. **AX name floor**: targets containing irreversible stems (`send`, `delete`,
    `pay`, `submit`, `password`, etc.) always require confirmation unless they
    back out (`cancel`, `close`, `dismiss`).
+   OCR click text (`click #oN`, `click_text`) goes through the same floor
+   (`Leave Server`, `Delete`, `Send` need confirmation; the digest binds the
+   resolved text and box) and the worker re-OCRs the box right before clicking.
 4. **Fast path**: `press #N` or single-line `type #N` on an ordinary named
    `AXTextField`/`AXSearchField` outside dialogs clears immediately.
 5. **Decision model (`gents/decision`)**: remaining mutating actions are scored

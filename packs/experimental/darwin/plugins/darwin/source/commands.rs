@@ -12,7 +12,10 @@
 //! - `release KEY | release mouse`
 //! - `wait MS`
 //! - `open "App or URL"`
-//! - `press #N | click #N | type #N "text" | focus #N`
+//! - `press #N | click #N | type #N "text" | focus #N | select #N`
+//! - `paste "text"` (drive: clipboard + cmd+v, clipboard restored)
+//! - `click #oN [left|right|middle] [xN]` / `click_text "Leave Server" [..]`
+//!   (drive: click an OCR target from `op=observe include_ocr=true`)
 
 use serde_json::{Value, json};
 
@@ -22,6 +25,8 @@ pub const MAX_TYPE_CHARS: usize = 2_000;
 pub const MAX_OPEN_CHARS: usize = 200;
 pub const MAX_ELEMENT_ID: u32 = 100_000;
 pub const MAX_LINES_PER_CALL: usize = 32;
+pub const MAX_OCR_QUERY_CHARS: usize = 120;
+pub const MAX_OCR_ID: u32 = 10_000;
 
 const ALLOWED_KEYS: &[&str] = &[
     "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r",
@@ -292,6 +297,81 @@ pub fn validate_open_target(target: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Parses a leading quoted string and returns `(text, remainder)`.
+fn parse_quoted_prefix(rest: &str) -> Result<(String, &str), String> {
+    let trimmed = rest.trim_start();
+    let Some(body) = trimmed.strip_prefix('"') else {
+        return Err("expected a quoted string".to_owned());
+    };
+    let mut out = String::new();
+    let mut iter = body.char_indices();
+    while let Some((i, c)) = iter.next() {
+        match c {
+            '\\' => {
+                let Some((_, esc)) = iter.next() else {
+                    return Err("unterminated escape in quoted string".to_owned());
+                };
+                out.push(match esc {
+                    'n' => '\n',
+                    't' => '\t',
+                    other => other,
+                });
+            }
+            '"' => return Ok((out, &body[i + 1..])),
+            other => out.push(other),
+        }
+    }
+    Err("unterminated quoted string".to_owned())
+}
+
+/// Parses `#oN` OCR target references from `op=observe include_ocr=true`.
+pub fn parse_ocr_ref(token: &str) -> Option<Result<u32, String>> {
+    let digits = token.strip_prefix("#o").or_else(|| token.strip_prefix("#O"))?;
+    Some(match digits.parse::<u32>() {
+        Ok(id) if (1..=MAX_OCR_ID).contains(&id) => Ok(id),
+        _ => Err(format!("invalid OCR reference {token:?}; expected #o1..#o{MAX_OCR_ID}")),
+    })
+}
+
+fn parse_click_options(tokens: &[&str]) -> Result<(&'static str, u32), String> {
+    let mut button = "left";
+    let mut count: u32 = 1;
+    for tok in tokens {
+        match tok.to_ascii_lowercase().as_str() {
+            "left" => button = "left",
+            "right" => button = "right",
+            "middle" => button = "middle",
+            t if t.starts_with('x') => {
+                let n: u32 = t[1..]
+                    .parse()
+                    .map_err(|_| format!("invalid click count {tok:?}"))?;
+                if !(1..=3).contains(&n) {
+                    return Err("click count must be x1..x3".to_owned());
+                }
+                count = n;
+            }
+            other => return Err(format!("unexpected click option {other:?}")),
+        }
+    }
+    Ok((button, count))
+}
+
+fn ocr_click_command(raw: &str, target: Value, button: &str, count: u32) -> ParsedCommand {
+    let mut args = target;
+    args["button"] = json!(button);
+    args["count"] = json!(count);
+    ParsedCommand {
+        raw: raw.to_owned(),
+        verb: "ocr_click".into(),
+        class: VerbClass::PointerAct,
+        element_id: None,
+        text: None,
+        key_combo: None,
+        wait_ms: 0,
+        args,
+    }
+}
+
 pub fn parse_command_line(line: &str) -> Result<ParsedCommand, String> {
     let cleaned = strip_line_decoration(line);
     if cleaned.is_empty() {
@@ -307,6 +387,7 @@ pub fn parse_command_line(line: &str) -> Result<ParsedCommand, String> {
         "key" | "hotkey" | "keypress" => "press",
         "sleep" => "wait",
         "write" => "type",
+        "clicktext" | "click-text" | "tap_text" => "click_text",
         other => other,
     };
 
@@ -330,6 +411,11 @@ pub fn parse_command_line(line: &str) -> Result<ParsedCommand, String> {
         }
         "click" => {
             let toks: Vec<&str> = rest.split_whitespace().collect();
+            if let Some(ocr) = toks.first().and_then(|t| parse_ocr_ref(t)) {
+                let id = ocr?;
+                let (button, count) = parse_click_options(&toks[1..])?;
+                return Ok(ocr_click_command(cleaned, json!({"ocr_id": id}), button, count));
+            }
             if toks.first().is_some_and(|t| t.starts_with('#')) {
                 if toks.len() != 1 {
                     return Err("click #N takes only the element reference".to_owned());
@@ -490,6 +576,55 @@ pub fn parse_command_line(line: &str) -> Result<ParsedCommand, String> {
                 key_combo: Some(combo.clone()),
                 wait_ms: 0,
                 args: json!({"key": combo}),
+            })
+        }
+        "click_text" | "click_ocr" => {
+            let (query, remainder) = parse_quoted_prefix(rest)
+                .map_err(|e| format!("click_text needs a quoted target text: {e}"))?;
+            let query = query.trim().to_owned();
+            if query.is_empty() || query.chars().count() > MAX_OCR_QUERY_CHARS {
+                return Err(format!("click_text target must be 1..={MAX_OCR_QUERY_CHARS} characters"));
+            }
+            if query.chars().any(char::is_control) {
+                return Err("click_text target cannot contain control characters".to_owned());
+            }
+            let toks: Vec<&str> = remainder.split_whitespace().collect();
+            let (button, count) = parse_click_options(&toks)?;
+            Ok(ocr_click_command(cleaned, json!({"query": query}), button, count))
+        }
+        "select" => {
+            let toks: Vec<&str> = rest.split_whitespace().collect();
+            if toks.len() != 1 {
+                return Err("select takes exactly #N".to_owned());
+            }
+            let id = parse_element_ref(toks[0])?;
+            Ok(ParsedCommand {
+                raw: cleaned.to_owned(),
+                verb: "el_select".into(),
+                class: VerbClass::ElementAct,
+                element_id: Some(id),
+                text: None,
+                key_combo: None,
+                wait_ms: 0,
+                args: json!({"element_id": id}),
+            })
+        }
+        "paste" => {
+            let text = parse_quoted_or_rest(rest)?;
+            if text.chars().count() > MAX_TYPE_CHARS {
+                return Err(format!("paste text exceeds {MAX_TYPE_CHARS} characters"));
+            }
+            // Same `type` verb so hard-deny, batch hard-deny, and multiline
+            // confirmation apply unchanged; only the delivery method differs.
+            Ok(ParsedCommand {
+                raw: cleaned.to_owned(),
+                verb: "type".into(),
+                class: VerbClass::KeyboardAct,
+                element_id: None,
+                text: Some(text.clone()),
+                key_combo: None,
+                wait_ms: 0,
+                args: json!({"text": text, "method": "paste"}),
             })
         }
         "focus" => {

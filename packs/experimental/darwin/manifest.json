@@ -90,17 +90,24 @@
           },
           "include_ocr": {
             "default": false,
-            "description": "Run on-device macOS Vision OCR on the captured window/screen in op=observe (or op=decide) and return `ocr_text` without writing temp files.",
+            "description": "Run on-device macOS Vision OCR on the captured window/screen in op=observe (or op=decide) and return `ocr_text` plus `ocr_items` (`#oN` ids with global screen-point `frame`/`center`, addressable by drive-mode `click #oN` / `click_text \"...\"`) without writing temp files.",
             "type": "boolean"
           },
           "lines": {
-            "description": "1 to 32 command lines for op=act (e.g. `type #1 \"hello\"`, `press #2`, `open \"Safari\"`, `click 100 200`).",
+            "description": "1 to 32 command lines for op=act (e.g. `type #1 \"hello\"`, `press #2`, `select #5`, `open \"Safari\"`, `click 100 200`, `paste \"text\"`, `click #o3`, `click_text \"Leave Server\"`).",
             "items": {
               "type": "string"
             },
             "maxItems": 32,
             "minItems": 1,
             "type": "array"
+          },
+          "max_elements": {
+            "default": 200,
+            "description": "Maximum Accessibility elements (#N) returned by op=observe/decide (the walk is additionally bounded by node count and a 2.5s time budget; unnamed pass-through AXGroups do not count toward depth).",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
           },
           "max_width": {
             "default": 1280,

@@ -9,6 +9,7 @@
 
 import AppKit
 import ApplicationServices
+import Carbon
 import CoreGraphics
 import Darwin
 import Foundation
@@ -98,6 +99,11 @@ struct CachedElement {
     let isPassword: Bool
     let frame: [String: Int]?
     let axElement: AXUIElement?
+    /// Non-secure `AXValue` (editable text content or control state). Never
+    /// populated for secure/credential-like fields.
+    var value: String = ""
+    /// Subset of advertised AX actions (`AXPress`, `AXPick`, `AXShowMenu`, ...).
+    var actions: [String] = []
 }
 
 struct CachedFrame {
@@ -310,6 +316,8 @@ final class DesktopEngine: @unchecked Sendable {
         let seq = frameSeq
         let currentFakeSearch = fakeSearchValue
         lock.unlock()
+        // `#oN` targets only ever refer to the latest observation.
+        A11yFallbackState.shared.setOcr(nil)
 
         if fake {
             let pid = targetPidParam ?? 4242
@@ -362,6 +370,9 @@ final class DesktopEngine: @unchecked Sendable {
             }
             if includeOcr {
                 out["ocr_text"] = currentFakeSearch.isEmpty ? "FixtureApp Ready" : "Results for \(currentFakeSearch)"
+                let items = fakeOcrItems()
+                A11yFallbackState.shared.setOcr(CachedOcr(frameSeq: seq, pid: pid, items: items))
+                out["ocr_items"] = items.map(serializeOcrItem)
             }
             out["windows"] = [["window_id": 1001, "title": appName, "frame": ["x": 0, "y": 0, "w": 640, "h": 400]]]
             return (200, out)
@@ -388,7 +399,7 @@ final class DesktopEngine: @unchecked Sendable {
         }
 
         let elements = AXIsProcessTrusted()
-            ? collectAxElements(pid: pid, targetWindowTitle: targetWinTitle, targetWindowFrame: targetWinFrame, strictSingleWindow: windowIdParam != nil)
+            ? collectAxElements(pid: pid, targetWindowTitle: targetWinTitle, targetWindowFrame: targetWinFrame, strictSingleWindow: windowIdParam != nil, maxElements: (params["max_elements"] as? Int) ?? 200)
             : []
         lock.lock()
         latestFrame = CachedFrame(
@@ -416,6 +427,7 @@ final class DesktopEngine: @unchecked Sendable {
             "accessibility_trusted": AXIsProcessTrusted(),
             "windows": windows,
             "elements": elements.map(serializeElement),
+            "ax_walk": A11yFallbackState.shared.getWalkStats(),
         ]
         if let w = windowIdParam {
             out["window_id"] = Int(w)
@@ -424,9 +436,13 @@ final class DesktopEngine: @unchecked Sendable {
         if includeImage || includeOcr {
             let capturePid: pid_t? = (privateMode || windowIdParam != nil) ? pid : nil
             let captureWidth = includeOcr ? max(maxWidth, 1600) : maxWidth
-            if let cgImage = captureImage(privatePid: capturePid, windowId: windowIdParam, maxWidth: captureWidth) {
+            if let captured = captureImageWithOrigin(privatePid: capturePid, windowId: windowIdParam, maxWidth: captureWidth) {
+                let cgImage = captured.image
                 if includeOcr {
-                    out["ocr_text"] = recognizeText(cgImage)
+                    let items = recognizeTextItems(cgImage, sourceRect: captured.sourceRect)
+                    A11yFallbackState.shared.setOcr(CachedOcr(frameSeq: seq, pid: pid, items: items))
+                    out["ocr_text"] = String(items.map(\.text).joined(separator: "\n").prefix(12_000))
+                    out["ocr_items"] = items.map(serializeOcrItem)
                 }
                 if includeImage {
                     let jpegSource: CGImage
@@ -525,6 +541,14 @@ final class DesktopEngine: @unchecked Sendable {
             "target_app": respApp,
             "elements": found,
         ]
+
+        if let ocrRefs = params["ocr_refs"] as? [[String: Any]], !ocrRefs.isEmpty {
+            let resolved = resolveOcrRefs(ocrRefs, cache: A11yFallbackState.shared.getOcr(), wantPid: targetPid)
+            out["ocr_targets"] = resolved
+            for r in resolved where (r["status"] as? String) == "resolved" {
+                if let f = r["frame"] as? [String: Int] { targetBoxes.append(f) }
+            }
+        }
 
         if includeImage {
             if fake {
@@ -630,6 +654,12 @@ final class DesktopEngine: @unchecked Sendable {
         ]
         if let f = el.frame {
             dict["frame"] = f
+        }
+        if !el.value.isEmpty && !el.isPassword {
+            dict["value"] = el.value
+        }
+        if !el.actions.isEmpty {
+            dict["actions"] = el.actions
         }
         return dict
     }
@@ -863,71 +893,13 @@ final class DesktopEngine: @unchecked Sendable {
         targetWindowTitle: String? = nil,
         targetWindowFrame: [String: Int]? = nil,
         strictSingleWindow: Bool = false,
-        maxElements: Int = 120,
-        maxDepth: Int = 10
+        maxElements: Int = 200
     ) -> [CachedElement] {
         let appEl = AXUIElementCreateApplication(pid)
-        var results: [CachedElement] = []
-        var nextId = 1
-        let interestingRoles: Set<String> = [
-            "AXButton", "AXTextField", "AXSearchField", "AXTextArea", "AXSecureTextField",
-            "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXComboBox", "AXLink",
-            "AXTab", "AXStaticText", "AXSlider",
-        ]
-
-        func walk(_ el: AXUIElement, depth: Int, inDialog: Bool) {
-            if depth > maxDepth || results.count >= maxElements { return }
-            let role = axString(el, kAXRoleAttribute)
-            if role == "AXMenuBar" || role == "AXMenuBarItem" { return }
-            let subrole = axString(el, kAXSubroleAttribute)
-            let nowInDialog = inDialog || role == "AXSheet" || subrole == "AXDialog" || subrole == "AXSystemDialog"
-            let isPassword = role == "AXSecureTextField"
-                || subrole.lowercased().contains("secure")
-                || subrole.lowercased().contains("password")
-
-            // Never descend into or read values of secure/password fields.
-            if isPassword {
-                let title = String(axString(el, kAXTitleAttribute).prefix(120))
-                let label = String(axString(el, kAXDescriptionAttribute).prefix(120))
-                results.append(CachedElement(
-                    id: nextId, pid: pid, role: role, title: title, label: label,
-                    inDialog: nowInDialog, isPassword: true, frame: axFrame(el), axElement: el
-                ))
-                nextId += 1
-                return
-            }
-
-            var title = axString(el, kAXTitleAttribute)
-            // On macOS, AXStaticText stores visible text in kAXValueAttribute (never read on password fields).
-            if role == "AXStaticText" && title.isEmpty {
-                title = axString(el, kAXValueAttribute)
-            }
-            let desc = axString(el, kAXDescriptionAttribute)
-            let placeholder = axString(el, "AXPlaceholderValue")
-            let label = !desc.isEmpty ? desc : placeholder
-
-            if interestingRoles.contains(role) && (!title.isEmpty || !label.isEmpty || role == "AXTextField" || role == "AXSearchField" || role == "AXTextArea") {
-                results.append(CachedElement(
-                    id: nextId, pid: pid, role: role,
-                    title: String(title.prefix(120)),
-                    label: String(label.prefix(120)),
-                    inDialog: nowInDialog,
-                    isPassword: false,
-                    frame: axFrame(el),
-                    axElement: el
-                ))
-                nextId += 1
-            }
-
-            var childrenRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &childrenRef) == .success,
-               let children = childrenRef as? [AXUIElement] {
-                for child in children {
-                    if results.count >= maxElements { break }
-                    walk(child, depth: depth + 1, inDialog: nowInDialog)
-                }
-            }
-        }
+        // Bound each AX IPC so one hung app cannot stall the whole walk.
+        AXUIElementSetMessagingTimeout(appEl, 1.0)
+        // Electron/Chromium build their AX tree only when asked (once per pid).
+        let enablement = AxAppEnabler.shared.ensure(pid: pid, appElement: appEl)
 
         // Scope AX traversal to the requested window (when `window_id` was
         // given) or the focused window so `#N` IDs never collide across windows.
@@ -969,11 +941,28 @@ final class DesktopEngine: @unchecked Sendable {
                 roots.append(appEl)
             }
         }
-        for root in roots {
-            if results.count >= maxElements { break }
-            walk(root, depth: 0, inDialog: false)
+        var budget = AxWalkBudget()
+        budget.maxElements = max(1, min(500, maxElements))
+        var walker = AxTreeWalker(pid: pid, budget: budget)
+        for root in roots { walker.walkRoot(root) }
+        var escalated: String?
+        var retried = false
+        // WebKit/Chromium/Electron build web-content AX trees lazily on first
+        // request: a (nearly) empty first walk is retried once, escalating the
+        // Electron/Chromium switch if that has not been tried yet.
+        if walker.results.count < 3, roots.contains(where: { !CFEqual($0, appEl) }) {
+            escalated = AxAppEnabler.shared.escalate(pid: pid, appElement: appEl)
+            if escalated == nil { Thread.sleep(forTimeInterval: 0.5) }
+            retried = true
+            walker = AxTreeWalker(pid: pid, budget: budget)
+            for root in roots { walker.walkRoot(root) }
         }
-        return results
+        var stats = walker.stats
+        stats["app_kind"] = enablement.kind
+        stats["retried"] = retried
+        stats["ax_enabled"] = enablement.enabled + (escalated.map { [$0] } ?? [])
+        A11yFallbackState.shared.setWalkStats(stats)
+        return walker.results
     }
 
     // MARK: Act
@@ -1086,7 +1075,10 @@ final class DesktopEngine: @unchecked Sendable {
         }
 
         if fake {
-            if verb == "el_press" || verb == "el_focus" || verb == "el_type" {
+            if verb == "ocr_click" {
+                return executeOcrClick(args: args, fake: true) { _ in [:] }
+            }
+            if verb == "el_press" || verb == "el_focus" || verb == "el_type" || verb == "el_select" {
                 guard let id = args["element_id"] as? Int, let item = frame?.elements[id] else {
                     return ["verb": verb, "ok": false, "error": "element not in current frame"]
                 }
@@ -1103,7 +1095,7 @@ final class DesktopEngine: @unchecked Sendable {
         }
 
         switch verb {
-        case "el_press", "el_focus", "el_type":
+        case "el_press", "el_focus", "el_type", "el_select":
             guard let id = args["element_id"] as? Int,
                   let item = frame?.elements[id],
                   let el = item.axElement else {
@@ -1122,8 +1114,11 @@ final class DesktopEngine: @unchecked Sendable {
                 return ["verb": verb, "element_id": id, "ok": false, "error": "element #\(id) changed role (\(item.role) -> \(currentRole)); re-observe"]
             }
             if verb == "el_press" {
-                let err = AXUIElementPerformAction(el, kAXPressAction as CFString)
-                return ["verb": verb, "element_id": id, "ok": err == .success, "ax_status": err.rawValue]
+                let r = pressElementWithFallback(el)
+                return ["verb": verb, "element_id": id, "ok": r.ok, "ax_status": r.status, "via": r.via]
+            } else if verb == "el_select" {
+                let r = selectElementFallback(el)
+                return ["verb": verb, "element_id": id, "ok": r.ok, "ax_status": r.status, "via": r.via]
             } else if verb == "el_focus" {
                 let err = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                 return ["verb": verb, "element_id": id, "ok": err == .success, "ax_status": err.rawValue]
@@ -1176,6 +1171,11 @@ final class DesktopEngine: @unchecked Sendable {
 
         case "move", "click", "drag", "scroll", "type", "press", "hold", "release", "hold_mouse", "release_mouse":
             return executeDriveEvent(verb: verb, args: args)
+
+        case "ocr_click":
+            return executeOcrClick(args: args, fake: false) { clickArgs in
+                executeDriveEvent(verb: "click", args: clickArgs)
+            }
 
         default:
             return ["verb": verb, "ok": false, "error": "unsupported verb \(verb)"]
@@ -1265,29 +1265,8 @@ final class DesktopEngine: @unchecked Sendable {
             return ["verb": verb, "ok": true]
         case "type":
             let text = (args["text"] as? String) ?? ""
-            for ch in text {
-                if isStopRequested() {
-                    return ["verb": verb, "ok": false, "error": "stopped during type"]
-                }
-                if ch == "\n" || ch == "\r" {
-                    CGEvent(keyboardEventSource: src, virtualKey: 36, keyDown: true)?.post(tap: .cghidEventTap)
-                    CGEvent(keyboardEventSource: src, virtualKey: 36, keyDown: false)?.post(tap: .cghidEventTap)
-                } else if ch == "\t" {
-                    CGEvent(keyboardEventSource: src, virtualKey: 48, keyDown: true)?.post(tap: .cghidEventTap)
-                    CGEvent(keyboardEventSource: src, virtualKey: 48, keyDown: false)?.post(tap: .cghidEventTap)
-                } else {
-                    var units = Array(String(ch).utf16)
-                    if let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
-                       let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) {
-                        down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
-                        up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
-                        down.post(tap: .cghidEventTap)
-                        up.post(tap: .cghidEventTap)
-                    }
-                }
-                Thread.sleep(forTimeInterval: 0.005)
-            }
-            return ["verb": verb, "ok": true]
+            let method = (args["method"] as? String) ?? "auto"
+            return typeTextFallback(text, method: method, src: src, isStopped: { self.isStopRequested() })
         case "press", "hold", "release":
             let combo = (args["key"] as? String) ?? ""
             guard let (keyCode, flags) = parseKeyCombo(combo) else {
@@ -1345,6 +1324,991 @@ final class DesktopEngine: @unchecked Sendable {
         stopRequested = true
         lock.unlock()
         return ["stopped": true, "fake": fake]
+    }
+}
+
+// MARK: - Accessibility fallbacks (AX tree walk, Electron/Chromium enablement,
+// structured OCR targets, layout-aware typing, press/select fallbacks)
+//
+// Everything in this section is self-contained: `DesktopEngine` only calls in
+// through `collectAxElements`, `observe` (OCR items), `inspectElements`
+// (`ocr_refs`), and `executeOne` (`el_press` fallback, `el_select`,
+// `ocr_click`, `type`).
+
+/// Budget for one Accessibility tree walk. Depth only counts semantically
+/// meaningful nodes: unnamed pass-through containers (`AXGroup`,
+/// `AXScrollArea`, ...) that Chromium/Electron nest dozens deep are free, while
+/// node, element, and wall-clock budgets bound the total cost.
+struct AxWalkBudget {
+    var maxElements: Int = 200
+    var maxNodes: Int = 6_000
+    var maxSemanticDepth: Int = 32
+    var maxRawDepth: Int = 120
+    var timeBudget: TimeInterval = 2.5
+}
+
+private let AX_INTERESTING_ROLES: Set<String> = [
+    "AXButton", "AXTextField", "AXSearchField", "AXTextArea", "AXSecureTextField",
+    "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXComboBox", "AXLink",
+    "AXTab", "AXStaticText", "AXSlider",
+    "AXRow", "AXCell", "AXMenuItem", "AXMenuButton", "AXHeading",
+    "AXDisclosureTriangle", "AXIncrementor",
+]
+
+/// Editable text roles whose `AXValue` is user content (reported as `value`,
+/// never folded into the element name used by the safety name floor).
+private let AX_EDITABLE_TEXT_ROLES: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+
+/// Roles whose visible text lives in `AXValue` rather than `AXTitle`.
+private let AX_VALUE_AS_NAME_ROLES: Set<String> = ["AXStaticText", "AXHeading"]
+
+/// Roles whose `AXValue` is control state (checked, slider position, selection).
+private let AX_STATE_VALUE_ROLES: Set<String> = [
+    "AXCheckBox", "AXRadioButton", "AXSlider", "AXDisclosureTriangle", "AXIncrementor",
+    "AXPopUpButton", "AXValueIndicator", "AXProgressIndicator",
+]
+
+/// Unnamed containers that do not consume semantic depth.
+private let AX_PASS_THROUGH_ROLES: Set<String> = [
+    "AXGroup", "AXGenericElement", "AXUnknown", "AXSplitGroup", "AXScrollArea",
+    "AXLayoutArea", "AXLayoutItem", "AXList", "AXWebArea", "AXSection", "AXLandmarkMain",
+]
+
+/// Containers never reported as clickable elements even when named.
+private let AX_NEVER_ACTIONABLE_ROLES: Set<String> = [
+    "AXApplication", "AXWindow", "AXSheet", "AXWebArea", "AXScrollArea", "AXSplitGroup",
+    "AXToolbar", "AXTable", "AXOutline", "AXList", "AXTabGroup", "AXMenu", "AXBrowser",
+    "AXColumn", "AXScrollBar", "AXSplitter", "AXDrawer", "AXGrowArea",
+]
+
+private let AX_REPORTED_ACTIONS: Set<String> = [
+    "AXPress", "AXPick", "AXShowMenu", "AXIncrement", "AXDecrement", "AXConfirm", "AXCancel",
+]
+
+/// Word/phrase hints marking a text field as credential-like. Such fields are
+/// treated exactly like `AXSecureTextField`: value never read, typing needs
+/// confirmation.
+private let SECRET_FIELD_HINTS: [String] = [
+    "password", "passcode", "passwd", "passphrase", "secret", "api key", "apikey",
+    "token", "one time code", "one-time code", "otp", "2fa", "verification code",
+    "security code", "cvv", "cvc", "card number", "pin",
+]
+
+private func normalizedWords(_ s: String) -> [String] {
+    let folded = s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    var words: [String] = []
+    var cur = ""
+    for ch in folded {
+        if ch.isLetter || ch.isNumber {
+            cur.append(ch)
+        } else if !cur.isEmpty {
+            words.append(cur)
+            cur = ""
+        }
+    }
+    if !cur.isEmpty { words.append(cur) }
+    return words
+}
+
+/// Lower-cased, diacritic-folded, punctuation-stripped, single-spaced text.
+func normalizeMatchText(_ s: String) -> String {
+    normalizedWords(s).joined(separator: " ")
+}
+
+/// Whole-word phrase containment on normalized text.
+func containsWordPhrase(_ haystack: String, _ needle: String) -> Bool {
+    let h = normalizeMatchText(haystack)
+    let n = normalizeMatchText(needle)
+    if n.isEmpty || h.isEmpty { return false }
+    return (" " + h + " ").contains(" " + n + " ")
+}
+
+func looksLikeSecretField(_ texts: [String]) -> Bool {
+    let joined = texts.joined(separator: " ")
+    if joined.isEmpty { return false }
+    return SECRET_FIELD_HINTS.contains { containsWordPhrase(joined, $0) }
+}
+
+/// One batched IPC round-trip per node (`AXUIElementCopyMultipleAttributeValues`).
+struct AxNodeInfo {
+    var role = ""
+    var subrole = ""
+    var title = ""
+    var desc = ""
+    var placeholder = ""
+    var identifier = ""
+    var children: [AXUIElement] = []
+}
+
+private let AX_BATCH_ATTRS: [String] = [
+    kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
+    "AXPlaceholderValue", "AXIdentifier", kAXChildrenAttribute,
+]
+
+func axFetchNode(_ el: AXUIElement) -> AxNodeInfo? {
+    var valuesRef: CFArray?
+    let err = AXUIElementCopyMultipleAttributeValues(el, AX_BATCH_ATTRS as CFArray, AXCopyMultipleAttributeOptions(), &valuesRef)
+    guard err == .success, let arr = valuesRef as? [AnyObject], arr.count == AX_BATCH_ATTRS.count else {
+        return nil
+    }
+    func str(_ i: Int) -> String {
+        ((arr[i] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    var info = AxNodeInfo()
+    info.role = str(0)
+    info.subrole = str(1)
+    info.title = str(2)
+    info.desc = str(3)
+    info.placeholder = str(4)
+    info.identifier = str(5)
+    info.children = (arr[6] as? [AXUIElement]) ?? []
+    if info.role.isEmpty { return nil }
+    return info
+}
+
+/// Reads `AXValue` as display text. Callers must never invoke this on secure
+/// or credential-like fields.
+func axDisplayValue(_ el: AXUIElement) -> String {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &value) == .success, let v = value else {
+        return ""
+    }
+    if let s = v as? String { return s.trimmingCharacters(in: .whitespacesAndNewlines) }
+    if let n = v as? NSNumber { return n.stringValue }
+    if let a = v as? NSAttributedString { return a.string.trimmingCharacters(in: .whitespacesAndNewlines) }
+    return ""
+}
+
+func axActionNames(_ el: AXUIElement) -> [String] {
+    var names: CFArray?
+    guard AXUIElementCopyActionNames(el, &names) == .success, let arr = names as? [String] else { return [] }
+    return arr
+}
+
+func axIsSettable(_ el: AXUIElement, _ attr: String) -> Bool {
+    var settable: DarwinBoolean = false
+    return AXUIElementIsAttributeSettable(el, attr as CFString, &settable) == .success && settable.boolValue
+}
+
+func axElementAttr(_ el: AXUIElement, _ attr: String) -> AXUIElement? {
+    var ref: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, attr as CFString, &ref) == .success, let r = ref,
+          CFGetTypeID(r) == AXUIElementGetTypeID() else { return nil }
+    return (r as! AXUIElement)
+}
+
+func axElementsAttr(_ el: AXUIElement, _ attr: String) -> [AXUIElement]? {
+    var ref: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, attr as CFString, &ref) == .success else { return nil }
+    return ref as? [AXUIElement]
+}
+
+func axFrameOf(_ element: AXUIElement) -> [String: Int]? {
+    var posRef: CFTypeRef?
+    var sizeRef: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posRef) == .success,
+          AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
+          let posVal = posRef, let sizeVal = sizeRef,
+          CFGetTypeID(posVal) == AXValueGetTypeID(),
+          CFGetTypeID(sizeVal) == AXValueGetTypeID() else {
+        return nil
+    }
+    var pt = CGPoint.zero
+    var sz = CGSize.zero
+    AXValueGetValue(posVal as! AXValue, .cgPoint, &pt)
+    AXValueGetValue(sizeVal as! AXValue, .cgSize, &sz)
+    if sz.width <= 0 || sz.height <= 0 { return nil }
+    return ["x": Int(pt.x), "y": Int(pt.y), "w": Int(sz.width), "h": Int(sz.height)]
+}
+
+/// Budgeted depth-first walk producing the `#N` element table.
+final class AxTreeWalker {
+    let pid: pid_t
+    let budget: AxWalkBudget
+    private let started = Date()
+    private let deadline: Date
+    private(set) var results: [CachedElement] = []
+    private var nextId = 1
+    private(set) var nodesVisited = 0
+    private(set) var maxRawDepthSeen = 0
+    private(set) var maxSemanticDepthSeen = 0
+    private(set) var depthPruned = 0
+    private(set) var truncated: String?
+    private var visited = Set<AXUIElement>()
+
+    init(pid: pid_t, budget: AxWalkBudget) {
+        self.pid = pid
+        self.budget = budget
+        self.deadline = Date().addingTimeInterval(budget.timeBudget)
+    }
+
+    var stats: [String: Any] {
+        [
+            "nodes_visited": nodesVisited,
+            "elements": results.count,
+            "max_raw_depth": maxRawDepthSeen,
+            "max_semantic_depth": maxSemanticDepthSeen,
+            "depth_pruned": depthPruned,
+            "truncated": truncated.map { $0 as Any } ?? NSNull(),
+            "elapsed_ms": Int(Date().timeIntervalSince(started) * 1000),
+            "budget": [
+                "max_elements": budget.maxElements,
+                "max_nodes": budget.maxNodes,
+                "max_semantic_depth": budget.maxSemanticDepth,
+                "time_budget_ms": Int(budget.timeBudget * 1000),
+            ],
+        ]
+    }
+
+    private func exhausted() -> Bool {
+        if truncated != nil { return true }
+        if results.count >= budget.maxElements { truncated = "max_elements"; return true }
+        if nodesVisited >= budget.maxNodes { truncated = "max_nodes"; return true }
+        if Date() >= deadline { truncated = "time_budget"; return true }
+        return false
+    }
+
+    func walkRoot(_ root: AXUIElement) {
+        walk(root, rawDepth: 0, semDepth: 0, inDialog: false)
+    }
+
+    private func append(role: String, title: String, label: String, inDialog: Bool, isPassword: Bool,
+                        el: AXUIElement, value: String, actions: [String]) {
+        results.append(CachedElement(
+            id: nextId, pid: pid, role: role,
+            title: String(title.prefix(120)),
+            label: String(label.prefix(120)),
+            inDialog: inDialog, isPassword: isPassword,
+            frame: axFrameOf(el), axElement: el,
+            value: String(value.prefix(240)),
+            actions: actions
+        ))
+        nextId += 1
+    }
+
+    /// Short text summary of a row's descendants (Finder list rows, sidebar
+    /// items, Reminders rows) so rows are addressable by name.
+    private func summarizeDescendantText(_ el: AXUIElement) -> String {
+        var queue: [(AXUIElement, Int)] = [(el, 0)]
+        var texts: [String] = []
+        var seen = 0
+        while !queue.isEmpty && texts.count < 3 && seen < 16 {
+            let (cur, depth) = queue.removeFirst()
+            seen += 1
+            nodesVisited += 1
+            guard let n = axFetchNode(cur) else { continue }
+            if n.role == "AXSecureTextField" || n.subrole.lowercased().contains("secure") { continue }
+            if depth > 0 {
+                var text = n.title
+                if text.isEmpty && (AX_VALUE_AS_NAME_ROLES.contains(n.role) || AX_EDITABLE_TEXT_ROLES.contains(n.role)) {
+                    if AX_EDITABLE_TEXT_ROLES.contains(n.role) && looksLikeSecretField([n.title, n.desc, n.placeholder, n.identifier]) {
+                        continue
+                    }
+                    text = axDisplayValue(cur)
+                }
+                if text.isEmpty && n.role != "AXImage" { text = n.desc }
+                if !text.isEmpty && !texts.contains(text) { texts.append(String(text.prefix(80))) }
+            }
+            if depth < 3 {
+                for c in n.children.prefix(8) { queue.append((c, depth + 1)) }
+            }
+        }
+        return texts.joined(separator: " · ")
+    }
+
+    private func walk(_ el: AXUIElement, rawDepth: Int, semDepth: Int, inDialog: Bool) {
+        if exhausted() { return }
+        if rawDepth > budget.maxRawDepth || semDepth > budget.maxSemanticDepth {
+            depthPruned += 1
+            return
+        }
+        if visited.contains(el) { return }
+        visited.insert(el)
+        nodesVisited += 1
+        maxRawDepthSeen = max(maxRawDepthSeen, rawDepth)
+        maxSemanticDepthSeen = max(maxSemanticDepthSeen, semDepth)
+        guard let n = axFetchNode(el) else { return }
+        let role = n.role
+        if role == "AXMenuBar" || role == "AXMenuBarItem" { return }
+        let nowInDialog = inDialog || role == "AXSheet" || n.subrole == "AXDialog" || n.subrole == "AXSystemDialog"
+        let subLower = n.subrole.lowercased()
+        let editable = AX_EDITABLE_TEXT_ROLES.contains(role)
+        let secure = role == "AXSecureTextField" || subLower.contains("secure") || subLower.contains("password")
+        let secretLike = editable && looksLikeSecretField([n.title, n.desc, n.placeholder, n.identifier])
+
+        // Never read values of, or descend into, secure/credential-like fields.
+        if secure || secretLike {
+            append(role: role, title: n.title, label: n.desc.isEmpty ? n.placeholder : n.desc,
+                   inDialog: nowInDialog, isPassword: true, el: el, value: "", actions: [])
+            return
+        }
+
+        var title = n.title
+        var value = ""
+        if title.isEmpty && AX_VALUE_AS_NAME_ROLES.contains(role) {
+            title = axDisplayValue(el)
+        } else if editable || AX_STATE_VALUE_ROLES.contains(role) {
+            value = axDisplayValue(el)
+        }
+        var label = !n.desc.isEmpty ? n.desc : n.placeholder
+        if role == "AXRow" && title.isEmpty && label.isEmpty {
+            label = summarizeDescendantText(el)
+        }
+
+        var include = false
+        var actions: [String]? = nil
+        if AX_INTERESTING_ROLES.contains(role) {
+            include = !title.isEmpty || !label.isEmpty || editable
+        } else if (!title.isEmpty || !label.isEmpty) && !AX_NEVER_ACTIONABLE_ROLES.contains(role) {
+            // Electron/Chromium expose clickable divs/icons as named AXGroup/AXImage nodes with AXPress.
+            let names = axActionNames(el)
+            actions = names
+            include = names.contains("AXPress")
+        }
+        if include {
+            let acts = (actions ?? axActionNames(el)).filter { AX_REPORTED_ACTIONS.contains($0) }
+            append(role: role, title: title, label: label, inDialog: nowInDialog, isPassword: false,
+                   el: el, value: value, actions: acts)
+        }
+
+        var kids = n.children
+        if role == "AXTable" || role == "AXOutline" {
+            // Huge lists expose every row as a child; only walk what is on screen.
+            if let vis = axElementsAttr(el, kAXVisibleRowsAttribute), !vis.isEmpty {
+                var k: [AXUIElement] = []
+                if let header = axElementAttr(el, kAXHeaderAttribute) { k.append(header) }
+                k.append(contentsOf: vis)
+                kids = k
+            }
+        }
+        let passThrough = AX_PASS_THROUGH_ROLES.contains(role) && n.title.isEmpty && n.desc.isEmpty
+        let nextSem = passThrough ? semDepth : semDepth + 1
+        for child in kids {
+            if exhausted() { break }
+            walk(child, rawDepth: rawDepth + 1, semDepth: nextSem, inDialog: nowInDialog)
+        }
+    }
+}
+
+/// Turns on Electron (`AXManualAccessibility`) / Chromium
+/// (`AXEnhancedUserInterface`) accessibility trees once per pid.
+///
+/// Trade-off: `AXEnhancedUserInterface` is the VoiceOver signal and makes
+/// Chromium slower and can break window-manager animations, so it is only set
+/// on known Chromium browsers and only when `AXManualAccessibility` was refused
+/// or the walk still came back (nearly) empty.
+final class AxAppEnabler: @unchecked Sendable {
+    static let shared = AxAppEnabler()
+    private let lock = NSLock()
+    private var state: [pid_t: (kind: String, enabled: [String], escalated: Bool)] = [:]
+
+    private static let chromiumBundlePrefixes = [
+        "com.google.chrome", "com.brave.browser", "com.microsoft.edgemac", "com.vivaldi.vivaldi",
+        "org.chromium.chromium", "company.thebrowser.browser", "com.operasoftware.opera",
+        "com.naver.whale", "ru.yandex.desktop.yandex-browser",
+    ]
+
+    static func appKind(pid: pid_t) -> String {
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return "unknown" }
+        let bundleId = (app.bundleIdentifier ?? "").lowercased()
+        if chromiumBundlePrefixes.contains(where: { bundleId.hasPrefix($0) }) { return "chromium" }
+        if let url = app.bundleURL {
+            let fw = url.appendingPathComponent("Contents/Frameworks")
+            let fm = FileManager.default
+            if fm.fileExists(atPath: fw.appendingPathComponent("Electron Framework.framework").path) { return "electron" }
+            if fm.fileExists(atPath: fw.appendingPathComponent("Chromium Embedded Framework.framework").path) { return "cef" }
+        }
+        return "native"
+    }
+
+    /// Chromium answers the `AXEnhancedUserInterface` write with
+    /// `kAXErrorNotImplemented` (-25208) yet honors it, so success is judged by
+    /// reading the attribute back.
+    private func enable(_ appEl: AXUIElement, _ attr: String) -> Bool {
+        if AXUIElementSetAttributeValue(appEl, attr as CFString, kCFBooleanTrue) == .success { return true }
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appEl, attr as CFString, &v) == .success else { return false }
+        return (v as? Bool) == true || (v as? NSNumber)?.boolValue == true
+    }
+
+    /// Returns (kind, enabled attributes, newlyEnabled).
+    func ensure(pid: pid_t, appElement: AXUIElement) -> (kind: String, enabled: [String], newly: Bool) {
+        lock.lock()
+        if let s = state[pid] {
+            lock.unlock()
+            return (s.kind, s.enabled, false)
+        }
+        lock.unlock()
+        let kind = AxAppEnabler.appKind(pid: pid)
+        var enabled: [String] = []
+        if kind == "electron" || kind == "cef" || kind == "chromium" {
+            if enable(appElement, "AXManualAccessibility") {
+                enabled.append("AXManualAccessibility")
+            } else if kind == "chromium", enable(appElement, "AXEnhancedUserInterface") {
+                enabled.append("AXEnhancedUserInterface")
+            }
+        }
+        lock.lock()
+        state[pid] = (kind, enabled, false)
+        lock.unlock()
+        if !enabled.isEmpty {
+            // Chromium builds its tree asynchronously after the switch flips.
+            Thread.sleep(forTimeInterval: 0.4)
+        }
+        return (kind, enabled, !enabled.isEmpty)
+    }
+
+    /// One-shot escalation when a walk came back (nearly) empty. Returns the
+    /// attribute newly enabled, if any.
+    func escalate(pid: pid_t, appElement: AXUIElement) -> String? {
+        lock.lock()
+        guard var s = state[pid], !s.escalated else {
+            lock.unlock()
+            return nil
+        }
+        s.escalated = true
+        state[pid] = s
+        lock.unlock()
+        var attr: String?
+        if !s.enabled.contains("AXManualAccessibility"),
+           AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
+            attr = "AXManualAccessibility"
+        } else if s.kind == "chromium" && !s.enabled.contains("AXEnhancedUserInterface"),
+                  enable(appElement, "AXEnhancedUserInterface") {
+            attr = "AXEnhancedUserInterface"
+        }
+        if let a = attr {
+            lock.lock()
+            s.enabled.append(a)
+            state[pid] = s
+            lock.unlock()
+            Thread.sleep(forTimeInterval: 0.6)
+        }
+        return attr
+    }
+}
+
+// MARK: Structured OCR targets (`#oN`)
+
+struct OcrItem {
+    let id: Int
+    let text: String
+    let confidence: Float
+    /// Global screen points, top-left origin (same space as AX frames and Quartz clicks).
+    let frame: CGRect
+    let candidate: VNRecognizedText?
+    let sourceRect: CGRect
+}
+
+struct CachedOcr {
+    let frameSeq: Int
+    let pid: pid_t?
+    let items: [OcrItem]
+}
+
+final class A11yFallbackState: @unchecked Sendable {
+    static let shared = A11yFallbackState()
+    private let lock = NSLock()
+    private var ocr: CachedOcr?
+    private var walkStats: [String: Any] = [:]
+
+    func setOcr(_ v: CachedOcr?) { lock.lock(); ocr = v; lock.unlock() }
+    func getOcr() -> CachedOcr? { lock.lock(); defer { lock.unlock() }; return ocr }
+    func setWalkStats(_ v: [String: Any]) { lock.lock(); walkStats = v; lock.unlock() }
+    func getWalkStats() -> [String: Any] { lock.lock(); defer { lock.unlock() }; return walkStats }
+}
+
+/// Converts a Vision normalized box (bottom-left origin) inside `sourceRect`
+/// (global screen points, top-left origin) to global screen points. Retina
+/// backing scale never enters: Vision boxes are normalized to the image.
+func visionBoxToScreen(_ bb: CGRect, sourceRect: CGRect) -> CGRect {
+    CGRect(
+        x: sourceRect.minX + bb.minX * sourceRect.width,
+        y: sourceRect.minY + (1.0 - bb.maxY) * sourceRect.height,
+        width: bb.width * sourceRect.width,
+        height: bb.height * sourceRect.height
+    )
+}
+
+func recognizeTextItems(_ image: CGImage, sourceRect: CGRect, maxItems: Int = 400, languageCorrection: Bool = true) -> [OcrItem] {
+    let req = VNRecognizeTextRequest()
+    req.recognitionLevel = .accurate
+    req.usesLanguageCorrection = languageCorrection
+    let handler = VNImageRequestHandler(cgImage: image, options: [:])
+    do {
+        try handler.perform([req])
+    } catch {
+        logErr("Vision OCR error: \(error)")
+        return []
+    }
+    guard let obs = req.results else { return [] }
+    let sorted = obs.sorted { a, b in
+        let ay = a.boundingBox.midY
+        let by = b.boundingBox.midY
+        if abs(ay - by) > 0.015 { return ay > by }
+        return a.boundingBox.minX < b.boundingBox.minX
+    }
+    var items: [OcrItem] = []
+    for o in sorted {
+        guard let cand = o.topCandidates(1).first else { continue }
+        let text = cand.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { continue }
+        items.append(OcrItem(
+            id: items.count + 1, text: text, confidence: cand.confidence,
+            frame: visionBoxToScreen(o.boundingBox, sourceRect: sourceRect),
+            candidate: cand, sourceRect: sourceRect
+        ))
+        if items.count >= maxItems { break }
+    }
+    return items
+}
+
+func rectDict(_ r: CGRect) -> [String: Int] {
+    ["x": Int(r.minX.rounded()), "y": Int(r.minY.rounded()), "w": Int(r.width.rounded()), "h": Int(r.height.rounded())]
+}
+
+func serializeOcrItem(_ it: OcrItem) -> [String: Any] {
+    [
+        "id": "o\(it.id)",
+        "text": it.text,
+        "confidence": (Double(it.confidence) * 100).rounded() / 100,
+        "frame": rectDict(it.frame),
+        "center": ["x": Int(it.frame.midX.rounded()), "y": Int(it.frame.midY.rounded())],
+    ]
+}
+
+func fakeOcrItems() -> [OcrItem] {
+    let src = CGRect(x: 0, y: 0, width: 640, height: 400)
+    let rows: [(String, CGRect)] = [
+        ("FixtureApp Ready", CGRect(x: 40, y: 10, width: 200, height: 20)),
+        ("Leave Server", CGRect(x: 40, y: 200, width: 120, height: 24)),
+        ("Cancel", CGRect(x: 180, y: 200, width: 60, height: 24)),
+        ("Cancel", CGRect(x: 300, y: 240, width: 60, height: 24)),
+        ("Verona ⌄", CGRect(x: 40, y: 60, width: 90, height: 20)),
+    ]
+    return rows.enumerated().map { idx, r in
+        OcrItem(id: idx + 1, text: r.0, confidence: 0.98, frame: r.1, candidate: nil, sourceRect: src)
+    }
+}
+
+/// Resolves `#oN` / `click_text "..."` references against the cached OCR.
+/// Exact (normalized) line matches win; otherwise a single whole-word
+/// substring occurrence is accepted. Anything else is `ambiguous` or
+/// `not_found` and the plugin fails closed.
+func resolveOcrRefs(_ refs: [[String: Any]], cache: CachedOcr?, wantPid: pid_t?) -> [[String: Any]] {
+    var out: [[String: Any]] = []
+    for ref in refs.prefix(32) {
+        let lineIndex = (ref["line_index"] as? Int) ?? -1
+        var entry: [String: Any] = ["line_index": lineIndex]
+        guard let cache = cache else {
+            entry["status"] = "stale"
+            entry["error"] = "no cached OCR; call op=observe with include_ocr=true first"
+            out.append(entry)
+            continue
+        }
+        entry["frame_seq"] = cache.frameSeq
+        if let wantPid = wantPid, let cpid = cache.pid, wantPid != cpid {
+            entry["status"] = "stale"
+            entry["error"] = "cached OCR belongs to pid \(cpid), not \(wantPid); re-observe"
+            out.append(entry)
+            continue
+        }
+        var chosen: OcrItem?
+        var matchRect: CGRect?
+        var matched = ""
+        if let id = ref["ocr_id"] as? Int {
+            entry["ref"] = "#o\(id)"
+            if let it = cache.items.first(where: { $0.id == id }) {
+                chosen = it
+                matchRect = it.frame
+                matched = it.text
+            } else {
+                entry["status"] = "not_found"
+                entry["error"] = "#o\(id) is not in the current OCR table; re-observe"
+            }
+        } else if let query = ref["query"] as? String {
+            entry["query"] = query
+            let q = normalizeMatchText(query)
+            if q.isEmpty {
+                entry["status"] = "not_found"
+                entry["error"] = "query has no letters or digits"
+            } else {
+                let exact = cache.items.filter { normalizeMatchText($0.text) == q }
+                var partial: [OcrItem] = []
+                var occurrences = 0
+                if exact.isEmpty {
+                    for it in cache.items {
+                        let h = " " + normalizeMatchText(it.text) + " "
+                        let n = " " + q + " "
+                        var count = 0
+                        var searchRange = h.startIndex..<h.endIndex
+                        while let r = h.range(of: n, range: searchRange) {
+                            count += 1
+                            searchRange = h.index(before: r.upperBound)..<h.endIndex
+                        }
+                        if count > 0 {
+                            partial.append(it)
+                            occurrences += count
+                        }
+                    }
+                }
+                let pool = exact.isEmpty ? partial : exact
+                let total = exact.isEmpty ? occurrences : exact.count
+                if total == 1, let it = pool.first {
+                    chosen = it
+                    matched = exact.isEmpty ? query : it.text
+                    matchRect = it.frame
+                    if exact.isEmpty, let cand = it.candidate,
+                       let r = it.text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]),
+                       let box = try? cand.boundingBox(for: r)?.boundingBox {
+                        matchRect = visionBoxToScreen(box, sourceRect: it.sourceRect)
+                    }
+                } else if total == 0 {
+                    entry["status"] = "not_found"
+                    entry["error"] = "no OCR text matches \(query.debugDescription)"
+                } else {
+                    entry["status"] = "ambiguous"
+                    entry["error"] = "\(total) OCR matches for \(query.debugDescription); use click #oN with an explicit id"
+                    entry["candidates"] = pool.prefix(8).map(serializeOcrItem)
+                }
+            }
+        } else {
+            entry["status"] = "not_found"
+            entry["error"] = "ocr ref needs ocr_id or query"
+        }
+        if let it = chosen, let rect = matchRect {
+            if it.confidence < 0.35 {
+                entry["status"] = "low_confidence"
+                entry["error"] = "OCR confidence \(it.confidence) is too low to click safely"
+                entry["candidates"] = [serializeOcrItem(it)]
+            } else {
+                entry["status"] = "resolved"
+                entry["ocr_id"] = it.id
+                entry["id"] = "o\(it.id)"
+                entry["text"] = it.text
+                entry["matched_text"] = matched
+                entry["confidence"] = (Double(it.confidence) * 100).rounded() / 100
+                entry["frame"] = rectDict(rect)
+                entry["center"] = ["x": Int(rect.midX.rounded()), "y": Int(rect.midY.rounded())]
+            }
+        }
+        out.append(entry)
+    }
+    return out
+}
+
+/// Captures an arbitrary global screen rect (points) at `scale`x for
+/// verification OCR. Credential managers are excluded.
+func captureScreenRegion(_ rect: CGRect, scale: CGFloat = 3.0) -> CGImage? {
+    guard CGPreflightScreenCaptureAccess() else { return nil }
+    let sem = DispatchSemaphore(value: 0)
+    let box = LockedBox<CGImage?>(nil)
+    Task {
+        defer { sem.signal() }
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            guard let display = content.displays.first(where: { $0.frame.contains(center) }) else { return }
+            let excluded = content.windows.filter { win in
+                isProtectedCredentialApp(name: win.owningApplication?.applicationName, bundleId: win.owningApplication?.bundleIdentifier)
+            }
+            let filter = SCContentFilter(display: display, excludingWindows: excluded)
+            let local = rect.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
+                .intersection(CGRect(origin: .zero, size: display.frame.size))
+            guard !local.isNull, local.width >= 2, local.height >= 2 else { return }
+            let cfg = SCStreamConfiguration()
+            cfg.sourceRect = local
+            cfg.width = max(8, Int(local.width * scale))
+            cfg.height = max(8, Int(local.height * scale))
+            cfg.showsCursor = false
+            cfg.capturesAudio = false
+            let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+            box.set(img)
+        } catch {
+            logErr("ScreenCaptureKit region error: \(error)")
+        }
+    }
+    _ = sem.wait(timeout: .now() + 5.0)
+    return box.get()
+}
+
+// MARK: Layout-aware keyboard typing
+
+/// Reverse map from characters to (virtual keycode, modifiers) for the current
+/// keyboard layout via `UCKeyTranslate`, so Chromium/Electron (which ignore
+/// keycode-0 unicode-only events) receive real key events.
+final class KeyboardLayoutMap: @unchecked Sendable {
+    static let shared = KeyboardLayoutMap()
+    private let lock = NSLock()
+    private var layoutId = ""
+    private var map: [String: (CGKeyCode, CGEventFlags)] = [:]
+
+    /// Must be called off the main thread; hops to main for TIS.
+    func refresh() -> String {
+        var id = ""
+        var newMap: [String: (CGKeyCode, CGEventFlags)]?
+        DispatchQueue.main.sync {
+            guard let src = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()
+                ?? TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() else { return }
+            if let idPtr = TISGetInputSourceProperty(src, kTISPropertyInputSourceID) {
+                id = Unmanaged<CFString>.fromOpaque(idPtr).takeUnretainedValue() as String
+            }
+            lock.lock()
+            let cachedId = layoutId
+            lock.unlock()
+            if id == cachedId && !id.isEmpty { return }
+            var layoutSrc = src
+            if TISGetInputSourceProperty(layoutSrc, kTISPropertyUnicodeKeyLayoutData) == nil,
+               let ascii = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() {
+                layoutSrc = ascii
+            }
+            guard let dataPtr = TISGetInputSourceProperty(layoutSrc, kTISPropertyUnicodeKeyLayoutData) else { return }
+            let data = Unmanaged<CFData>.fromOpaque(dataPtr).takeUnretainedValue()
+            guard let bytes = CFDataGetBytePtr(data) else { return }
+            let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+            let kbdType = UInt32(LMGetKbdType())
+            let modSets: [(UInt32, CGEventFlags)] = [
+                (0, []),
+                (UInt32(shiftKey >> 8) & 0xFF, .maskShift),
+                (UInt32(optionKey >> 8) & 0xFF, .maskAlternate),
+                (UInt32((shiftKey | optionKey) >> 8) & 0xFF, [.maskShift, .maskAlternate]),
+            ]
+            var m: [String: (CGKeyCode, CGEventFlags)] = [:]
+            for (mods, flags) in modSets {
+                for code in 0..<128 {
+                    // Skip keypad codes so digits/operators map to the main row.
+                    if (65...92).contains(code) { continue }
+                    var dead: UInt32 = 0
+                    var len = 0
+                    var chars = [UniChar](repeating: 0, count: 4)
+                    let err = UCKeyTranslate(
+                        layout, UInt16(code), UInt16(kUCKeyActionDown), mods, kbdType,
+                        OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &len, &chars
+                    )
+                    guard err == noErr, len > 0 else { continue }
+                    let s = String(utf16CodeUnits: chars, count: len)
+                    guard s.count == 1, let scalar = s.unicodeScalars.first,
+                          scalar.value >= 0x20, scalar.value != 0x7F else { continue }
+                    if m[s] == nil { m[s] = (CGKeyCode(code), flags) }
+                }
+            }
+            newMap = m
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        if let m = newMap {
+            map = m
+            layoutId = id
+        }
+        return layoutId
+    }
+
+    func lookup(_ s: String) -> (CGKeyCode, CGEventFlags)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return map[s]
+    }
+}
+
+extension DesktopEngine {
+    private func postKey(_ src: CGEventSource, code: CGKeyCode, flags: CGEventFlags, unicode: String?) {
+        guard let down = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) else { return }
+        down.flags = flags
+        up.flags = flags
+        if let u = unicode {
+            var units = Array(u.utf16)
+            down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
+            up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
+        }
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+    }
+
+    /// `method`: `auto` (layout keycodes, unicode-event fallback per char),
+    /// `unicode` (legacy keycode-0 unicode events), or `paste` (clipboard +
+    /// cmd+v with the previous clipboard restored).
+    func typeTextFallback(_ text: String, method: String, src: CGEventSource, isStopped: () -> Bool) -> [String: Any] {
+        if method == "paste" {
+            return pasteTextFallback(text, src: src)
+        }
+        let layout = KeyboardLayoutMap.shared.refresh()
+        var keyed = 0
+        var unicodeOnly = 0
+        for ch in text {
+            if isStopped() {
+                return ["verb": "type", "ok": false, "error": "stopped during type", "keyed_chars": keyed, "unicode_chars": unicodeOnly]
+            }
+            if ch == "\n" || ch == "\r" || ch == "\r\n" {
+                postKey(src, code: 36, flags: [], unicode: nil)
+            } else if ch == "\t" {
+                postKey(src, code: 48, flags: [], unicode: nil)
+            } else if method != "unicode", let (code, flags) = KeyboardLayoutMap.shared.lookup(String(ch)) {
+                postKey(src, code: code, flags: flags, unicode: String(ch))
+                keyed += 1
+            } else {
+                postKey(src, code: 0, flags: [], unicode: String(ch))
+                unicodeOnly += 1
+            }
+            Thread.sleep(forTimeInterval: 0.008)
+        }
+        return [
+            "verb": "type", "ok": true, "method": method == "unicode" ? "unicode" : "keys",
+            "layout": layout, "keyed_chars": keyed, "unicode_chars": unicodeOnly,
+        ]
+    }
+
+    private func pasteTextFallback(_ text: String, src: CGEventSource) -> [String: Any] {
+        var saved: [[(NSPasteboard.PasteboardType, Data)]] = []
+        var ourChange = 0
+        DispatchQueue.main.sync {
+            let pb = NSPasteboard.general
+            saved = (pb.pasteboardItems ?? []).map { item in
+                item.types.compactMap { t in item.data(forType: t).map { (t, $0) } }
+            }
+            pb.clearContents()
+            let item = NSPasteboardItem()
+            item.setString(text, forType: .string)
+            // nspasteboard.org markers: clipboard managers skip transient/concealed content.
+            for marker in ["org.nspasteboard.TransientType", "org.nspasteboard.ConcealedType", "org.nspasteboard.AutoGeneratedType"] {
+                item.setData(Data(), forType: NSPasteboard.PasteboardType(marker))
+            }
+            pb.writeObjects([item])
+            ourChange = pb.changeCount
+        }
+        _ = KeyboardLayoutMap.shared.refresh()
+        let vCode = KeyboardLayoutMap.shared.lookup("v")?.0 ?? 9
+        postKey(src, code: vCode, flags: .maskCommand, unicode: nil)
+        // Apps (notably Chromium) read the pasteboard asynchronously.
+        Thread.sleep(forTimeInterval: 0.4)
+        var restored = false
+        DispatchQueue.main.sync {
+            let pb = NSPasteboard.general
+            guard pb.changeCount == ourChange else { return }
+            pb.clearContents()
+            if !saved.isEmpty {
+                let items: [NSPasteboardItem] = saved.map { pairs in
+                    let it = NSPasteboardItem()
+                    for (t, d) in pairs { it.setData(d, forType: t) }
+                    return it
+                }
+                pb.writeObjects(items)
+            }
+            restored = true
+        }
+        return ["verb": "type", "ok": true, "method": "paste", "clipboard_restored": restored]
+    }
+
+    /// `AXPress`, then `AXPick`, then selecting the element or its enclosing
+    /// row. Only falls back on `kAXErrorActionUnsupported` (-25206) so a busy
+    /// app (`cannotComplete`) is never pressed twice.
+    func pressElementWithFallback(_ el: AXUIElement) -> (ok: Bool, status: Int32, via: String) {
+        let err = AXUIElementPerformAction(el, kAXPressAction as CFString)
+        if err == .success { return (true, 0, "AXPress") }
+        guard err == .actionUnsupported else { return (false, err.rawValue, "AXPress") }
+        if axActionNames(el).contains("AXPick") {
+            let e2 = AXUIElementPerformAction(el, "AXPick" as CFString)
+            if e2 == .success { return (true, 0, "AXPick") }
+        }
+        let sel = selectElementFallback(el)
+        if sel.ok { return sel }
+        return (false, err.rawValue, "AXPress")
+    }
+
+    /// Selects an `AXRow` the way a user click does: `AXSelectedRows` on the
+    /// owning outline/table (fires the app's selection-changed handler, e.g.
+    /// Finder sidebar navigation), else `AXSelected` on the row itself.
+    private func selectRow(_ row: AXUIElement) -> (ok: Bool, via: String)? {
+        if let owner = axElementAttr(row, kAXParentAttribute), axIsSettable(owner, kAXSelectedRowsAttribute) {
+            let e = AXUIElementSetAttributeValue(owner, kAXSelectedRowsAttribute as CFString, [row] as CFArray)
+            if e == .success { return (true, "AXSelectedRows") }
+        }
+        if axIsSettable(row, kAXSelectedAttribute) {
+            let e = AXUIElementSetAttributeValue(row, kAXSelectedAttribute as CFString, kCFBooleanTrue)
+            if e == .success { return (true, "AXSelected") }
+        }
+        return nil
+    }
+
+    /// Selects the element (rows via their outline/table), or its nearest
+    /// `AXRow`/`AXCell` ancestor (Finder sidebar items, list/outline rows).
+    func selectElementFallback(_ el: AXUIElement) -> (ok: Bool, status: Int32, via: String) {
+        var selfRole: CFTypeRef?
+        AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &selfRole)
+        if (selfRole as? String) == "AXRow", let r = selectRow(el) {
+            return (true, 0, r.via)
+        }
+        if axIsSettable(el, kAXSelectedAttribute) {
+            let e = AXUIElementSetAttributeValue(el, kAXSelectedAttribute as CFString, kCFBooleanTrue)
+            if e == .success { return (true, 0, "AXSelected") }
+        }
+        var cur = el
+        for _ in 0..<3 {
+            guard let parent = axElementAttr(cur, kAXParentAttribute) else { break }
+            var roleRef: CFTypeRef?
+            AXUIElementCopyAttributeValue(parent, kAXRoleAttribute as CFString, &roleRef)
+            let role = (roleRef as? String) ?? ""
+            if role == "AXRow", let r = selectRow(parent) {
+                return (true, 0, "ancestor AXRow \(r.via)")
+            }
+            if role == "AXRow" || role == "AXCell" {
+                if axIsSettable(parent, kAXSelectedAttribute) {
+                    let e = AXUIElementSetAttributeValue(parent, kAXSelectedAttribute as CFString, kCFBooleanTrue)
+                    if e == .success { return (true, 0, "ancestor \(role) AXSelected") }
+                }
+                if axActionNames(parent).contains("AXPress") {
+                    let e = AXUIElementPerformAction(parent, kAXPressAction as CFString)
+                    if e == .success { return (true, 0, "ancestor \(role) AXPress") }
+                }
+            }
+            if role == "AXWindow" || role == "AXApplication" { break }
+            cur = parent
+        }
+        return (false, AXError.actionUnsupported.rawValue, "AXSelected")
+    }
+
+    /// Drive-mode click on a resolved OCR target. Re-checks the OCR epoch and
+    /// re-OCRs the target rect right before clicking (fail closed if the text
+    /// moved or vanished).
+    func executeOcrClick(args: [String: Any], fake: Bool, click: ([String: Any]) -> [String: Any]) -> [String: Any] {
+        let verb = "ocr_click"
+        guard let ocrId = args["ocr_id"] as? Int,
+              let seq = args["frame_seq"] as? Int,
+              let x = args["x"] as? Int, let y = args["y"] as? Int,
+              let expected = args["matched_text"] as? String else {
+            return ["verb": verb, "ok": false, "error": "ocr_click requires a resolved OCR target (ocr_id, frame_seq, x, y, matched_text)"]
+        }
+        guard let cache = A11yFallbackState.shared.getOcr(), cache.frameSeq == seq,
+              let item = cache.items.first(where: { $0.id == ocrId }) else {
+            return ["verb": verb, "ok": false, "error": "OCR table changed since #o\(ocrId) was resolved; re-observe"]
+        }
+        let pt = CGPoint(x: x, y: y)
+        guard item.frame.insetBy(dx: -3, dy: -3).contains(pt) else {
+            return ["verb": verb, "ok": false, "error": "click point is outside OCR item #o\(ocrId)"]
+        }
+        let button = (args["button"] as? String) ?? "left"
+        let count = (args["count"] as? Int) ?? 1
+        if fake {
+            return ["verb": verb, "ok": true, "fake": true, "ocr_id": ocrId, "x": x, "y": y]
+        }
+        var target = item.frame
+        if let f = args["frame"] as? [String: Int], let fx = f["x"], let fy = f["y"], let fw = f["w"], let fh = f["h"] {
+            target = CGRect(x: fx, y: fy, width: fw, height: fh)
+        }
+        let region = target.insetBy(dx: -max(12, target.height), dy: -max(6, target.height * 0.5))
+        guard let img = captureScreenRegion(region) else {
+            return ["verb": verb, "ok": false, "error": "could not re-capture target region for verification (Screen Recording?)"]
+        }
+        let live = recognizeTextItems(img, sourceRect: region, maxItems: 40, languageCorrection: false)
+        let seen = live.map(\.text)
+        guard live.contains(where: { containsWordPhrase($0.text, expected) }) else {
+            return ["verb": verb, "ok": false, "error": "target text \(expected.debugDescription) is no longer visible at #o\(ocrId); re-observe", "seen": Array(seen.prefix(6))]
+        }
+        var out = click(["x": x, "y": y, "button": button, "count": count])
+        out["verb"] = verb
+        out["ocr_id"] = ocrId
+        out["verified_text"] = expected
+        return out
     }
 }
 
@@ -1553,7 +2517,7 @@ func startServer(cfg: Config) {
         "token": token,
         "platform": "macos",
         "fake": cfg.fake,
-        "capabilities": ["doctor", "apps", "observe", "inspect_elements", "background", "drive", "open", "stop"],
+        "capabilities": ["doctor", "apps", "observe", "inspect_elements", "background", "drive", "open", "stop", "ocr_targets", "ocr_click", "el_select", "type_methods"],
     ]
     if let data = try? JSONSerialization.data(withJSONObject: announce, options: []),
        let line = String(data: data, encoding: .utf8) {
