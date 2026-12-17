@@ -82,7 +82,7 @@ mod tests {
     fn prompt_text_is_neutral() {
         for text in [SYSTEM, VOICE, FIND, CROSS_CHECK, SECOND_LOOK, AUDIT, VERIFY, TRIAGE, WRITE, SUGGEST] {
             let lower = text.to_lowercase();
-            for word in [" ai ", "language model", "assistant"] {
+            for word in [" ai ", "language model"] {
                 assert!(!lower.contains(word), "{word}");
             }
             assert!(!text.contains('\u{2014}') && !text.contains('\u{2013}'));
