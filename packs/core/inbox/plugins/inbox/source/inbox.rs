@@ -45,7 +45,11 @@ const DEFAULT_EXPIRY_MINUTES: u64 = 10_080;
 const MAX_EXPIRY_MINUTES: u64 = 43_200;
 const MAX_LIST: u64 = 100;
 const MAX_OFFSET: u64 = 100_000;
-const QUERY_LIMIT: u64 = 256;
+/// How many of a key's newest notices a filing reads to number the next one.
+/// Numbers only grow, so the highest is among the newest; reading a few
+/// rather than one keeps notices filed in the same second from hiding it,
+/// and the read stays this size however long the key's history grows.
+const SEQUENCE_ROWS: u64 = 8;
 
 enum Refusal {
     UseAsk,
@@ -304,7 +308,7 @@ impl Call<'_> {
                 query(
                     "same_key",
                     json!({"key": {"_eq": key}}),
-                    QUERY_LIMIT,
+                    SEQUENCE_ROWS,
                     &["notice_id"],
                 ),
                 query(

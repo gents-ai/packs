@@ -44,7 +44,7 @@ fn filing_first_reads_the_keys_history_and_this_agents_open_notice() {
     assert_eq!(
         requests(&answer),
         &vec![
-            json!({"id": "same_key", "query": {"collection": "Notice", "filter": {"key": {"_eq": "nightly-build"}}, "order": {"created_at": "DESC"}, "limit": 256, "fields": ["notice_id"]}}),
+            json!({"id": "same_key", "query": {"collection": "Notice", "filter": {"key": {"_eq": "nightly-build"}}, "order": {"created_at": "DESC"}, "limit": 8, "fields": ["notice_id"]}}),
             json!({"id": "open", "query": {"collection": "Notice", "filter": {"key": {"_eq": "nightly-build"}, "status": {"_eq": "open"}, "agent_did": {"_eq": "$caller.did"}}, "order": {"created_at": "DESC"}, "limit": 1, "fields": ["_docID", "notice_id", "created_at"]}}),
         ]
     );
@@ -394,4 +394,48 @@ fn a_failed_read_is_one_sentence_with_the_hosts_reason() {
 fn the_host_fields_of_a_round_are_not_arguments() {
     let answer = call(json!({"verb": "list", "data_calls": true, "state": null}));
     assert_eq!(requests(&answer).len(), 1);
+}
+
+/// The node's side of a filing round: the rows of `request` from `store`,
+/// newest first, and among notices filed in the same second the lowest
+/// number first, the worst order for finding the next one.
+fn read(store: &[(String, u64)], request: &Value) -> Value {
+    let query = &request["query"];
+    let key = query["filter"]["key"]["_eq"].as_str().unwrap();
+    let mut found: Vec<&(String, u64)> = store
+        .iter()
+        .filter(|(id, _)| id.starts_with(&format!("{key}#")))
+        .collect();
+    found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let limit = query["limit"].as_u64().unwrap() as usize;
+    let newest: Vec<Value> = found
+        .iter()
+        .take(limit)
+        .map(|(id, _)| json!({"notice_id": id}))
+        .collect();
+    rows(Value::Array(newest))
+}
+
+#[test]
+fn three_hundred_filings_under_one_key_each_get_the_next_id_from_a_few_newest_rows() {
+    let mut store: Vec<(String, u64)> = Vec::new();
+    for n in 1..=300u64 {
+        let asked = call(filing());
+        let same_key = requests(&asked)
+            .iter()
+            .find(|r| r["id"] == json!("same_key"))
+            .unwrap();
+        let limit = same_key["query"]["limit"].as_u64().unwrap();
+        assert!(limit <= 8, "filing {n} reads {limit} rows of history");
+        assert_eq!(same_key["query"]["order"], json!({"created_at": "DESC"}));
+        let answer = answered(
+            filing(),
+            json!({"same_key": read(&store, same_key), "open": rows(json!([]))}),
+        );
+        assert_eq!(answer["filed"], json!("created"), "{answer}");
+        let id = answer["notice_id"].as_str().unwrap().to_owned();
+        assert_eq!(id, format!("nightly-build#{n}"));
+        // three filings a second: the newest rows tie on created_at
+        store.push((id, n / 3));
+    }
 }
