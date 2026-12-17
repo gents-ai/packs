@@ -500,3 +500,81 @@ fn floor_matches_freefall_word_boundaries_and_lets_decision_score_browser_tabs()
     .unwrap();
     assert_eq!(r2["tool_calls"]["requests"][0]["tool_name"], "decision");
 }
+
+#[test]
+fn confirmation_requires_exact_action_bound_confirm_digest() {
+    let base_inspect = json!({
+        "frame_seq": 12,
+        "target_pid": 4242,
+        "target_app": "Mail",
+        "elements": [
+            {"id": 7, "role": "AXButton", "title": "Send", "label": "Send", "in_dialog": false, "is_password": false, "frame": {"x": 100, "y": 200, "w": 60, "h": 28}}
+        ]
+    })
+    .to_string();
+
+    // Unconfirmed Send returns needs_confirmation + sha256 confirm_digest.
+    let paused = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "lines": ["press #7"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": base_inspect}}
+    }))
+    .unwrap();
+    assert_eq!(paused["status"], "needs_confirmation");
+    let digest = paused["confirm_digest"].as_str().unwrap().to_owned();
+    assert!(digest.starts_with("sha256:") && digest.len() == 71);
+
+    // Reusing bare `confirmed: true` WITHOUT confirm_digest is refused!
+    let bare = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "confirmed": true,
+        "lines": ["press #7"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": base_inspect}}
+    }))
+    .unwrap();
+    assert_eq!(bare["status"], "needs_confirmation");
+    assert!(bare["confirm_error"].as_str().unwrap().contains("confirm_digest"));
+
+    // Reusing the digest on a DIFFERENT action/line is refused!
+    let wrong = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "confirmed": true,
+        "confirm_digest": digest,
+        "lines": ["press #7", "wait 10"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": base_inspect}}
+    }))
+    .unwrap();
+    assert_eq!(wrong["status"], "needs_confirmation");
+    assert!(wrong["confirm_error"].as_str().unwrap().contains("does not match"));
+
+    // Supplying the EXACT matching confirm_digest dispatches `/act`!
+    let ok = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "confirmed": true,
+        "confirm_digest": digest,
+        "lines": ["press #7"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": base_inspect}}
+    }))
+    .unwrap();
+    assert_eq!(ok["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
+}

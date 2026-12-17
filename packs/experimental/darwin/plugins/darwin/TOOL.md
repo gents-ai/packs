@@ -29,12 +29,15 @@ third-party packages.
   `safety`, `decision`, `setup`).
 - `doctor`: check macOS TCC permissions (`request_permissions: true` triggers native OS prompts), displays, and frontmost app.
 - `apps`: list running GUI apps (`pid`, `name`, `bundle_id`, `active`).
-- `observe`: capture frame JPEG + sanitized AX element table (`#N`) + `windows` list (`window_id` selects a specific window; `include_ocr: true` runs on-device Vision OCR in memory).
+- `observe`: capture frame JPEG + sanitized AX element table (`#N`, scoped to the requested `window_id` or single focused window) + `windows` list (`include_ocr: true` runs on-device Vision OCR in memory). Password managers (`1Password`, `Passwords`, `Keychain Access`, `Bitwarden`, `KeePassXC`, `Dashlane`, `LastPass`) are refused and excluded from full-display captures.
 - `act`: parse, safety-gate, and execute `lines` in `mode` (`dry_run` default,
   `background`, or `drive` with `allow_drive: true`). When using a multimodal
   decision provider (`d3_mini`, `systemone`, `typesafe`, `openrouter`, `openai`,
   `google`), `act` automatically captures an in-memory frame with red target
-  highlights/crosshairs and attaches it to the `gents/decision` risk check.
+  highlights/crosshairs and attaches it to the `gents/decision` risk check
+  (recording target geometry and `_image_hashes` without storing pixels). When
+  an action returns `status: "needs_confirmation"`, re-submit with both
+  `confirmed: true` and the exact returned `confirm_digest`.
 - `instant`: execute short phrases (`scroll down`, `next tab`, `zoom in`,
   `open Safari`, `press cmd+t`) through the same safety gate without planning.
 - `decide`: observe current state and ask `gents/decision` typed `questions`.

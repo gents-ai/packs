@@ -255,6 +255,13 @@ fn schema_decodes_typed_record_and_emits_defra_write_without_stamped_or_secret_f
     assert_eq!(fields["provider"], "d3_mini");
     assert_eq!(fields["ok"], true);
     assert!(!write.to_string().contains("SUPER_LARGE_IMAGE_B64"));
+    // Frame hash is cryptographically bound into both the response and DecisionRecord context_json.
+    let img_hashes = done["image_hashes"].as_array().unwrap();
+    assert_eq!(img_hashes.len(), 1);
+    assert!(img_hashes[0].as_str().unwrap().starts_with("sha256:"));
+    let ctx_persisted: Value =
+        serde_json::from_str(fields["context_json"].as_str().unwrap()).unwrap();
+    assert_eq!(ctx_persisted["_image_hashes"], json!(img_hashes));
 
     // Changing a schema threshold changes schema_hash; omitting tags omits the field (never emits []).
     let mut i2 = schema_input();
@@ -295,10 +302,19 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
         &json!({
             "op": "history",
             "tag": "safety",
+            "limit": 1,
             "data_results": {
                 "history": {
                     "result": {
                         "rows": [
+                            {
+                                "_docID": "bae-456",
+                                "schema_name": "DarwinActionRisk",
+                                "tags": ["other"],
+                                "provider": "d3_mini",
+                                "record_json": "{}",
+                                "answers_json": "{}"
+                            },
                             {
                                 "_docID": "bae-123",
                                 "schema_name": "DarwinActionRisk",
@@ -308,9 +324,17 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
                                 "answers_json": "{\"irreversible\":{\"type\":\"noul\",\"noul\":0.96}}"
                             },
                             {
-                                "_docID": "bae-456",
+                                "_docID": "bae-123",
                                 "schema_name": "DarwinActionRisk",
-                                "tags": ["other"],
+                                "tags": ["darwin", "safety"],
+                                "provider": "d3_mini",
+                                "record_json": "{\"irreversible\":true,\"risk\":3.7}",
+                                "answers_json": "{\"irreversible\":{\"type\":\"noul\",\"noul\":0.96}}"
+                            },
+                            {
+                                "_docID": "bae-789",
+                                "schema_name": "DarwinActionRisk",
+                                "tags": ["darwin", "safety"],
                                 "provider": "d3_mini",
                                 "record_json": "{}",
                                 "answers_json": "{}"
@@ -327,6 +351,10 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
     assert_eq!(done["count"], 1);
     assert_eq!(done["records"][0]["_docID"], "bae-123");
     assert_eq!(done["records"][0]["record"]["irreversible"], true);
+
+    // When `tag` filter is set, the DefraDB query fetches MAX_HISTORY_LIMIT before post-filtering.
+    let tag_req = run_with_env(&json!({"op": "history", "tag": "visual", "limit": 3}), |_| None).unwrap();
+    assert_eq!(tag_req["data_calls"]["requests"][0]["query"]["limit"], MAX_HISTORY_LIMIT);
 }
 
 #[test]

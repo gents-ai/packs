@@ -24,7 +24,7 @@ use crate::providers::{
 };
 use crate::schema::{
     CompiledSchema, MAX_CRITERIA, MAX_QUESTIONS, MAX_TAGS, build_record_write, compile_schema,
-    compute_schema_hash, decode_typed_record, parse_questions, parse_tags,
+    compute_schema_hash, decode_typed_record, parse_questions, parse_tags, sha256_hex,
 };
 
 const REQUEST_ID: &str = "decision";
@@ -328,8 +328,13 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        let mut seen_ids = std::collections::BTreeSet::new();
         let records: Vec<Value> = rows
             .into_iter()
+            .filter(|row| match row.get("_docID").and_then(Value::as_str) {
+                Some(id) => seen_ids.insert(id.to_owned()),
+                None => true,
+            })
             .filter(|row| match tag_filter {
                 None => true,
                 Some(want) => row
@@ -337,6 +342,7 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
                     .and_then(Value::as_array)
                     .is_some_and(|arr| arr.iter().any(|t| t.as_str() == Some(want))),
             })
+            .take(limit as usize)
             .map(enrich_history_row)
             .collect();
         return Ok(json!({
@@ -357,6 +363,13 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
     if let Some(src) = triggered_by {
         filter.insert("triggered_by".into(), json!({"_eq": src}));
     }
+    // When post-filtering by `tag` in-plugin, fetch up to MAX_HISTORY_LIMIT
+    // rows from DefraDB before filtering and truncating to `limit`.
+    let query_limit = if tag_filter.is_some() {
+        MAX_HISTORY_LIMIT
+    } else {
+        limit
+    };
     Ok(json!({
         "data_calls": {
             "requests": [{
@@ -364,7 +377,7 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
                 "query": {
                     "collection": "DecisionRecord",
                     "filter": Value::Object(filter),
-                    "limit": limit,
+                    "limit": query_limit,
                     "fields": [
                         "_docID",
                         "caller_did",
@@ -456,6 +469,10 @@ fn run_decide(
             .map(|s| s.name.as_str())
             .or(explicit_schema_name)
             .unwrap_or("");
+        let image_hashes: Vec<String> = images
+            .iter()
+            .map(|img| format!("sha256:{}", sha256_hex(img.data_base64.as_bytes())))
+            .collect();
         return decide_answer(
             provider,
             ep,
@@ -466,6 +483,7 @@ fn run_decide(
             schema_name,
             triggered_by.unwrap_or(""),
             &tags,
+            &image_hashes,
             should_record,
             results,
         );
@@ -566,6 +584,7 @@ fn decide_answer(
     schema_name: &str,
     triggered_by: &str,
     tags: &[String],
+    image_hashes: &[String],
     should_record: bool,
     results: &Value,
 ) -> Result<Value, Failure> {
@@ -636,6 +655,9 @@ fn decide_answer(
     if !tags.is_empty() {
         out.insert("tags".into(), json!(tags));
     }
+    if !image_hashes.is_empty() {
+        out.insert("image_hashes".into(), json!(image_hashes));
+    }
     out.insert(
         "answers".into(),
         Value::Object(filtered_answers.clone()),
@@ -655,6 +677,7 @@ fn decide_answer(
                 &schema_hash,
                 triggered_by,
                 tags,
+                image_hashes,
                 provider.as_str(),
                 &ep.name,
                 response_model.unwrap_or(""),

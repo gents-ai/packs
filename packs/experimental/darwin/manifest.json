@@ -49,9 +49,14 @@
             "description": "Optional Y coordinate used by op=instant pointer phrases.",
             "type": "integer"
           },
+          "confirm_digest": {
+            "description": "Action-bound sha256:... digest returned by a prior status=needs_confirmation response. Required together with confirmed=true so operator approval can never be reused for a different command, mode, or target element.",
+            "minLength": 1,
+            "type": "string"
+          },
           "confirmed": {
             "default": false,
-            "description": "Set true only after explicit operator approval for lines that returned status=needs_confirmation. Never overrides hard-denied commands.",
+            "description": "Set true together with the exact `confirm_digest` only after explicit operator approval for lines that returned status=needs_confirmation. Never overrides hard-denied commands.",
             "type": "boolean"
           },
           "decision_endpoint": {

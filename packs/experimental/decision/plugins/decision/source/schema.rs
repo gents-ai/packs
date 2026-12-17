@@ -381,7 +381,7 @@ pub fn compute_schema_hash(
     format!("sha256:{}", sha256_hex(canonical.as_bytes()))
 }
 
-fn sha256_hex(data: &[u8]) -> String {
+pub fn sha256_hex(data: &[u8]) -> String {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -472,14 +472,16 @@ fn bounded_json_string(value: &Value) -> String {
 }
 
 /// Constructs a `DecisionRecord` DefraDB insert write. Omits `caller_did`
-/// because the host stamps it from `manifest.json` `data.stamped`, and omits
-/// `tags` when empty so DefraDB mutations never receive `[]`.
+/// because the host stamps it from `manifest.json` `data.stamped`, omits
+/// `tags` when empty so DefraDB mutations never receive `[]`, and binds any
+/// attached `image_hashes` into `context_json` without persisting raw pixels.
 #[allow(clippy::too_many_arguments)]
 pub fn build_record_write(
     schema_name: &str,
     schema_hash: &str,
     triggered_by: &str,
     tags: &[String],
+    image_hashes: &[String],
     provider: &str,
     endpoint: &str,
     model: &str,
@@ -491,6 +493,15 @@ pub fn build_record_write(
     let record_json = record
         .map(|r| Value::Object(r.clone()).to_string())
         .unwrap_or_else(|| "{}".to_owned());
+    let audited_context = if image_hashes.is_empty() {
+        context.clone()
+    } else if let Some(obj) = context.as_object() {
+        let mut copy = obj.clone();
+        copy.insert("_image_hashes".into(), json!(image_hashes));
+        Value::Object(copy)
+    } else {
+        json!({"value": context, "_image_hashes": image_hashes})
+    };
     let mut fields = Map::new();
     fields.insert("schema_name".into(), json!(schema_name));
     fields.insert("schema_hash".into(), json!(schema_hash));
@@ -501,7 +512,10 @@ pub fn build_record_write(
     fields.insert("provider".into(), json!(provider));
     fields.insert("endpoint".into(), json!(endpoint));
     fields.insert("model".into(), json!(model));
-    fields.insert("context_json".into(), json!(bounded_json_string(context)));
+    fields.insert(
+        "context_json".into(),
+        json!(bounded_json_string(&audited_context)),
+    );
     fields.insert(
         "questions_json".into(),
         json!(bounded_json_string(&Value::Object(questions.clone()))),

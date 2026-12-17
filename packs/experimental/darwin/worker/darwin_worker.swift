@@ -104,7 +104,45 @@ struct CachedFrame {
     let frameSeq: Int
     let pid: pid_t
     let appName: String
+    let windowId: UInt32?
     let elements: [Int: CachedElement]
+}
+
+/// Password managers and credential vaults excluded from desktop observation,
+/// screen capture, and automation by default.
+private let PROTECTED_CREDENTIAL_BUNDLES: Set<String> = [
+    "com.1password.1password",
+    "com.agilebits.onepassword7",
+    "com.apple.passwords",
+    "com.apple.keychainaccess",
+    "com.bitwarden.desktop",
+    "org.keepassxc.keepassxc",
+    "com.dashlane.dashlanephonefinal",
+    "com.lastpass.lastpassmacdesktop",
+]
+
+private let PROTECTED_CREDENTIAL_NAMES: Set<String> = [
+    "1password",
+    "passwords",
+    "keychain access",
+    "bitwarden",
+    "keepassxc",
+    "dashlane",
+    "lastpass",
+]
+
+private func isProtectedCredentialApp(name: String?, bundleId: String?) -> Bool {
+    if let b = bundleId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+       !b.isEmpty,
+       PROTECTED_CREDENTIAL_BUNDLES.contains(b) {
+        return true
+    }
+    if let n = name?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+       !n.isEmpty,
+       PROTECTED_CREDENTIAL_NAMES.contains(n) {
+        return true
+    }
+    return false
 }
 
 final class DesktopEngine: @unchecked Sendable {
@@ -225,11 +263,11 @@ final class DesktopEngine: @unchecked Sendable {
         return pid_t(v)
     }
 
-    private func resolveTargetApp(targetApp: String?, targetPid: pid_t?) -> (pid: pid_t, name: String)? {
-        var resolved: (pid_t, String)?
+    private func resolveTargetApp(targetApp: String?, targetPid: pid_t?) -> (pid: pid_t, name: String, bundleId: String)? {
+        var resolved: (pid_t, String, String)?
         DispatchQueue.main.sync {
             if let pid = targetPid, let app = NSRunningApplication(processIdentifier: pid) {
-                resolved = (pid, app.localizedName ?? app.bundleIdentifier ?? "pid:\(pid)")
+                resolved = (pid, app.localizedName ?? app.bundleIdentifier ?? "pid:\(pid)", app.bundleIdentifier ?? "")
                 return
             }
             if let query = targetApp?.trimmingCharacters(in: .whitespacesAndNewlines), !query.isEmpty {
@@ -238,19 +276,19 @@ final class DesktopEngine: @unchecked Sendable {
                 if let exact = running.first(where: {
                     ($0.localizedName?.lowercased() == lower) || ($0.bundleIdentifier?.lowercased() == lower)
                 }) {
-                    resolved = (exact.processIdentifier, exact.localizedName ?? exact.bundleIdentifier ?? query)
+                    resolved = (exact.processIdentifier, exact.localizedName ?? exact.bundleIdentifier ?? query, exact.bundleIdentifier ?? "")
                     return
                 }
                 if let partial = running.first(where: {
                     $0.localizedName?.lowercased().contains(lower) ?? false
                 }) {
-                    resolved = (partial.processIdentifier, partial.localizedName ?? partial.bundleIdentifier ?? query)
+                    resolved = (partial.processIdentifier, partial.localizedName ?? partial.bundleIdentifier ?? query, partial.bundleIdentifier ?? "")
                     return
                 }
                 return
             }
             if let front = NSWorkspace.shared.frontmostApplication {
-                resolved = (front.processIdentifier, front.localizedName ?? front.bundleIdentifier ?? "pid:\(front.processIdentifier)")
+                resolved = (front.processIdentifier, front.localizedName ?? front.bundleIdentifier ?? "pid:\(front.processIdentifier)", front.bundleIdentifier ?? "")
             }
         }
         return resolved
@@ -304,6 +342,7 @@ final class DesktopEngine: @unchecked Sendable {
                 frameSeq: seq,
                 pid: pid,
                 appName: appName,
+                windowId: windowIdParam,
                 elements: Dictionary(uniqueKeysWithValues: elems.map { ($0.id, $0) })
             )
             lock.unlock()
@@ -333,14 +372,30 @@ final class DesktopEngine: @unchecked Sendable {
         }
         let pid = target.pid
         let appName = target.name
+        if isProtectedCredentialApp(name: appName, bundleId: target.bundleId) {
+            return (403, ["error": "refused: credential manager \(appName) is protected from desktop observation and automation"])
+        }
 
-        let elements = AXIsProcessTrusted() ? collectAxElements(pid: pid) : []
         let windows = listWindows(pid: pid)
+        var targetWinTitle: String?
+        var targetWinFrame: [String: Int]?
+        if let wantWin = windowIdParam {
+            guard let matched = windows.first(where: { ($0["window_id"] as? Int) == Int(wantWin) }) else {
+                return (404, ["error": "window_id \(wantWin) was not found among visible windows for \(appName)"])
+            }
+            targetWinTitle = matched["title"] as? String
+            targetWinFrame = matched["frame"] as? [String: Int]
+        }
+
+        let elements = AXIsProcessTrusted()
+            ? collectAxElements(pid: pid, targetWindowTitle: targetWinTitle, targetWindowFrame: targetWinFrame, strictSingleWindow: windowIdParam != nil)
+            : []
         lock.lock()
         latestFrame = CachedFrame(
             frameSeq: seq,
             pid: pid,
             appName: appName,
+            windowId: windowIdParam,
             elements: Dictionary(uniqueKeysWithValues: elements.map { ($0.id, $0) })
         )
         lock.unlock()
@@ -362,6 +417,9 @@ final class DesktopEngine: @unchecked Sendable {
             "windows": windows,
             "elements": elements.map(serializeElement),
         ]
+        if let w = windowIdParam {
+            out["window_id"] = Int(w)
+        }
 
         if includeImage || includeOcr {
             let capturePid: pid_t? = (privateMode || windowIdParam != nil) ? pid : nil
@@ -429,6 +487,9 @@ final class DesktopEngine: @unchecked Sendable {
                current.appName.lowercased() != wantApp.lowercased() {
                 return (409, ["error": "cached observation belongs to \(current.appName), not \(wantApp); re-observe"])
             }
+            if let wantWin = windowIdParam, let curWin = current.windowId, wantWin != curWin {
+                return (409, ["error": "cached observation belongs to window_id \(curWin), not requested window_id \(wantWin); re-observe"])
+            }
             respFrameSeq = current.frameSeq
             respPid = current.pid
             respApp = current.appName
@@ -445,8 +506,14 @@ final class DesktopEngine: @unchecked Sendable {
             if respPid == nil { respPid = current.pid }
             if respApp.isEmpty { respApp = current.appName }
         } else if !fake, let resolved = resolveTargetApp(targetApp: targetApp, targetPid: targetPid) {
+            if isProtectedCredentialApp(name: resolved.name, bundleId: resolved.bundleId) {
+                return (403, ["error": "refused: credential manager \(resolved.name) is protected from desktop observation and automation"])
+            }
             respPid = resolved.pid
             respApp = resolved.name
+        }
+        if isProtectedCredentialApp(name: respApp, bundleId: nil) {
+            return (403, ["error": "refused: credential manager \(respApp) is protected from desktop observation and automation"])
         }
 
         var out: [String: Any] = [
@@ -732,7 +799,13 @@ final class DesktopEngine: @unchecked Sendable {
                     sourceRect = win.frame
                 } else {
                     guard let display = content.displays.first else { return }
-                    filter = SCContentFilter(display: display, excludingWindows: [])
+                    let excludedVaults = content.windows.filter { win in
+                        isProtectedCredentialApp(
+                            name: win.owningApplication?.applicationName,
+                            bundleId: win.owningApplication?.bundleIdentifier
+                        )
+                    }
+                    filter = SCContentFilter(display: display, excludingWindows: excludedVaults)
                     sourceRect = CGRect(x: CGFloat(display.frame.origin.x), y: CGFloat(display.frame.origin.y), width: CGFloat(display.width), height: CGFloat(display.height))
                 }
                 let origW = sourceRect.width
@@ -782,7 +855,14 @@ final class DesktopEngine: @unchecked Sendable {
         return ["x": Int(pt.x), "y": Int(pt.y), "w": Int(sz.width), "h": Int(sz.height)]
     }
 
-    private func collectAxElements(pid: pid_t, maxElements: Int = 120, maxDepth: Int = 10) -> [CachedElement] {
+    private func collectAxElements(
+        pid: pid_t,
+        targetWindowTitle: String? = nil,
+        targetWindowFrame: [String: Int]? = nil,
+        strictSingleWindow: Bool = false,
+        maxElements: Int = 120,
+        maxDepth: Int = 10
+    ) -> [CachedElement] {
         let appEl = AXUIElementCreateApplication(pid)
         var results: [CachedElement] = []
         var nextId = 1
@@ -846,24 +926,45 @@ final class DesktopEngine: @unchecked Sendable {
             }
         }
 
-        // Start from focused window / windows list so menu-bar clutter never crowds out real controls.
+        // Scope AX traversal to the requested window (when `window_id` was
+        // given) or the focused window so `#N` IDs never collide across windows.
         var roots: [AXUIElement] = []
-        var focusedRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
-           let fw = focusedRef {
-            roots.append(fw as! AXUIElement)
-        }
         var windowsRef: CFTypeRef?
+        let allWins: [AXUIElement]
         if AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &windowsRef) == .success,
            let wins = windowsRef as? [AXUIElement] {
-            for w in wins where roots.count < 3 {
-                if !roots.contains(where: { CFEqual($0, w) }) {
-                    roots.append(w)
-                }
-            }
+            allWins = wins
+        } else {
+            allWins = []
         }
-        if roots.isEmpty {
-            roots.append(appEl)
+
+        if strictSingleWindow {
+            // Prefer exact frame match (within 4pt tolerance), then exact title match.
+            if let wantFrame = targetWindowFrame,
+               let wx = wantFrame["x"], let wy = wantFrame["y"], let ww = wantFrame["w"], let wh = wantFrame["h"],
+               let byFrame = allWins.first(where: { w in
+                   guard let f = axFrame(w), let x = f["x"], let y = f["y"], let bw = f["w"], let bh = f["h"] else {
+                       return false
+                   }
+                   return abs(x - wx) <= 4 && abs(y - wy) <= 4 && abs(bw - ww) <= 4 && abs(bh - wh) <= 4
+               }) {
+                roots.append(byFrame)
+            } else if let wantTitle = targetWindowTitle, !wantTitle.isEmpty,
+                      let byTitle = allWins.first(where: { axString($0, kAXTitleAttribute) == wantTitle }) {
+                roots.append(byTitle)
+            }
+            // If window_id was explicitly requested and no matching AXWindow exists, return empty rather than mixing another window.
+        } else {
+            var focusedRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
+               let fw = focusedRef {
+                roots.append(fw as! AXUIElement)
+            } else if let firstWin = allWins.first {
+                roots.append(firstWin)
+            }
+            if roots.isEmpty {
+                roots.append(appEl)
+            }
         }
         for root in roots {
             if results.count >= maxElements { break }
@@ -886,6 +987,16 @@ final class DesktopEngine: @unchecked Sendable {
         }
         if mode == "dry_run" {
             return (200, ["mode": "dry_run", "executed": 0, "aborted": false, "results": []])
+        }
+
+        if !fake {
+            if isProtectedCredentialApp(name: targetApp, bundleId: targetApp) {
+                return (403, ["error": "refusing to automate protected credential manager: \(targetApp ?? "unknown")"])
+            }
+            if let resolved = resolveTargetApp(targetApp: targetApp, targetPid: targetPid),
+               isProtectedCredentialApp(name: resolved.name, bundleId: resolved.bundleId) {
+                return (403, ["error": "refusing to automate protected credential manager: \(resolved.name)"])
+            }
         }
 
         actionLock.lock()
@@ -1022,6 +1133,9 @@ final class DesktopEngine: @unchecked Sendable {
             }
             if target.hasPrefix("-") {
                 return ["verb": verb, "ok": false, "error": "open target cannot start with '-'"]
+            }
+            if isProtectedCredentialApp(name: target, bundleId: target) {
+                return ["verb": verb, "target": target, "ok": false, "error": "refusing to open protected credential manager: \(target)"]
             }
             let lower = target.lowercased()
             let proc = Process()

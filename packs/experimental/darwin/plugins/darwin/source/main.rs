@@ -26,8 +26,8 @@ use crate::commands::{
 };
 use crate::safety::{
     DECISION_PROVIDERS, DecisionOutcome, ElementMeta, Mode, ModeVerdict, SafetyVerdict,
-    assess_static, batch_hard_deny, build_batched_decision_requests, mode_allows,
-    parse_batched_decision_result, provider_is_self_hosted, provider_supports_images,
+    assess_static, batch_hard_deny, build_batched_decision_requests, compute_confirm_digest,
+    mode_allows, parse_batched_decision_result, provider_is_self_hosted, provider_supports_images,
     safety_verdict,
 };
 
@@ -50,12 +50,13 @@ const HOST_FIELDS: [&str; 8] = [
     "state",
 ];
 
-const KNOWN_FIELDS: [&str; 22] = [
+const KNOWN_FIELDS: [&str; 23] = [
     "op",
     "topic",
     "mode",
     "allow_drive",
     "confirmed",
+    "confirm_digest",
     "lines",
     "phrase",
     "center_x",
@@ -534,7 +535,10 @@ fn run_act_or_instant(
 ) -> Result<Value, String> {
     let mode = Mode::parse(obj.get("mode"))?;
     let allow_drive = opt_bool(obj, "allow_drive", false)?;
-    let confirmed = opt_bool(obj, "confirmed", false)?;
+    let confirmed_flag = opt_bool(obj, "confirmed", false)?;
+    let supplied_confirm_digest = opt_str(obj, "confirm_digest")?
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let target_app = opt_str(obj, "target_app")?;
     let target_pid = opt_pid(obj, "target_pid")?;
     let decision_provider = parse_decision_provider(obj)?;
@@ -663,13 +667,22 @@ fn run_act_or_instant(
 
     // Extract authoritative worker metadata (and optional in-memory safety
     // frame) if we already ran `/inspect_elements`.
-    let (phase, authoritative_elements, observed_frame_seq, observed_pid, observed_app, inspected_image_b64): (
+    let (
+        phase,
+        authoritative_elements,
+        observed_frame_seq,
+        observed_pid,
+        observed_app,
+        inspected_image_b64,
+        inspected_image_size,
+    ): (
         ActPhase,
         BTreeMap<u32, ElementMeta>,
         Option<u64>,
         Option<i64>,
         Option<String>,
         Option<String>,
+        Option<(u64, u64)>,
     ) = if saved_phase == Some("inspecting") {
         let worker_results = input
             .get("http_results")
@@ -691,6 +704,13 @@ fn run_act_or_instant(
                 "error": "one or more #N elements are not in the worker's current observation; call op=observe first"
             }));
         }
+        let img_size = match (
+            inspected.get("width").and_then(Value::as_u64),
+            inspected.get("height").and_then(Value::as_u64),
+        ) {
+            (Some(w), Some(h)) if w > 0 && h > 0 => Some((w, h)),
+            _ => None,
+        };
         (
             ActPhase::Inspected,
             map,
@@ -706,6 +726,7 @@ fn run_act_or_instant(
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned),
+            img_size,
         )
     } else if saved_phase == Some("deciding") {
         let st = input.get("state").unwrap_or(&Value::Null);
@@ -718,9 +739,38 @@ fn run_act_or_instant(
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             None,
+            None,
         )
     } else {
-        (ActPhase::Start, BTreeMap::new(), None, None, None, None)
+        (ActPhase::Start, BTreeMap::new(), None, None, None, None, None)
+    };
+
+    // Action-bound confirmation: `confirmed: true` only clears confirmation
+    // when paired with the exact `confirm_digest` computed over `(mode, lines,
+    // target_app, target_pid, authoritative_elements)`.
+    let effective_app = observed_app.as_deref().or(target_app);
+    let effective_pid = observed_pid.or(target_pid.map(i64::from));
+    let expected_confirm_digest = compute_confirm_digest(
+        mode,
+        &raw_lines,
+        effective_app,
+        effective_pid,
+        &authoritative_elements,
+    );
+    let (confirmed, confirm_mismatch_reason): (bool, Option<&'static str>) = if !confirmed_flag {
+        (false, None)
+    } else if supplied_confirm_digest == Some(expected_confirm_digest.as_str()) {
+        (true, None)
+    } else if supplied_confirm_digest.is_none() {
+        (
+            false,
+            Some("confirmed=true requires the matching `confirm_digest` returned by status=needs_confirmation"),
+        )
+    } else {
+        (
+            false,
+            Some("confirm_digest does not match these exact lines, mode, or target elements; obtain fresh operator approval"),
+        )
     };
 
     // Static assessment (per-line AND batch-wide hard deny).
@@ -875,7 +925,6 @@ fn run_act_or_instant(
             ))
         }
         ActStep::CallDecision => {
-            let effective_app = observed_app.as_deref().or(target_app);
             let requests = build_batched_decision_requests(
                 decision_provider,
                 decision_endpoint,
@@ -883,6 +932,8 @@ fn run_act_or_instant(
                 mode,
                 effective_app,
                 inspected_image_b64.as_deref(),
+                inspected_image_size,
+                &marker_points,
                 &decision_items,
             );
             let elements_state: Vec<Value> = authoritative_elements
@@ -894,7 +945,8 @@ fn run_act_or_instant(
                         "title": e.title,
                         "label": e.label,
                         "in_dialog": e.in_dialog,
-                        "is_password": e.is_password
+                        "is_password": e.is_password,
+                        "frame": e.frame
                     })
                 })
                 .collect();
@@ -920,19 +972,29 @@ fn run_act_or_instant(
                 "mode": "dry_run",
                 "status": "dry_run",
                 "would_confirm": confirmations,
+                "confirm_digest": expected_confirm_digest,
                 "planned": planned,
                 "safety": safety_report
             }))
         }
-        ActStep::NeedsConfirm => Ok(json!({
-            "ok": false,
-            "op": op,
-            "mode": mode.as_str(),
-            "status": "needs_confirmation",
-            "confirm": confirmations,
-            "safety": safety_report,
-            "next": "Ask the operator to approve these actions, then re-call with `confirmed: true`."
-        })),
+        ActStep::NeedsConfirm => {
+            let mut resp = json!({
+                "ok": false,
+                "op": op,
+                "mode": mode.as_str(),
+                "status": "needs_confirmation",
+                "confirm_digest": expected_confirm_digest,
+                "confirm": confirmations,
+                "safety": safety_report,
+                "next": format!(
+                    "Ask the operator to approve these exact actions, then re-call with `confirmed: true` and `confirm_digest: \"{expected_confirm_digest}\"`."
+                )
+            });
+            if let Some(err) = confirm_mismatch_reason {
+                resp["confirm_error"] = json!(err);
+            }
+            Ok(resp)
+        }
         ActStep::DispatchWorker => {
             if !http_offered {
                 return Err("host offers no HTTP calls to reach the darwin worker".to_owned());
