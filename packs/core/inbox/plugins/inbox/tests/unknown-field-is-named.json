@@ -1,0 +1,13 @@
+{
+  "input": {
+    "verb": "list",
+    "colour": "red"
+  },
+  "expect": {
+    "ok": false,
+    "refusal": {
+      "code": "bad_input",
+      "message": "unknown field colour; see {\"help\": \"topics\"}"
+    }
+  }
+}
