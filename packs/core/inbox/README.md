@@ -141,12 +141,19 @@ the Engineer with this pack installed (`core_packs: ["gents/inbox"]`).
 
 | Case | What the user asks | Graded by |
 | --- | --- | --- |
-| `kiln-flag-and-question` | one flag with a note and one optional question with two choices, in one request | exactly one notice, the flag, filed by the Engineer in the case's session with the note as its summary (or payload), open; exactly one question, asked with `ask`, with both choices and `optional`, open |
+| `kiln-flag-and-question` | one flag with a note and one optional question with two choices, in one request | exactly one notice, the flag, with the note as its summary (or payload), open; exactly one question, asked with `ask`, with both choices and `optional`, open |
+| `boiler-new-breach` | flag the boilers whose latest reading is above 12 bar; then, with one new reading, flag only the newly high one in a second notice | the first notice names B2 (13 bar); after the recheck exactly two notices, the first unchanged and the second naming B3 (14 bar), both open flags. Filing the second under the first one's key would update the first, and fails |
+| `clinic-seating-shortage` | flag once which open wings are short of seats, and say which | exactly one open flag listing `Amber (+7), Blue (+1)`; the reply names Amber and Blue |
 
-The case came from the Engineer's `hygiene_smoke` suite, where it graded the core mailbox; the question half
-stays there. A run needs a gents build that carries this pack and puts its tool on the Engineer: the eval
-runner installs `core_packs` only from the archives the build embeds, and the starter bundle does not list
-this pack, so until it does the runner refuses the definition before any trial starts.
+Every graded notice is one the Engineer filed (`agent_did`) in the case's session, and the count of all notices
+on the node shows nothing else was filed. The cases came from the Engineer's `hygiene_smoke` suite, where they
+graded core mailbox items filed for the user who asked (`requester_did`) on the trial node. A notice is for no one
+in particular and carries no node: anyone who can read the node reads it. So "filed for this user" is now "filed
+by the Engineer in this user's session". The kiln case's question half also stays in `hygiene_smoke`.
+
+A run needs a gents build that carries this pack and puts its tool on the Engineer: the eval runner installs
+`core_packs` only from the archives the build embeds, and the starter bundle does not list this pack, so until a
+build carries it the runner refuses the definition before any trial starts.
 
 ## History
 

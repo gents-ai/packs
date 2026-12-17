@@ -1,6 +1,8 @@
 {
   "assets": [
     "README.md",
+    "evals/cases/boiler_new_breach.json",
+    "evals/cases/clinic_seating_shortage.json",
     "evals/cases/kiln_flag_and_question.json",
     "notice.md",
     "pack_config.json",

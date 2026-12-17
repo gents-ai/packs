@@ -63,7 +63,9 @@
         "core_packs": ["gents/inbox"]
       },
       "cases": [
-        "./evals/cases/kiln_flag_and_question.json"
+        "./evals/cases/kiln_flag_and_question.json",
+        "./evals/cases/boiler_new_breach.json",
+        "./evals/cases/clinic_seating_shortage.json"
       ]
     }
   ]
