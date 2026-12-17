@@ -298,6 +298,24 @@ pub fn tool_turn(text: &str) -> Option<ToolTurn> {
     }
 }
 
+/// The reads that do parse in a malformed `tool_calls` turn, one object at a
+/// time, and how many objects did not: a typo in one call does not cost the
+/// others. Every kept call passes the same strict schema.
+pub fn salvage_tool_turn(text: &str) -> Option<(ToolTurn, usize)> {
+    if !text.contains("\"tool_calls\"") {
+        return None;
+    }
+    let object = regex::Regex::new(r"\{[^{}]*\}").ok()?;
+    let (mut calls, mut dropped) = (Vec::new(), 0);
+    for m in object.find_iter(text) {
+        match serde_json::from_str::<ToolCall>(m.as_str()) {
+            Ok(call) => calls.push(call),
+            Err(_) => dropped += 1,
+        }
+    }
+    (!calls.is_empty()).then_some((ToolTurn { tool_calls: calls }, dropped))
+}
+
 /// An answer that names `tool_calls` but does not parse as reads.
 pub fn malformed_tool_turn(text: &str) -> bool {
     if text.contains("invoke name=") && tool_turn(text).is_none() {
@@ -407,6 +425,16 @@ mod tests {
         let shell = "<invoke name=\"shell\"><parameter name=\"command\">rm -rf /</parameter></invoke>";
         assert!(tool_turn(shell).is_none());
         assert!(malformed_tool_turn(shell));
+    }
+
+    #[test]
+    fn a_typo_in_one_read_does_not_cost_the_others() {
+        let text = r#"{"tool_calls":[{"tool":"read_file","path":"a.rs","start_line":1,"end_line":9},{"tool":"tool":"read_file","path":"b.rs"},{"tool":"shell","command":"ls"}]}"#;
+        assert!(tool_turn(text).is_none());
+        let (turn, dropped) = salvage_tool_turn(text).unwrap();
+        assert_eq!(turn.tool_calls, vec![ToolCall::ReadFile { path: "a.rs".into(), start_line: Some(1), end_line: Some(9) }]);
+        assert_eq!(dropped, 2);
+        assert!(salvage_tool_turn(r#"{"tool_calls":[{"tool":"shell","command":"ls"}]}"#).is_none());
     }
 
     #[test]

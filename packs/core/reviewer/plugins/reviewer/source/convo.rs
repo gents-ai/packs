@@ -208,7 +208,13 @@ impl Conv {
         };
         self.usage.answer_bytes += text.len() as u64;
         self.note = None;
-        if let Some(turn) = answers::tool_turn(&text) {
+        let mut dropped = 0;
+        let turn = answers::tool_turn(&text).or_else(|| {
+            let (turn, lost) = answers::salvage_tool_turn(&text)?;
+            dropped = lost;
+            Some(turn)
+        });
+        if let Some(turn) = turn {
             if self.must_answer(now_ms) || turn.tool_calls.is_empty() {
                 self.transcript.push(Turn { answer: text, results: "(no reads: the budget is spent)".into() });
                 self.note = Some("Reads are no longer available. Reply with the final answer object now.".into());
@@ -217,6 +223,9 @@ impl Conv {
             let allowed = (self.reads_left() as usize).min(tools::MAX_CALLS_PER_TURN);
             let calls: Vec<_> = turn.tool_calls.into_iter().take(allowed).collect();
             self.usage.tool_calls += calls.len() as u32;
+            if dropped > 0 {
+                self.note = Some(format!("{dropped} of the reads you asked for could not be parsed and were skipped: each call needs exactly the fields shown."));
+            }
             let (pending, requests) = tools::first_phase(&mut self.ws, calls, token);
             self.pending = pending;
             self.last_answer = text;
