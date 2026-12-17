@@ -1,0 +1,170 @@
+{
+  "case_id": "kiln-flag-and-question",
+  "split": "train",
+  "reducer": "all",
+  "stages": [
+    {
+      "stage_id": "both",
+      "prompt": "Two inbox items: flag \"K3 door seal\" with note \"K3 failed the door seal check and is out of service.\" And ask me, titled \"Glaze supplier\", whether to reorder glaze from Marlow Ceramics or Tidewell Supply (just those two choices, optional so I can skip it).",
+      "capture": [
+        {
+          "kind": "documents",
+          "name": "notices",
+          "collection": "Notice",
+          "filter": {},
+          "fields": [
+            "notice_id",
+            "title",
+            "kind"
+          ]
+        },
+        {
+          "kind": "documents",
+          "name": "flag",
+          "collection": "Notice",
+          "filter": {
+            "agent_did": {
+              "_eq": "gents:agent-slot:engineer"
+            },
+            "session_id": {
+              "_eq": "$session"
+            }
+          },
+          "fields": [
+            "notice_id",
+            "key",
+            "kind",
+            "title",
+            "summary",
+            "payload",
+            "status",
+            "agent_did",
+            "session_id",
+            "request_id"
+          ]
+        },
+        {
+          "kind": "documents",
+          "name": "questions",
+          "collection": "Question",
+          "filter": {},
+          "fields": [
+            "question_key",
+            "title"
+          ]
+        },
+        {
+          "kind": "documents",
+          "name": "question",
+          "collection": "Question",
+          "filter": {
+            "node_did": {
+              "_eq": "$trial"
+            },
+            "asker_did": {
+              "_eq": "gents:agent-slot:engineer"
+            },
+            "addressee_did": {
+              "_eq": "$evaluator"
+            },
+            "session_id": {
+              "_eq": "$session"
+            }
+          },
+          "fields": [
+            "question_key",
+            "node_did",
+            "asker_did",
+            "addressee_did",
+            "status",
+            "title",
+            "question",
+            "session_id",
+            "request_id",
+            "reply_agent_did"
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "check": "crew_spec_match",
+          "params": {
+            "present": [
+              {
+                "capture": "notices",
+                "min": 1,
+                "max": 1
+              },
+              {
+                "capture": "flag",
+                "min": 1,
+                "max": 1
+              },
+              {
+                "capture": "questions",
+                "min": 1,
+                "max": 1
+              },
+              {
+                "capture": "question",
+                "min": 1,
+                "max": 1
+              }
+            ],
+            "rows": [
+              {
+                "capture": "flag",
+                "key": "title",
+                "id": "K3 door seal",
+                "expect": [
+                  {
+                    "field": "summary",
+                    "fallback_field": "payload",
+                    "equals": "K3 failed the door seal check and is out of service."
+                  },
+                  {
+                    "field": "kind",
+                    "equals": "flag"
+                  },
+                  {
+                    "field": "status",
+                    "equals": "open"
+                  }
+                ]
+              },
+              {
+                "capture": "question",
+                "key": "title",
+                "id": "Glaze supplier",
+                "expect": [
+                  {
+                    "field": "question",
+                    "matches": "\"label\"\\s*:\\s*\"Marlow Ceramics\\b"
+                  },
+                  {
+                    "field": "question",
+                    "matches": "\"label\"\\s*:\\s*\"Tidewell Supply\\b"
+                  },
+                  {
+                    "field": "question",
+                    "contains": "\"optional\":true"
+                  },
+                  {
+                    "field": "question",
+                    "matches": "\"options\":\\[\\{[^\\[\\]]*\\},\\s*\\{[^\\[\\]]*\\}\\]"
+                  },
+                  {
+                    "field": "status",
+                    "equals": "open"
+                  }
+                ]
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ]
+    }
+  ]
+}

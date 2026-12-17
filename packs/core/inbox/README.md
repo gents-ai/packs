@@ -134,6 +134,20 @@ checks once a minute.
 page's unit check (`tests/page_test.mjs`). `cargo test` in each plugin folder runs the decisions natively,
 including every `plugins/inbox/tests/*.json` case.
 
+## Evals
+
+`eval_definitions` in `pack_config.json` holds the pack's model evals, under `evals/cases/`. The subject is
+the Engineer with this pack installed (`core_packs: ["gents/inbox"]`).
+
+| Case | What the user asks | Graded by |
+| --- | --- | --- |
+| `kiln-flag-and-question` | one flag with a note and one optional question with two choices, in one request | exactly one notice, the flag, filed by the Engineer in the case's session with the note as its summary (or payload), open; exactly one question, asked with `ask`, with both choices and `optional`, open |
+
+The case came from the Engineer's `hygiene_smoke` suite, where it graded the core mailbox; the question half
+stays there. A run needs a gents build that carries this pack and puts its tool on the Engineer: the eval
+runner installs `core_packs` only from the archives the build embeds, and the starter bundle does not list
+this pack, so until it does the runner refuses the definition before any trial starts.
+
 ## History
 
 - 0.1.0: first version. Notices move out of the core mailbox into this pack; questions moved to the core
