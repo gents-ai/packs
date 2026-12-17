@@ -1,6 +1,7 @@
 {
   "assets": [
     "README.md",
+    "evals/cases/kiln_flag_and_question.json",
     "notice.md",
     "pack_config.json",
     "plugins/inbox.afb",

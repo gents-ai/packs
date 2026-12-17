@@ -2,6 +2,7 @@
   "install": {
     "documents": [
       "DatastoreToolSurface/inbox-page",
+      "EvalDefinition/inbox-core",
       "Page/inbox",
       "Skill/gents::inbox"
     ],

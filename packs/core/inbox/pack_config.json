@@ -51,5 +51,20 @@
       "description": "When to file a notice in the inbox, how to keep one notice per subject with a key, and why a decision is asked with the ask tool instead.",
       "instructions": "./skills/inbox/SKILL.md"
     }
+  ],
+  "eval_definitions": [
+    {
+      "definition_id": "inbox-core",
+      "comparability_version": 1,
+      "title": "Inbox: a notice filed beside a question asked with ask",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": ["engineer"],
+        "core_packs": ["gents/inbox"]
+      },
+      "cases": [
+        "./evals/cases/kiln_flag_and_question.json"
+      ]
+    }
   ]
 }
