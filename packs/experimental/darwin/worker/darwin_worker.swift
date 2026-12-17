@@ -14,6 +14,7 @@ import Darwin
 import Foundation
 import ScreenCaptureKit
 import Security
+import Vision
 
 // MARK: - CLI arguments
 
@@ -133,19 +134,29 @@ final class DesktopEngine: @unchecked Sendable {
 
     // MARK: Doctor
 
-    func doctor() -> [String: Any] {
+    func doctor(params: [String: Any] = [:]) -> [String: Any] {
+        let requestPerms = (params["request_permissions"] as? Bool) ?? false
         if fake {
             return [
                 "platform": "macos",
                 "fake": true,
                 "accessibility_trusted": true,
                 "screen_recording_granted": true,
+                "permissions_requested": requestPerms,
                 "frontmost_app": ["name": "FixtureApp", "bundle_id": "dev.gents.FixtureApp", "pid": 4242],
                 "displays": [["index": 0, "width": 1440, "height": 900, "scale": 2.0]],
             ]
         }
-        let axTrusted = AXIsProcessTrusted()
-        let screenGranted = CGPreflightScreenCaptureAccess()
+        let axTrusted: Bool
+        let screenGranted: Bool
+        if requestPerms {
+            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            axTrusted = AXIsProcessTrustedWithOptions(opts)
+            screenGranted = CGRequestScreenCaptureAccess()
+        } else {
+            axTrusted = AXIsProcessTrusted()
+            screenGranted = CGPreflightScreenCaptureAccess()
+        }
         var frontInfo: Any = NSNull()
         var displays: [[String: Any]] = []
         DispatchQueue.main.sync {
@@ -165,14 +176,19 @@ final class DesktopEngine: @unchecked Sendable {
                 ]
             }
         }
-        return [
+        var resp: [String: Any] = [
             "platform": "macos",
             "fake": false,
             "accessibility_trusted": axTrusted,
             "screen_recording_granted": screenGranted,
+            "permissions_requested": requestPerms,
             "frontmost_app": frontInfo,
             "displays": displays,
         ]
+        if !axTrusted || !screenGranted {
+            resp["setup_hint"] = "Grant Accessibility and Screen & System Audio Recording to `/Applications/Gents.app/Contents/MacOS/gents` (and Gents.app) in System Settings > Privacy & Security, then run `gents runtime service restart --home ~/.gents`."
+        }
+        return resp
     }
 
     // MARK: Apps
@@ -245,9 +261,11 @@ final class DesktopEngine: @unchecked Sendable {
     func observe(params: [String: Any]) -> (Int, [String: Any]) {
         let targetAppName = params["target_app"] as? String
         let targetPidParam = parsePositivePid(params["target_pid"])
+        let windowIdParam = (params["window_id"] as? Int).flatMap { $0 > 0 ? UInt32($0) : nil }
         let privateMode = (params["private_mode"] as? Bool) ?? false
         let maxWidth = max(320, min(2560, (params["max_width"] as? Int) ?? 1280))
         let includeImage = (params["include_image"] as? Bool) ?? true
+        let includeOcr = (params["include_ocr"] as? Bool) ?? false
 
         lock.lock()
         frameSeq += 1
@@ -303,6 +321,10 @@ final class DesktopEngine: @unchecked Sendable {
                 out["image_base64"] = tinyFakeJpegBase64()
                 out["image_mime"] = "image/jpeg"
             }
+            if includeOcr {
+                out["ocr_text"] = currentFakeSearch.isEmpty ? "FixtureApp Ready" : "Results for \(currentFakeSearch)"
+            }
+            out["windows"] = [["window_id": 1001, "title": appName, "frame": ["x": 0, "y": 0, "w": 640, "h": 400]]]
             return (200, out)
         }
 
@@ -313,6 +335,7 @@ final class DesktopEngine: @unchecked Sendable {
         let appName = target.name
 
         let elements = AXIsProcessTrusted() ? collectAxElements(pid: pid) : []
+        let windows = listWindows(pid: pid)
         lock.lock()
         latestFrame = CachedFrame(
             frameSeq: seq,
@@ -336,17 +359,33 @@ final class DesktopEngine: @unchecked Sendable {
             "target_app": appName,
             "target_pid": Int(pid),
             "accessibility_trusted": AXIsProcessTrusted(),
+            "windows": windows,
             "elements": elements.map(serializeElement),
         ]
 
-        if includeImage {
-            if let captured = captureJpeg(privatePid: privateMode ? pid : nil, maxWidth: maxWidth) {
-                out["width"] = captured.width
-                out["height"] = captured.height
-                out["image_base64"] = captured.base64
-                out["image_mime"] = "image/jpeg"
-            } else if privateMode {
-                return (409, ["error": "private_mode capture failed closed: no visible window for \(appName) or Screen Recording not granted"])
+        if includeImage || includeOcr {
+            let capturePid: pid_t? = (privateMode || windowIdParam != nil) ? pid : nil
+            let captureWidth = includeOcr ? max(maxWidth, 1600) : maxWidth
+            if let cgImage = captureImage(privatePid: capturePid, windowId: windowIdParam, maxWidth: captureWidth) {
+                if includeOcr {
+                    out["ocr_text"] = recognizeText(cgImage)
+                }
+                if includeImage {
+                    let jpegSource: CGImage
+                    if cgImage.width > maxWidth {
+                        jpegSource = resizeImage(cgImage, maxWidth: maxWidth) ?? cgImage
+                    } else {
+                        jpegSource = cgImage
+                    }
+                    if let encoded = encodeBoundedJpeg(jpegSource) {
+                        out["width"] = encoded.width
+                        out["height"] = encoded.height
+                        out["image_base64"] = encoded.base64
+                        out["image_mime"] = "image/jpeg"
+                    }
+                }
+            } else if privateMode || windowIdParam != nil {
+                return (409, ["error": "window capture failed closed: no matching visible window for \(appName) or Screen Recording not granted"])
             } else {
                 out["image_error"] = "Screen Recording permission required to capture frames"
             }
@@ -457,7 +496,88 @@ final class DesktopEngine: @unchecked Sendable {
         return (halfW, halfH, data.base64EncodedString())
     }
 
-    private func captureJpeg(privatePid: pid_t?, maxWidth: Int) -> (width: Int, height: Int, base64: String)? {
+    private func listWindows(pid: pid_t) -> [[String: Any]] {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        var out: [[String: Any]] = []
+        for entry in info {
+            guard let ownerPid = entry[kCGWindowOwnerPID as String] as? Int32,
+                  ownerPid == pid,
+                  let layer = entry[kCGWindowLayer as String] as? Int,
+                  layer == 0,
+                  let winId = entry[kCGWindowNumber as String] as? Int else {
+                continue
+            }
+            let title = (entry[kCGWindowName as String] as? String) ?? ""
+            var frame: [String: Int] = ["x": 0, "y": 0, "w": 0, "h": 0]
+            if let bounds = entry[kCGWindowBounds as String] as? [String: Any] {
+                let w = Int((bounds["Width"] as? Double) ?? 0)
+                let h = Int((bounds["Height"] as? Double) ?? 0)
+                if w <= 1 || h <= 1 { continue }
+                frame = [
+                    "x": Int((bounds["X"] as? Double) ?? 0),
+                    "y": Int((bounds["Y"] as? Double) ?? 0),
+                    "w": w,
+                    "h": h,
+                ]
+            }
+            out.append(["window_id": winId, "title": title, "frame": frame])
+            if out.count >= 24 { break }
+        }
+        return out
+    }
+
+    private func resizeImage(_ image: CGImage, maxWidth: Int) -> CGImage? {
+        guard image.width > maxWidth, maxWidth > 0 else { return image }
+        let targetW = maxWidth
+        let targetH = max(1, Int(Double(image.height) * (Double(targetW) / Double(max(1, image.width)))))
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil, width: targetW, height: targetH, bitsPerComponent: 8, bytesPerRow: 0,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+        return ctx.makeImage()
+    }
+
+    private func recognizeText(_ image: CGImage, maxChars: Int = 12_000) -> String {
+        let req = VNRecognizeTextRequest()
+        req.recognitionLevel = .accurate
+        req.usesLanguageCorrection = true
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        do {
+            try handler.perform([req])
+        } catch {
+            logErr("Vision OCR error: \(error)")
+            return ""
+        }
+        guard let obs = req.results else { return "" }
+        // Sort top-to-bottom (Vision y=1 is top), then left-to-right.
+        let sorted = obs.sorted { a, b in
+            let ay = a.boundingBox.midY
+            let by = b.boundingBox.midY
+            if abs(ay - by) > 0.015 { return ay > by }
+            return a.boundingBox.minX < b.boundingBox.minX
+        }
+        var lines: [String] = []
+        var total = 0
+        for item in sorted {
+            guard let text = item.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty else {
+                continue
+            }
+            if total + text.count + 1 > maxChars { break }
+            lines.append(text)
+            total += text.count + 1
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func captureImage(privatePid: pid_t?, windowId: UInt32?, maxWidth: Int) -> CGImage? {
         guard CGPreflightScreenCaptureAccess() else { return nil }
         let sem = DispatchSemaphore(value: 0)
         let box = LockedBox<CGImage?>(nil)
@@ -468,7 +588,19 @@ final class DesktopEngine: @unchecked Sendable {
                 let filter: SCContentFilter
                 let origW: CGFloat
                 let origH: CGFloat
-                if let pid = privatePid {
+                if let wantId = windowId {
+                    guard let win = content.windows.first(where: {
+                        $0.windowID == wantId
+                            && (privatePid == nil || $0.owningApplication?.processID == privatePid)
+                            && $0.frame.width > 1
+                            && $0.frame.height > 1
+                    }) else {
+                        return
+                    }
+                    filter = SCContentFilter(desktopIndependentWindow: win)
+                    origW = win.frame.width
+                    origH = win.frame.height
+                } else if let pid = privatePid {
                     guard let win = content.windows.first(where: {
                         $0.owningApplication?.processID == pid
                             && $0.windowLayer == 0
@@ -503,8 +635,7 @@ final class DesktopEngine: @unchecked Sendable {
             }
         }
         _ = sem.wait(timeout: .now() + 8.0)
-        guard let image = box.get() else { return nil }
-        return encodeBoundedJpeg(image)
+        return box.get()
     }
 
     private func axString(_ element: AXUIElement, _ attr: String) -> String {
@@ -1124,7 +1255,7 @@ func handleClient(clientFd: Int32, token: String, engine: DesktopEngine, fake: B
 
     switch (req.method, req.path) {
     case ("POST", "/doctor"):
-        writeResponse(fd: clientFd, status: 200, body: engine.doctor())
+        writeResponse(fd: clientFd, status: 200, body: engine.doctor(params: params))
     case ("POST", "/apps"):
         writeResponse(fd: clientFd, status: 200, body: engine.apps())
     case ("POST", "/observe"):

@@ -193,7 +193,16 @@ fn google_and_typesafe_multimodal_images_and_nemotron_rejection() {
     assert_eq!(g_body["model"], "gemini-decision-2");
     assert_eq!(g_body["input"][1]["inlineData"]["mimeType"], "image/png");
 
-    // TypeSafe assets + danger-zone header
+    // d3_mini / vLLM /v1/systemone puts data URLs in top-level `images`, keeping `state` clean
+    let mut d3 = input();
+    d3["provider"] = json!("d3_mini");
+    d3["images"] = json!([{"mime": "image/jpeg", "data_base64": "EEEE"}]);
+    let d3_req = run_with_env(&d3, |_| None).unwrap();
+    let d3_body: Value = serde_json::from_str(d3_req["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
+    assert_eq!(d3_body["state"], d3["context"]);
+    assert_eq!(d3_body["images"], json!(["data:image/jpeg;base64,EEEE"]));
+
+    // TypeSafe assets + danger-zone header + frames reference in state
     let mut ts = input();
     ts["provider"] = json!("typesafe");
     ts["images"] = json!([{"mime": "image/jpeg", "data_base64": "CCCC"}]);
@@ -202,6 +211,7 @@ fn google_and_typesafe_multimodal_images_and_nemotron_rejection() {
     assert_eq!(req["headers"]["TypeSafe-Danger-Zone-Images"], "true");
     let ts_body: Value = serde_json::from_str(req["body"].as_str().unwrap()).unwrap();
     assert_eq!(ts_body["assets"]["image_0"]["format"], "jpg");
+    assert_eq!(ts_body["state"]["frames"], json!(["image_0"]));
 
     // Nemotron refuses images
     let mut nem = input();

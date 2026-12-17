@@ -50,7 +50,7 @@ const HOST_FIELDS: [&str; 8] = [
     "state",
 ];
 
-const KNOWN_FIELDS: [&str; 19] = [
+const KNOWN_FIELDS: [&str; 22] = [
     "op",
     "topic",
     "mode",
@@ -62,9 +62,12 @@ const KNOWN_FIELDS: [&str; 19] = [
     "center_y",
     "target_app",
     "target_pid",
+    "window_id",
     "private_mode",
     "max_width",
     "include_image",
+    "include_ocr",
+    "request_permissions",
     "decision_provider",
     "decision_endpoint",
     "decision_model",
@@ -959,6 +962,7 @@ fn compact_decision_context(obs: &Value, question_count: usize) -> Value {
         "target_app": obs.get("target_app"),
         "private_mode": obs.get("private_mode"),
         "frame_seq": obs.get("frame_seq"),
+        "ocr_text": obs.get("ocr_text").and_then(Value::as_str).map(|s| s.chars().take(2000).collect::<String>()),
         "elements_included": elements.len(),
         "elements_total": obs.get("elements").and_then(Value::as_array).map(Vec::len).unwrap_or(0),
         "elements": elements
@@ -1127,9 +1131,11 @@ fn run_decide(input: &Value, obj: &Map<String, Value>, conn: &WorkerConn) -> Res
     let body = json!({
         "target_app": opt_str(obj, "target_app")?,
         "target_pid": opt_pid(obj, "target_pid")?,
+        "window_id": opt_pid(obj, "window_id")?,
         "private_mode": opt_bool(obj, "private_mode", false)?,
         "max_width": opt_u32_range(obj, "max_width", 1280, 320, 2560)?,
-        "include_image": visual
+        "include_image": visual,
+        "include_ocr": opt_bool(obj, "include_ocr", false)?
     });
     Ok(worker_http_request_with_state(
         conn,
@@ -1206,7 +1212,13 @@ fn run(input: &Value) -> Result<Value, String> {
             if !http_offered {
                 return Err("host offers no HTTP calls to reach the darwin worker".to_owned());
             }
-            Ok(worker_http_request(worker, "/doctor", json!({})))
+            Ok(worker_http_request(
+                worker,
+                "/doctor",
+                json!({
+                    "request_permissions": opt_bool(obj, "request_permissions", false)?
+                }),
+            ))
         }
         "apps" => {
             if let Some(res) = input.get("http_results") {
@@ -1237,9 +1249,11 @@ fn run(input: &Value) -> Result<Value, String> {
             let body = json!({
                 "target_app": opt_str(obj, "target_app")?,
                 "target_pid": opt_pid(obj, "target_pid")?,
+                "window_id": opt_pid(obj, "window_id")?,
                 "private_mode": opt_bool(obj, "private_mode", false)?,
                 "max_width": opt_u32_range(obj, "max_width", 1280, 320, 2560)?,
-                "include_image": opt_bool(obj, "include_image", true)?
+                "include_image": opt_bool(obj, "include_image", true)?,
+                "include_ocr": opt_bool(obj, "include_ocr", false)?
             });
             Ok(worker_http_request(worker, "/observe", body))
         }

@@ -464,23 +464,16 @@ pub fn build_decide_request(
 
     let payload = match provider {
         Provider::D3Mini | Provider::SystemOne | Provider::Nemotron => {
-            let state = if images.is_empty() {
-                context.clone()
-            } else {
-                let mut parts = vec![json!(context_as_text(context))];
-                for img in images {
-                    parts.push(json!({
-                        "type": "image_url",
-                        "image_url": {
-                            "url": format!("data:{};base64,{}", img.mime, img.data_base64)
-                        }
-                    }));
-                }
-                Value::Array(parts)
-            };
-            let mut obj = json!({"state": state, "questions": questions});
+            let mut obj = json!({"state": context, "questions": questions});
             if let Some(ref m) = effective_model {
                 obj["model"] = json!(m);
+            }
+            if !images.is_empty() {
+                let urls: Vec<Value> = images
+                    .iter()
+                    .map(|img| json!(format!("data:{};base64,{}", img.mime, img.data_base64)))
+                    .collect();
+                obj["images"] = Value::Array(urls);
             }
             obj
         }
@@ -488,17 +481,21 @@ pub fn build_decide_request(
             if let Some(key) = api_key {
                 headers.insert("authorization".into(), json!(format!("Bearer {key}")));
             }
-            let mut obj = json!({"state": context, "questions": questions});
+            let mut state_val = context.clone();
+            let mut obj = json!({"questions": questions});
             if let Some(ref m) = effective_model {
                 obj["model"] = json!(m);
             }
             if !images.is_empty() {
                 headers.insert("TypeSafe-Danger-Zone-Images".into(), json!("true"));
                 let mut assets = Map::new();
+                let mut frame_ids = Vec::with_capacity(images.len());
                 for (i, img) in images.iter().enumerate() {
                     let format = if img.mime == "image/png" { "png" } else { "jpg" };
+                    let id = format!("image_{i}");
+                    frame_ids.push(json!(id));
                     assets.insert(
-                        format!("image_{i}"),
+                        id,
                         json!({
                             "type": "image",
                             "format": format,
@@ -506,8 +503,14 @@ pub fn build_decide_request(
                         }),
                     );
                 }
+                if let Some(map) = state_val.as_object_mut() {
+                    map.insert("frames".into(), Value::Array(frame_ids));
+                } else {
+                    state_val = json!({"text": state_val, "frames": frame_ids});
+                }
                 obj["assets"] = Value::Object(assets);
             }
+            obj["state"] = state_val;
             obj
         }
         Provider::OpenRouter => {

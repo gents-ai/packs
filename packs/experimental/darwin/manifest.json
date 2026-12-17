@@ -83,6 +83,11 @@
             "description": "Include downscaled JPEG base64 frame in op=observe output.",
             "type": "boolean"
           },
+          "include_ocr": {
+            "default": false,
+            "description": "Run on-device macOS Vision OCR on the captured window/screen in op=observe (or op=decide) and return `ocr_text` without writing temp files.",
+            "type": "boolean"
+          },
           "lines": {
             "description": "1 to 32 command lines for op=act (e.g. `type #1 \"hello\"`, `press #2`, `open \"Safari\"`, `click 100 200`).",
             "items": {
@@ -183,6 +188,11 @@
             "minProperties": 1,
             "type": "object"
           },
+          "request_permissions": {
+            "default": false,
+            "description": "For op=doctor: trigger macOS native Accessibility and Screen Recording permission prompts so macOS registers the runtime binary in System Settings.",
+            "type": "boolean"
+          },
           "target_app": {
             "description": "Target macOS application name or bundle ID (e.g. `Safari` or `com.apple.Safari`).",
             "type": "string"
@@ -208,6 +218,11 @@
             "default": false,
             "description": "For op=decide: include the captured screenshot JPEG via multimodal gents/decision (e.g. d3_mini, google, openai, openrouter, typesafe) or fall back to the optional `vision` inference slot.",
             "type": "boolean"
+          },
+          "window_id": {
+            "description": "Optional macOS window_id (from op=observe `windows` list) to target a specific background window for capture and OCR.",
+            "minimum": 1,
+            "type": "integer"
           }
         },
         "type": "object"

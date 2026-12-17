@@ -387,3 +387,42 @@ fn visual_decide_routes_images_through_d3_mini_and_falls_back_to_vision_slot_for
         "BBBB"
     );
 }
+
+#[test]
+fn floor_matches_freefall_word_boundaries_and_lets_decision_score_browser_tabs() {
+    // Substrings like "Display", "Postcard", and standalone "Confirm" do not trip the floor.
+    assert!(!safety::has_risky_stem("Display Settings"));
+    assert!(!safety::has_risky_stem("Postcard Viewer"));
+    assert!(!safety::has_risky_stem("Please confirm your email"));
+    // Whole destructive words and underscore IDs still trip the floor.
+    assert!(safety::has_risky_stem("Send"));
+    assert!(safety::has_risky_stem("send_button"));
+    assert!(safety::has_risky_stem("Delete Account"));
+
+    // Pressing a browser tab (AXRadioButton) with a risky email subject goes to gents/decision
+    // rather than tripping the hardcoded destructive-button floor.
+    let r2 = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "lines": ["press #20"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {
+            "worker": {
+                "status": 200,
+                "body": json!({
+                    "frame_seq": 5,
+                    "target_pid": 2655,
+                    "target_app": "Google Chrome",
+                    "elements": [
+                        {"id": 20, "role": "AXRadioButton", "title": "Delete old draft - Gmail", "label": "", "in_dialog": false, "is_password": false}
+                    ]
+                }).to_string()
+            }
+        }
+    }))
+    .unwrap();
+    assert_eq!(r2["tool_calls"]["requests"][0]["tool_name"], "decision");
+}

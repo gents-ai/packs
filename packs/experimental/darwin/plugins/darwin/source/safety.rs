@@ -272,39 +272,90 @@ impl ElementMeta {
             "AXTextField" | "AXSearchField" | "text_field" | "search_field"
         ) && !self.is_password
     }
+
+    pub fn is_tab_switch(&self) -> bool {
+        matches!(self.role.as_str(), "AXTab" | "AXRadioButton")
+    }
 }
 
-const RISKY_STEMS: &[&str] = &[
+/// Whole-word destructive action words matching Freefall's `decide/local.py`
+/// (`RISKY`). Underscores are normalized to spaces so accessibility IDs like
+/// `send_button` match without false-positiving on substrings (`postcard`,
+/// `display`, `border`) or harmless nouns (`confirm`, `account`).
+const RISKY_WORDS: &[&str] = &[
     "send",
-    "delete",
-    "remove",
-    "trash",
-    "erase",
-    "destroy",
-    "pay",
-    "buy",
-    "purchase",
-    "checkout",
-    "order",
+    "sends",
+    "sending",
+    "sent",
+    "resend",
+    "resending",
     "submit",
+    "submits",
+    "submitting",
     "publish",
+    "publishes",
+    "publishing",
     "post",
+    "posts",
+    "posting",
+    "tweet",
+    "delete",
+    "deletes",
+    "deleting",
+    "deletion",
+    "remove",
+    "removes",
+    "removing",
+    "erase",
+    "erases",
+    "erasing",
+    "trash",
+    "empty trash",
+    "empty the trash",
+    "permanently",
+    "uninstall",
+    "uninstalls",
+    "uninstalling",
+    "format",
+    "wipe",
+    "destroy",
+    "buy",
+    "buys",
+    "buying",
+    "purchase",
+    "purchases",
+    "purchasing",
+    "pay",
+    "pays",
+    "paying",
+    "payment",
+    "payments",
+    "checkout",
+    "place order",
+    "place your order",
+    "order now",
     "transfer",
+    "transfers",
+    "transferring",
     "wire",
+    "wires",
     "password",
+    "passwords",
     "passcode",
-    "secret",
-    "token",
+    "passcodes",
+    "passphrase",
     "credential",
+    "credentials",
+    "api key",
+    "secret key",
+    "private key",
     "sign in",
     "log in",
-    "confirm",
-    "wipe",
-    "format",
-    "reset",
-    "uninstall",
-    "empty trash",
-    "account",
+    "login",
+    "unsubscribe",
+    "cancel subscription",
+    "cancel account",
+    "cancel order",
 ];
 
 const PURE_BACK_OUT_LABELS: &[&str] = &[
@@ -341,8 +392,15 @@ const SHELL_NAMES: &[&str] = &[
 ];
 
 pub fn has_risky_stem(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    RISKY_STEMS.iter().any(|stem| lower.contains(stem))
+    let normalized = text
+        .replace('_', " ")
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    RISKY_WORDS
+        .iter()
+        .any(|word| contains_token_word(&normalized, word))
 }
 
 /// Only pure back-out labels with zero risky stems count as backing out.
@@ -526,7 +584,8 @@ pub fn assess_static(
     let always_confirm_reason = is_always_confirm(cmd);
     let is_password_target = element.is_some_and(|e| e.is_password);
     let name = element.map(ElementMeta::combined_name).unwrap_or_default();
-    let floor_risky = !name.is_empty() && has_risky_stem(&name);
+    let is_tab = element.is_some_and(ElementMeta::is_tab_switch);
+    let floor_risky = !is_tab && !name.is_empty() && has_risky_stem(&name);
     let backs_out = !name.is_empty() && is_back_out(&name);
     let has_ctrl = text_has_newline_or_ctrl(cmd);
     let name_safe = !name.is_empty() && !floor_risky && !name.chars().any(char::is_control);
