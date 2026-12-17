@@ -134,6 +134,18 @@ checks once a minute.
 page's unit check (`tests/page_test.mjs`). `cargo test` in each plugin folder runs the decisions natively,
 including every `plugins/inbox/tests/*.json` case.
 
+## Model
+
+The decisions have a Lean model, `proofs/Packs/Inbox.lean` at the repository root: which notice a filing
+updates or creates and the number a new one gets, what acknowledge and dismiss do to each status, which
+notices the actor expires, and which notices and actions it deletes. It proves, among others, that a filing
+updates only the calling Agent's own open notice under the key, so two Agents never update the same notice
+and a closed notice is never reopened; that a new notice's number is above every number among the key's
+newest notices; that an action only moves a notice forward and never opens one; and that the actor never
+deletes an open or acknowledged notice or a pending action, and deletes the rest only once they have been
+closed for more than 30 days. `source/conformance_tests.rs` in each plugin replays every case the model
+emits into `proofs/families.schema.json` against the plugin's own code.
+
 ## Evals
 
 `eval_definitions` in `pack_config.json` holds the pack's model evals, under `evals/cases/`. The subject is

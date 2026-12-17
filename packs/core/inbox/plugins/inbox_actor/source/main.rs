@@ -9,6 +9,8 @@ mod actions;
 mod actor;
 #[cfg(test)]
 mod actor_tests;
+#[cfg(test)]
+mod conformance_tests;
 mod expiry;
 mod prune;
 mod time;
