@@ -24,7 +24,8 @@ use crate::providers::{
 };
 use crate::schema::{
     CompiledSchema, MAX_CRITERIA, MAX_QUESTIONS, MAX_TAGS, build_record_write, compile_schema,
-    compute_schema_hash, decode_typed_record, parse_questions, parse_tags, sha256_hex,
+    compute_schema_hash, decode_typed_record, now_rfc3339_utc_millis, parse_questions, parse_tags,
+    sha256_hex,
 };
 
 const REQUEST_ID: &str = "decision";
@@ -329,7 +330,7 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
             .cloned()
             .unwrap_or_default();
         let mut seen_ids = std::collections::BTreeSet::new();
-        let records: Vec<Value> = rows
+        let mut filtered: Vec<Value> = rows
             .into_iter()
             .filter(|row| match row.get("_docID").and_then(Value::as_str) {
                 Some(id) => seen_ids.insert(id.to_owned()),
@@ -342,6 +343,27 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
                     .and_then(Value::as_array)
                     .is_some_and(|arr| arr.iter().any(|t| t.as_str() == Some(want))),
             })
+            .collect();
+        // Order newest-first by `recorded_at` descending, placing any legacy
+        // rows without a timestamp after timestamped rows.
+        filtered.sort_by(|a, b| {
+            let ta = a
+                .get("recorded_at")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            let tb = b
+                .get("recorded_at")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            match (ta, tb) {
+                (Some(sa), Some(sb)) => sb.cmp(sa),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            }
+        });
+        let records: Vec<Value> = filtered
+            .into_iter()
             .take(limit as usize)
             .map(enrich_history_row)
             .collect();
@@ -363,13 +385,9 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
     if let Some(src) = triggered_by {
         filter.insert("triggered_by".into(), json!({"_eq": src}));
     }
-    // When post-filtering by `tag` in-plugin, fetch up to MAX_HISTORY_LIMIT
-    // rows from DefraDB before filtering and truncating to `limit`.
-    let query_limit = if tag_filter.is_some() {
-        MAX_HISTORY_LIMIT
-    } else {
-        limit
-    };
+    // Fetch up to MAX_HISTORY_LIMIT rows ordered by recorded_at DESC so both
+    // post-filtering by `tag` and legacy null-timestamp rows never hide recent
+    // decisions when `limit` is small.
     Ok(json!({
         "data_calls": {
             "requests": [{
@@ -377,7 +395,8 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
                 "query": {
                     "collection": "DecisionRecord",
                     "filter": Value::Object(filter),
-                    "limit": query_limit,
+                    "order": {"recorded_at": "DESC"},
+                    "limit": MAX_HISTORY_LIMIT,
                     "fields": [
                         "_docID",
                         "caller_did",
@@ -393,7 +412,8 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
                         "answers_json",
                         "record_json",
                         "ok",
-                        "error"
+                        "error",
+                        "recorded_at"
                     ]
                 }
             }]
@@ -670,6 +690,8 @@ fn decide_answer(
         out.insert("usage".into(), usage.clone());
     }
     if should_record {
+        let recorded_at = now_rfc3339_utc_millis();
+        out.insert("recorded_at".into(), json!(recorded_at));
         out.insert(
             "writes".into(),
             Value::Array(vec![build_record_write(
@@ -685,6 +707,7 @@ fn decide_answer(
                 questions,
                 &filtered_answers,
                 typed_record.as_ref(),
+                &recorded_at,
             )]),
         );
     }

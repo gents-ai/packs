@@ -149,11 +149,13 @@ impl SafetyVerdict {
 }
 
 /// Lean: `Packs.Darwin.fastPathEligible`.
+#[allow(clippy::too_many_arguments)]
 pub fn fast_path_eligible(
     verb_class: VerbClass,
     in_dialog: bool,
     is_password: bool,
     is_safe_text_field: bool,
+    is_navigation_or_url: bool,
     has_newline_or_ctrl: bool,
     name_safe: bool,
     floor_risky: bool,
@@ -162,6 +164,7 @@ pub fn fast_path_eligible(
         && !in_dialog
         && !is_password
         && is_safe_text_field
+        && !is_navigation_or_url
         && !has_newline_or_ctrl
         && name_safe
         && !floor_risky
@@ -279,6 +282,46 @@ impl ElementMeta {
     pub fn is_tab_switch(&self) -> bool {
         matches!(self.role.as_str(), "AXTab" | "AXRadioButton")
     }
+
+    /// True when the field is a browser address/URL/location bar or a
+    /// terminal/command input where typing can trigger navigation or execution.
+    pub fn is_navigation_or_command_field(&self) -> bool {
+        let normalized = self
+            .combined_name()
+            .replace('_', " ")
+            .to_ascii_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        NAVIGATION_OR_COMMAND_TERMS
+            .iter()
+            .any(|term| contains_token_word(&normalized, term))
+    }
+}
+
+const NAVIGATION_OR_COMMAND_TERMS: &[&str] = &[
+    "address",
+    "url",
+    "location",
+    "omnibox",
+    "smart search",
+    "website",
+    "go to",
+    "terminal",
+    "command",
+    "shell",
+    "console",
+];
+
+pub fn text_has_url_scheme(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("http://")
+        || lower.contains("https://")
+        || lower.contains("javascript:")
+        || lower.contains("file://")
+        || lower.contains("data:")
+        || lower.contains("chrome://")
+        || lower.contains("about:")
 }
 
 /// Whole-word destructive action words matching Freefall's `decide/local.py`
@@ -593,15 +636,20 @@ pub fn assess_static(
     let has_ctrl = text_has_newline_or_ctrl(cmd);
     let name_safe = !name.is_empty() && !floor_risky && !name.chars().any(char::is_control);
     let fast_path = match element {
-        Some(el) => fast_path_eligible(
-            cmd.class,
-            el.in_dialog,
-            el.is_password,
-            el.is_safe_text_field(),
-            has_ctrl,
-            name_safe,
-            floor_risky,
-        ),
+        Some(el) => {
+            let is_nav_or_url = el.is_navigation_or_command_field()
+                || cmd.text.as_deref().is_some_and(text_has_url_scheme);
+            fast_path_eligible(
+                cmd.class,
+                el.in_dialog,
+                el.is_password,
+                el.is_safe_text_field(),
+                is_nav_or_url,
+                has_ctrl,
+                name_safe,
+                floor_risky,
+            )
+        }
         None => false,
     };
     let needs_decision = !confirmed
@@ -641,12 +689,13 @@ pub fn provider_supports_images(provider: &str) -> bool {
 }
 
 /// Deterministic `sha256:<hex>` digest binding operator confirmation to one
-/// exact batch of lines, mode, target app/PID, and authoritative AX elements.
+/// exact batch of lines, mode, target app/PID/window, and authoritative AX elements.
 pub fn compute_confirm_digest(
     mode: Mode,
     lines: &[String],
     app: Option<&str>,
     pid: Option<i64>,
+    window_id: Option<i64>,
     elements: &std::collections::BTreeMap<u32, ElementMeta>,
 ) -> String {
     let elem_summary: Vec<Value> = elements
@@ -667,6 +716,7 @@ pub fn compute_confirm_digest(
         "lines": lines,
         "target_app": app.unwrap_or(""),
         "target_pid": pid,
+        "window_id": window_id,
         "elements": elem_summary,
     })
     .to_string();

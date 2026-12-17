@@ -471,6 +471,34 @@ fn bounded_json_string(value: &Value) -> String {
     format!("{}...", &text[..cut])
 }
 
+/// Formats the current UTC wall-clock time as RFC3339 with milliseconds
+/// (`YYYY-MM-DDTHH:MM:SS.sssZ`), which sorts identically lexicographically and
+/// chronologically.
+pub fn now_rfc3339_utc_millis() -> String {
+    let dur = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let total_secs = dur.as_secs();
+    let millis = dur.subsec_millis();
+    let days = (total_secs / 86_400) as i64;
+    let rem = total_secs % 86_400;
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    let sec = rem % 60;
+    // Howard Hinnant's civil-from-days algorithm (UTC proleptic Gregorian).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}.{millis:03}Z")
+}
+
 /// Constructs a `DecisionRecord` DefraDB insert write. Omits `caller_did`
 /// because the host stamps it from `manifest.json` `data.stamped`, omits
 /// `tags` when empty so DefraDB mutations never receive `[]`, and binds any
@@ -489,6 +517,7 @@ pub fn build_record_write(
     questions: &Map<String, Value>,
     answers: &Map<String, Value>,
     record: Option<&Map<String, Value>>,
+    recorded_at: &str,
 ) -> Value {
     let record_json = record
         .map(|r| Value::Object(r.clone()).to_string())
@@ -527,6 +556,7 @@ pub fn build_record_write(
     fields.insert("record_json".into(), json!(record_json));
     fields.insert("ok".into(), json!(true));
     fields.insert("error".into(), json!(""));
+    fields.insert("recorded_at".into(), json!(recorded_at));
     json!({
         "op": "insert",
         "collection": "DecisionRecord",

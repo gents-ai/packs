@@ -149,6 +149,7 @@ fn fast_path_eligible_conforms() {
             flag(input, "in_dialog"),
             flag(input, "is_password"),
             flag(input, "is_safe_text_field"),
+            flag(input, "is_navigation_or_url"),
             flag(input, "has_newline_or_ctrl"),
             flag(input, "name_safe"),
             flag(input, "floor_risky"),

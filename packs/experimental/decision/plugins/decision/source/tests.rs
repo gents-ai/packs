@@ -296,24 +296,35 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
     assert_eq!(q["query"]["filter"]["schema_name"]["_eq"], "DarwinActionRisk");
     assert_eq!(q["query"]["filter"]["schema_hash"]["_eq"], "sha256:abc");
     assert_eq!(q["query"]["filter"]["triggered_by"]["_eq"], "tool:darwin/act");
-    assert_eq!(q["query"]["limit"], 5);
+    assert_eq!(q["query"]["order"]["recorded_at"], "DESC");
+    assert_eq!(q["query"]["limit"], MAX_HISTORY_LIMIT);
 
     let done = run_with_env(
         &json!({
             "op": "history",
             "tag": "safety",
-            "limit": 1,
+            "limit": 2,
             "data_results": {
                 "history": {
                     "result": {
                         "rows": [
+                            {
+                                "_docID": "bae-legacy",
+                                "schema_name": "DarwinActionRisk",
+                                "tags": ["darwin", "safety"],
+                                "provider": "d3_mini",
+                                "record_json": "{}",
+                                "answers_json": "{}",
+                                "recorded_at": null
+                            },
                             {
                                 "_docID": "bae-456",
                                 "schema_name": "DarwinActionRisk",
                                 "tags": ["other"],
                                 "provider": "d3_mini",
                                 "record_json": "{}",
-                                "answers_json": "{}"
+                                "answers_json": "{}",
+                                "recorded_at": "2026-12-17T16:00:00.000Z"
                             },
                             {
                                 "_docID": "bae-123",
@@ -321,7 +332,8 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
                                 "tags": ["darwin", "safety"],
                                 "provider": "d3_mini",
                                 "record_json": "{\"irreversible\":true,\"risk\":3.7}",
-                                "answers_json": "{\"irreversible\":{\"type\":\"noul\",\"noul\":0.96}}"
+                                "answers_json": "{\"irreversible\":{\"type\":\"noul\",\"noul\":0.96}}",
+                                "recorded_at": "2026-12-17T14:00:00.000Z"
                             },
                             {
                                 "_docID": "bae-123",
@@ -329,15 +341,17 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
                                 "tags": ["darwin", "safety"],
                                 "provider": "d3_mini",
                                 "record_json": "{\"irreversible\":true,\"risk\":3.7}",
-                                "answers_json": "{\"irreversible\":{\"type\":\"noul\",\"noul\":0.96}}"
+                                "answers_json": "{\"irreversible\":{\"type\":\"noul\",\"noul\":0.96}}",
+                                "recorded_at": "2026-12-17T14:00:00.000Z"
                             },
                             {
-                                "_docID": "bae-789",
+                                "_docID": "bae-newest",
                                 "schema_name": "DarwinActionRisk",
                                 "tags": ["darwin", "safety"],
                                 "provider": "d3_mini",
-                                "record_json": "{}",
-                                "answers_json": "{}"
+                                "record_json": "{\"irreversible\":false,\"risk\":0.2}",
+                                "answers_json": "{}",
+                                "recorded_at": "2026-12-17T15:05:00.123Z"
                             }
                         ]
                     }
@@ -348,13 +362,11 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
     )
     .unwrap();
     assert_eq!(done["ok"], true);
-    assert_eq!(done["count"], 1);
-    assert_eq!(done["records"][0]["_docID"], "bae-123");
-    assert_eq!(done["records"][0]["record"]["irreversible"], true);
-
-    // When `tag` filter is set, the DefraDB query fetches MAX_HISTORY_LIMIT before post-filtering.
-    let tag_req = run_with_env(&json!({"op": "history", "tag": "visual", "limit": 3}), |_| None).unwrap();
-    assert_eq!(tag_req["data_calls"]["requests"][0]["query"]["limit"], MAX_HISTORY_LIMIT);
+    assert_eq!(done["count"], 2);
+    // Newest timestamped row comes first, followed by older timestamped row, ahead of legacy null row.
+    assert_eq!(done["records"][0]["_docID"], "bae-newest");
+    assert_eq!(done["records"][1]["_docID"], "bae-123");
+    assert_eq!(done["records"][1]["record"]["irreversible"], true);
 }
 
 #[test]

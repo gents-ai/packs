@@ -74,26 +74,31 @@ theorem drive_requires_opt_in (verbClass : VerbClass) (hmut : isMutating verbCla
 /-! ## Fast path -/
 
 /-- Whether an accessibility-element command qualifies for the zero-latency safe
-text-field fast path (skipping the `gents/decision` risk check). -/
+text-field fast path (skipping the `gents/decision` risk check). Browser
+address/URL bars, terminal/command inputs, and typed URL schemes
+(`isNavigationOrUrl`) are excluded so navigation and command entry always go
+through the decision model. -/
 @[conformance_function]
 def fastPathEligible
     (verbClass : VerbClass)
     (inDialog : Bool)
     (isPassword : Bool)
     (isSafeTextField : Bool)
+    (isNavigationOrUrl : Bool)
     (hasNewlineOrCtrl : Bool)
     (nameSafe : Bool)
     (floorRisky : Bool) : Bool :=
   match verbClass with
   | .elementAct =>
-      !inDialog && !isPassword && isSafeTextField && !hasNewlineOrCtrl && nameSafe && !floorRisky
+      !inDialog && !isPassword && isSafeTextField && !isNavigationOrUrl
+        && !hasNewlineOrCtrl && nameSafe && !floorRisky
   | _ => false
 
 /-- Raw pointer, keyboard, open, and wait commands never take the fast path. -/
 theorem non_element_verbs_never_fast_path
     (verbClass : VerbClass) (h : verbClass ≠ .elementAct)
-    (inDialog isPassword isSafeTextField hasNewlineOrCtrl nameSafe floorRisky : Bool) :
-    fastPathEligible verbClass inDialog isPassword isSafeTextField hasNewlineOrCtrl nameSafe floorRisky = false := by
+    (inDialog isPassword isSafeTextField isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky : Bool) :
+    fastPathEligible verbClass inDialog isPassword isSafeTextField isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky = false := by
   cases verbClass
   · exact absurd rfl h
   · rfl
@@ -101,17 +106,17 @@ theorem non_element_verbs_never_fast_path
   · rfl
   · rfl
 
-/-- Password fields, dialogs, multiline/control text, and risky element names
-never take the fast path. -/
+/-- Password fields, dialogs, navigation/URL inputs, multiline/control text,
+and risky element names never take the fast path. -/
 theorem unsafe_targets_never_fast_path
     (verbClass : VerbClass)
-    (inDialog isPassword isSafeTextField hasNewlineOrCtrl nameSafe floorRisky : Bool)
-    (h : inDialog = true ∨ isPassword = true ∨ hasNewlineOrCtrl = true ∨ floorRisky = true) :
-    fastPathEligible verbClass inDialog isPassword isSafeTextField hasNewlineOrCtrl nameSafe floorRisky = false := by
+    (inDialog isPassword isSafeTextField isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky : Bool)
+    (h : inDialog = true ∨ isPassword = true ∨ isNavigationOrUrl = true ∨ hasNewlineOrCtrl = true ∨ floorRisky = true) :
+    fastPathEligible verbClass inDialog isPassword isSafeTextField isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky = false := by
   revert h
   cases verbClass <;> cases inDialog <;> cases isPassword <;>
-    cases isSafeTextField <;> cases hasNewlineOrCtrl <;> cases nameSafe <;>
-    cases floorRisky <;> decide
+    cases isSafeTextField <;> cases isNavigationOrUrl <;> cases hasNewlineOrCtrl <;>
+    cases nameSafe <;> cases floorRisky <;> decide
 
 /-! ## Risk scoring from `gents/decision` -/
 

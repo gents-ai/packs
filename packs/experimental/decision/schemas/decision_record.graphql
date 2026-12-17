@@ -13,4 +13,5 @@ type DecisionRecord {
   record_json: String
   ok: Boolean @index
   error: String
+  recorded_at: String
 }

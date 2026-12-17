@@ -541,6 +541,7 @@ fn run_act_or_instant(
         .filter(|s| !s.is_empty());
     let target_app = opt_str(obj, "target_app")?;
     let target_pid = opt_pid(obj, "target_pid")?;
+    let requested_window_id = opt_pid(obj, "window_id")?;
     let decision_provider = parse_decision_provider(obj)?;
     let decision_endpoint = opt_str(obj, "decision_endpoint")?.unwrap_or(DEFAULT_DECISION_ENDPOINT);
     let decision_model = opt_str(obj, "decision_model")?
@@ -672,6 +673,7 @@ fn run_act_or_instant(
         authoritative_elements,
         observed_frame_seq,
         observed_pid,
+        observed_window_id,
         observed_app,
         inspected_image_b64,
         inspected_image_size,
@@ -679,6 +681,7 @@ fn run_act_or_instant(
         ActPhase,
         BTreeMap<u32, ElementMeta>,
         Option<u64>,
+        Option<i64>,
         Option<i64>,
         Option<String>,
         Option<String>,
@@ -716,6 +719,7 @@ fn run_act_or_instant(
             map,
             inspected.get("frame_seq").and_then(Value::as_u64),
             inspected.get("target_pid").and_then(Value::as_i64),
+            inspected.get("window_id").and_then(Value::as_i64),
             inspected
                 .get("target_app")
                 .and_then(Value::as_str)
@@ -735,6 +739,7 @@ fn run_act_or_instant(
             parse_authoritative_elements(&st["elements"]),
             st.get("frame_seq").and_then(Value::as_u64),
             st.get("target_pid").and_then(Value::as_i64),
+            st.get("window_id").and_then(Value::as_i64),
             st.get("target_app")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
@@ -742,19 +747,21 @@ fn run_act_or_instant(
             None,
         )
     } else {
-        (ActPhase::Start, BTreeMap::new(), None, None, None, None, None)
+        (ActPhase::Start, BTreeMap::new(), None, None, None, None, None, None)
     };
 
     // Action-bound confirmation: `confirmed: true` only clears confirmation
     // when paired with the exact `confirm_digest` computed over `(mode, lines,
-    // target_app, target_pid, authoritative_elements)`.
+    // target_app, target_pid, window_id, authoritative_elements)`.
     let effective_app = observed_app.as_deref().or(target_app);
     let effective_pid = observed_pid.or(target_pid.map(i64::from));
+    let effective_window_id = observed_window_id.or(requested_window_id.map(i64::from));
     let expected_confirm_digest = compute_confirm_digest(
         mode,
         &raw_lines,
         effective_app,
         effective_pid,
+        effective_window_id,
         &authoritative_elements,
     );
     let (confirmed, confirm_mismatch_reason): (bool, Option<&'static str>) = if !confirmed_flag {
@@ -915,7 +922,7 @@ fn run_act_or_instant(
                     "element_ids": referenced_ids,
                     "target_app": target_app,
                     "target_pid": target_pid,
-                    "window_id": opt_pid(obj, "window_id")?,
+                    "window_id": requested_window_id,
                     "private_mode": opt_bool(obj, "private_mode", false)?,
                     "include_image": capture_for_risk,
                     "max_width": 1024,
@@ -958,6 +965,7 @@ fn run_act_or_instant(
                         "elements": elements_state,
                         "frame_seq": observed_frame_seq,
                         "target_pid": observed_pid,
+                        "window_id": effective_window_id,
                         "target_app": observed_app,
                         "visual_frame_attached": inspected_image_b64.is_some()
                     }
@@ -1007,6 +1015,7 @@ fn run_act_or_instant(
                 "allow_drive": allow_drive,
                 "confirmed": confirmed,
                 "expected_frame_seq": observed_frame_seq,
+                "expected_window_id": effective_window_id,
                 "target_app": target_app,
                 "target_pid": target_pid.map(i64::from).or(observed_pid),
                 "commands": commands_json

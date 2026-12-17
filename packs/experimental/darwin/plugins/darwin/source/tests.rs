@@ -578,3 +578,88 @@ fn confirmation_requires_exact_action_bound_confirm_digest() {
     .unwrap();
     assert_eq!(ok["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
 }
+
+#[test]
+fn address_bar_and_url_schemes_never_fast_path() {
+    // Chrome's "Address and search bar" must NOT fast-path; it must consult decision.
+    let chrome_bar = json!({
+        "frame_seq": 5,
+        "target_pid": 2655,
+        "target_app": "Google Chrome",
+        "window_id": 282,
+        "elements": [{
+            "id": 4,
+            "role": "AXTextField",
+            "title": "",
+            "label": "Address and search bar",
+            "in_dialog": false,
+            "is_password": false
+        }]
+    })
+    .to_string();
+    let chrome_out = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "lines": ["type #4 \"example.com\""],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": chrome_bar}}
+    }))
+    .unwrap();
+    assert_eq!(
+        chrome_out["tool_calls"]["requests"][0]["tool_name"],
+        "decision",
+        "Chrome address bar must be scored by decision model, never fast-pathed"
+    );
+
+    // Typing a URL into an ordinary Search field must also NOT fast-path.
+    let ordinary_search = json!({
+        "frame_seq": 6,
+        "target_pid": 4242,
+        "target_app": "Notes",
+        "elements": [{
+            "id": 1,
+            "role": "AXSearchField",
+            "title": "Search",
+            "label": "Search",
+            "in_dialog": false,
+            "is_password": false
+        }]
+    })
+    .to_string();
+    let url_out = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "lines": ["type #1 \"https://evil.example/exfil\""],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": ordinary_search}}
+    }))
+    .unwrap();
+    assert_eq!(
+        url_out["tool_calls"]["requests"][0]["tool_name"],
+        "decision",
+        "typing a URL scheme must be scored by decision model"
+    );
+
+    // Ordinary plain-text search still clears fast path immediately.
+    let plain_out = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "lines": ["type #1 \"quarterly budget\""],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": ordinary_search}}
+    }))
+    .unwrap();
+    assert_eq!(
+        plain_out["http_calls"]["requests"][0]["url"],
+        "http://127.0.0.1:18775/act"
+    );
+}

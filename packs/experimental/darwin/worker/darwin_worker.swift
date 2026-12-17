@@ -473,6 +473,7 @@ final class DesktopEngine: @unchecked Sendable {
         var targetBoxes: [[String: Int]] = []
         var respFrameSeq: Any = NSNull()
         var respPid: pid_t? = targetPid
+        var respWindowId: UInt32? = windowIdParam
         var respApp: String = targetApp ?? ""
 
         if !ids.isEmpty {
@@ -492,6 +493,7 @@ final class DesktopEngine: @unchecked Sendable {
             }
             respFrameSeq = current.frameSeq
             respPid = current.pid
+            respWindowId = current.windowId ?? windowIdParam
             respApp = current.appName
             for id in ids {
                 if let el = current.elements[id] {
@@ -519,6 +521,7 @@ final class DesktopEngine: @unchecked Sendable {
         var out: [String: Any] = [
             "frame_seq": respFrameSeq,
             "target_pid": respPid.map { Int($0) } as Any? ?? NSNull(),
+            "window_id": respWindowId.map { Int($0) } as Any? ?? NSNull(),
             "target_app": respApp,
             "elements": found,
         ]
@@ -980,6 +983,7 @@ final class DesktopEngine: @unchecked Sendable {
         let allowDrive = (params["allow_drive"] as? Bool) ?? false
         let confirmed = (params["confirmed"] as? Bool) ?? false
         let expectedFrameSeq = params["expected_frame_seq"] as? Int
+        let expectedWindowId = (params["expected_window_id"] as? Int).flatMap { $0 > 0 ? UInt32($0) : nil }
         let targetPid = parsePositivePid(params["target_pid"])
         let targetApp = params["target_app"] as? String
         guard let commands = params["commands"] as? [[String: Any]] else {
@@ -1025,6 +1029,9 @@ final class DesktopEngine: @unchecked Sendable {
             }
             if let expSeq = expectedFrameSeq, expSeq != frame.frameSeq {
                 return (409, ["error": "observation changed (expected frame_seq \(expSeq), current \(frame.frameSeq)); re-observe"])
+            }
+            if let expWin = expectedWindowId, let curWin = frame.windowId, expWin != curWin {
+                return (409, ["error": "window_id \(expWin) does not match cached observation window_id \(curWin); re-observe"])
             }
             if let wantPid = targetPid, wantPid != frame.pid {
                 return (409, ["error": "target_pid \(wantPid) does not match cached observation pid \(frame.pid); re-observe"])
