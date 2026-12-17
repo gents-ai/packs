@@ -86,12 +86,25 @@ fn candidate_index(unit: &str) -> Option<usize> {
     unit.strip_prefix('c')?.parse().ok()
 }
 
+/// The slice's diff in the prompt is bounded; a file that does not fit is named, and its diff
+/// stays one `diff_for` read away, so the prompt never grows past what the model can answer from.
+const SLICE_DIFF_BYTES: usize = 60_000;
+
 fn slice_diff(plan: &Plan, index: usize) -> String {
     let mut out = String::new();
+    let mut left_out = Vec::new();
     for path in &plan.slices[index].paths {
         if let Some(file) = plan.file(path) {
-            out.push_str(&format!("diff of `{path}` ({}):\n{}\n", file.status, diff::render(&file.hunks())));
+            let part = format!("diff of `{path}` ({}):\n{}\n", file.status, diff::render(&file.hunks()));
+            if out.len() + part.len() > SLICE_DIFF_BYTES {
+                left_out.push(format!("`{path}`"));
+            } else {
+                out.push_str(&part);
+            }
         }
+    }
+    if !left_out.is_empty() {
+        out.push_str(&format!("(diff not shown to keep this prompt bounded; read it with diff_for: {})\n", left_out.join(", ")));
     }
     out
 }
@@ -525,4 +538,24 @@ pub fn advance(call: &Call, run: &RunDoc, passes: &[Pass], settings: &Settings, 
             command
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::slices::{ChangedFile, Slice};
+
+    #[test]
+    fn a_large_slice_diff_is_bounded_and_names_what_it_left_out() {
+        let patch = |n: usize| format!("@@ -1,1 +1,{n} @@\n{}", "+let x = 1;\n".repeat(n));
+        let files: Vec<ChangedFile> = (0..6)
+            .map(|i| ChangedFile { path: format!("f{i}.rs"), previous: None, status: "modified".into(), patch: Some(patch(1_500)) })
+            .collect();
+        let slice = Slice { name: "all".into(), paths: files.iter().map(|f| f.path.clone()).collect(), changed: 9_000, risk: 0.0, reasons: vec![] };
+        let plan = Plan { files, slices: vec![slice], ..Plan::default() };
+        let text = slice_diff(&plan, 0);
+        assert!(text.len() <= SLICE_DIFF_BYTES + 200, "diff grew to {}", text.len());
+        assert!(text.contains("read it with diff_for: `f"));
+        assert!(text.contains("diff of `f0.rs`"));
+    }
 }

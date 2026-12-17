@@ -14,7 +14,10 @@ const MAX_TOKENS: u64 = 16_000;
 const MAX_CORRECTIONS: u32 = 2;
 const MAX_MODEL_ERRORS: u32 = 1;
 /// The transcript the prompt carries; older read results are elided first.
-const MAX_TRANSCRIPT: usize = 180_000;
+/// The whole prompt is kept near 40k tokens: past that a reasoning model can spend its output
+/// budget thinking and return no text. The transcript gets what the stage's fixed part leaves.
+const MAX_PROMPT: usize = 140_000;
+const MIN_TRANSCRIPT: usize = 24_000;
 /// After this long the reader is asked to answer with what it has read, so
 /// the call ends well inside its wall clock.
 const READING_MS: u64 = 600_000;
@@ -109,7 +112,8 @@ impl Conv {
         let mut size = 0;
         for (i, turn) in self.transcript.iter().enumerate().rev() {
             let answer = wire::clip(&turn.answer, 6_000);
-            let results = if size + turn.results.len() > MAX_TRANSCRIPT {
+            let room = MAX_PROMPT.saturating_sub(self.head.len()).max(MIN_TRANSCRIPT);
+            let results = if size + turn.results.len() > room {
                 "(read results of this turn elided to fit; read again if still needed)".to_owned()
             } else {
                 turn.results.clone()
@@ -357,5 +361,18 @@ mod tests {
         assert!(matches!(c.step(&failed, "tok", 0, &ok), Step::Round(_)));
         assert!(matches!(c.step(&failed, "tok", 0, &ok), Step::Failed(_)));
         assert_eq!(c.usage.model_calls, 2);
+    }
+
+    #[test]
+    fn the_prompt_stays_within_its_limit_as_reads_pile_up() {
+        let mut c = conv();
+        c.required.clear();
+        c.start(0);
+        for _ in 0..12 {
+            c.transcript.push(Turn { answer: "{}".into(), results: "x".repeat(30_000) });
+        }
+        let prompt = c.prompt(0);
+        assert!(prompt.len() < MAX_PROMPT + 40_000, "prompt grew to {}", prompt.len());
+        assert!(prompt.contains("elided to fit"));
     }
 }
