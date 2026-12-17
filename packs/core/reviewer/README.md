@@ -41,6 +41,12 @@ gents config pack plugin dirs add <folder holding your working trees>   # for lo
 GITHUB_TOKEN=<token> gents runtime server
 ```
 
+Bind every slot to a profile with `reasoning_effort` set: `medium` for find,
+cross_check, second_look, audit, verify and escalate, `low` for triage, write
+and suggest. A reasoning model left at its default can spend the whole output
+budget thinking on a large slice and return no text. The stage then fails at
+once with a message naming the slot, instead of sending the same prompt again.
+
 `--grant-authority` approves the grants listed under Authority. Local reviews
 need no token. `GITHUB_TOKEN` is read only to share a review on a pull request
 (write access to pull requests) and, if you turn it on, to discover pull

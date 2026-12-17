@@ -167,6 +167,11 @@ pub fn http(input: &Value, id: &str) -> Result<Http, String> {
     })
 }
 
+/// An answer with no text: the same prompt would come back empty again, so it is not resent.
+/// A reasoning model that spends its whole output budget thinking answers this way; the slot's
+/// profile needs a lower reasoning effort.
+pub const EMPTY_ANSWER: &str = "the model returned no text; bind this slot to a profile with reasoning effort low or medium";
+
 pub fn model_text(input: &Value, id: &str) -> Result<String, String> {
     let answer = input
         .pointer(&format!("/model_results/{id}"))
@@ -177,8 +182,9 @@ pub fn model_text(input: &Value, id: &str) -> Result<String, String> {
     answer
         .get("text")
         .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
         .map(str::to_owned)
-        .ok_or_else(|| "the answer had no text".to_owned())
+        .ok_or_else(|| EMPTY_ANSWER.to_owned())
 }
 
 pub fn insert(collection: &str, fields: Value) -> Value {

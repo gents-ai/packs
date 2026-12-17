@@ -197,6 +197,9 @@ impl Conv {
     fn answered(&mut self, input: &Value, token: &str, now_ms: u64, validate: &dyn Fn(&str, &Workspace) -> Result<(), String>) -> Step {
         let text = match wire::model_text(input, "ask") {
             Ok(text) => text,
+            Err(error) if error == wire::EMPTY_ANSWER || error == "no answer" => {
+                return Step::Failed(format!("the inference call failed: {}", wire::EMPTY_ANSWER));
+            }
             Err(error) => {
                 self.model_errors += 1;
                 if self.model_errors > MAX_MODEL_ERRORS {
@@ -333,5 +336,26 @@ mod tests {
         slow.start(0);
         let Step::Round(round) = slow.step(&model(r#"{"tool_calls":[]}"#), "tok", READING_MS + 1, &ok) else { panic!() };
         assert!(round["model_calls"]["requests"][0]["prompt"].as_str().unwrap().contains("reading budget is spent"));
+    }
+
+    #[test]
+    fn an_empty_answer_ends_the_stage_without_resending_the_prompt() {
+        for empty in [model(""), model("  \n"), json!({ "model_results": { "ask": { "error": "no answer" } } })] {
+            let mut c = conv();
+            c.start(0);
+            let Step::Failed(why) = c.step(&empty, "tok", 0, &ok) else { panic!("an empty answer was resent") };
+            assert!(why.contains("reasoning effort low or medium"));
+            assert_eq!(c.usage.model_calls, 1);
+        }
+    }
+
+    #[test]
+    fn a_failed_call_is_tried_once_more() {
+        let mut c = conv();
+        c.start(0);
+        let failed = json!({ "model_results": { "ask": { "error": "timed out" } } });
+        assert!(matches!(c.step(&failed, "tok", 0, &ok), Step::Round(_)));
+        assert!(matches!(c.step(&failed, "tok", 0, &ok), Step::Failed(_)));
+        assert_eq!(c.usage.model_calls, 2);
     }
 }
