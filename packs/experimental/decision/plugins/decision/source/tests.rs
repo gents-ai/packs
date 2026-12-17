@@ -371,6 +371,17 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
     assert_eq!(done["records"][1]["_docID"], "bae-123");
     assert_eq!(done["records"][1]["record"]["irreversible"], true);
 
+    // `tag` is pushed into the datastore via the list operator `_any`, so a
+    // tag-filtered page sees the newest matching rows, not just the newest rows.
+    let tag_req = run_with_env(&json!({"op": "history", "tag": "visual", "limit": 3}), |_| None).unwrap();
+    let tq = &tag_req["data_calls"]["requests"][0]["query"];
+    assert_eq!(tq["filter"]["tags"]["_any"]["_eq"], "visual");
+    assert_eq!(tq["limit"], MAX_HISTORY_LIMIT);
+    assert!(
+        tq.get("offset").is_none(),
+        "tag post-filter still skips in-plugin: {tq}"
+    );
+
     // `tag` and time bounds are post-filters, so `offset` must not be pushed into the
     // DefraDB query (it would skip rows before filtering, repeating some and dropping
     // others across pages); it is applied in-plugin instead.

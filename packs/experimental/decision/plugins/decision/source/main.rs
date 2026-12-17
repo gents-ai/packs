@@ -472,9 +472,11 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
             }
         });
         let total_in_window = filtered.len();
-        // `tag`, `since` and `until` are applied here rather than in DefraDB, so
-        // a datastore-level `offset` cannot be used: it would skip rows before
-        // the filter ran, repeating some rows and dropping others across pages.
+        // `since`/`until` are applied here rather than in DefraDB, so a
+        // datastore-level `offset` cannot be used: it would skip rows before the
+        // filter ran, repeating some rows and dropping others across pages.
+        // `tag` is pushed into the query and needs no skip here, but it is kept
+        // in the same in-plugin path so the walk stays exact either way.
         let skipped = if tag_filter.is_some() || since.is_some() || until.is_some() {
             (offset as usize).min(total_in_window)
         } else {
@@ -514,9 +516,17 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
     if let Some(src) = triggered_by {
         filter.insert("triggered_by".into(), json!({"_eq": src}));
     }
-    // `since`/`until` stay in-plugin: DefraDB String filters have no `_geq`/`_leq`.
+    // `tag` is pushed into the datastore (`tags` is a String list, and DefraDB's
+    // list operator block has `_any`), so a tag-filtered page sees the newest
+    // matching rows instead of only the newest rows overall. The in-plugin tag
+    // check below stays as defense in depth.
+    if let Some(tag) = tag_filter {
+        filter.insert("tags".into(), json!({"_any": {"_eq": tag}}));
+    }
+    // `since`/`until` stay in-plugin: `recorded_at` is a String and DefraDB's
+    // String operator block has no `_geq`/`_leq`.
     // Fetch up to MAX_HISTORY_LIMIT rows ordered by recorded_at DESC so both
-    // post-filtering by `tag`/`since`/`until` and legacy null-timestamp rows
+    // post-filtering by `since`/`until` and legacy null-timestamp rows
     // never hide recent decisions when `limit` is small.
     let mut query = json!({
         "collection": "DecisionRecord",
