@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "inbox_expiry"
+name = "inbox_actor"
 version = "0.1.0"
 dependencies = [
  "serde_json",

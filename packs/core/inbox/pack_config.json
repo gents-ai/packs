@@ -2,7 +2,7 @@
   "datastore_tool_surfaces": [
     {
       "surface_id": "inbox-page",
-      "display_name": "Read the inbox",
+      "display_name": "Read the inbox and act on notices",
       "entries": [
         {
           "kind": "query",
@@ -11,6 +11,20 @@
           "description": "Read the notices on this node, optionally only those in one status.",
           "fields": ["notice_id", "key", "kind", "title", "summary", "payload", "status", "agent_did", "session_id", "expires_at", "created_at", "updated_at"],
           "filter_fields": [{"name": "status"}]
+        },
+        {
+          "kind": "query",
+          "tool_name": "list_actions",
+          "collection": "NoticeAction",
+          "description": "Read the acknowledge and dismiss actions on this node, optionally only those in one status.",
+          "fields": ["notice_id", "action", "status", "reason", "created_at", "applied_at"],
+          "filter_fields": [{"name": "status"}]
+        },
+        {
+          "tool_name": "act_on_notice",
+          "collection": "NoticeAction",
+          "description": "Ask the inbox actor to acknowledge or dismiss a notice: action is acknowledge or dismiss, status is pending.",
+          "fields": [{"name": "notice_id", "required": true}, {"name": "action", "required": true}, {"name": "status", "required": true}, {"name": "created_at", "required": true}]
         }
       ]
     }
@@ -25,7 +39,7 @@
       "data": [
         {
           "surface": "inbox-page",
-          "tools": ["list_notices"]
+          "tools": ["list_notices", "list_actions", "act_on_notice"]
         }
       ]
     }

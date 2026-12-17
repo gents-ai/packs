@@ -1,11 +1,14 @@
-//! inbox_expiry: the inbox pack's background actor. It runs for as long as the
-//! node supervises it, asks the host for its next event over `host_call`, and
-//! on every tick marks open notices whose expiry has passed as expired.
+//! inbox_actor: the inbox pack's background actor. It runs for as long as the
+//! node supervises it, asks the host for its next event over `host_call`,
+//! marks open notices whose expiry has passed as expired, and applies the
+//! acknowledge and dismiss actions people create on the Inbox page.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
-mod expiry;
+mod actions;
+mod actor;
 #[cfg(test)]
-mod expiry_tests;
+mod actor_tests;
+mod expiry;
 mod time;
 
 #[cfg(target_arch = "wasm32")]
@@ -20,7 +23,7 @@ mod host {
 
     pub struct Gents;
 
-    impl crate::expiry::Host for Gents {
+    impl crate::actor::Host for Gents {
         fn call(&mut self, request: &Value) -> Value {
             let bytes = request.to_string().into_bytes();
             let Ok(len) = i32::try_from(bytes.len()) else {
@@ -39,19 +42,23 @@ mod host {
                 |e| json!({"ok": false, "error": format!("the host's answer is not JSON: {e}")}),
             )
         }
+
+        fn now_ms(&self) -> u64 {
+            crate::time::now_ms()
+        }
     }
 }
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
-    if let Err(reason) = expiry::run(&mut host::Gents, time::now_ms()) {
-        eprintln!("inbox_expiry: {reason}");
+    if let Err(reason) = actor::run(&mut host::Gents, time::now_ms()) {
+        eprintln!("inbox_actor: {reason}");
         std::process::exit(1);
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    eprintln!("inbox_expiry runs only as a node's background actor");
+    eprintln!("inbox_actor runs only as a node's background actor");
     std::process::exit(2);
 }

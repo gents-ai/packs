@@ -1,8 +1,8 @@
 What happens to a notice
 
 - open: filed, and waiting for a person.
-- acknowledged: a person has seen it.
-- dismissed: a person, or the Agent that filed it, cleared it.
+- acknowledged: a person has seen it, on the Inbox page.
+- dismissed: a person on the Inbox page, or the Agent that filed it, cleared it.
 - expired: nobody cleared it before expires_at; the pack marks it within a minute of that time.
 
 An Agent may change only the notices it filed:
@@ -11,4 +11,4 @@ An Agent may change only the notices it filed:
 - {"verb": "dismiss", "notice_id": "..."} clears an open notice; one already closed is returned unchanged.
 - {"verb": "delete", "notice_id": "..."} removes a notice for good. Prefer dismiss, which keeps the record.
 
-Every change is recorded with the Agent, session and request that made it.
+Every change an Agent makes is recorded with the Agent, session and request that made it.
