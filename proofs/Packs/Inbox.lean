@@ -425,8 +425,10 @@ theorem pruned_notice_closed_long_ago (status : NoticeStatus) (updatedAt now : N
   have older := pruned.2
   exact ⟨(NoticeStatus.closed_iff status).mp pruned.1, by omega⟩
 
-/-- The sweep stamps `updated_at` with the time it expires a notice, so an
-expired notice is kept for 30 days after it expired. -/
+/-- An expired notice is pruned only more than 30 days after its
+`updated_at`. That this is 30 days after it expired rests on the sweep
+stamping `updated_at` with the time it expires the notice: the model does not
+hold that stamp; the actor's replay asserts it. -/
 theorem expired_notice_kept_thirty_days (expiredAt now : Nat)
     (pruned : prunesNotice .expired expiredAt now = true) : expiredAt + keepSeconds < now :=
   (pruned_notice_closed_long_ago .expired expiredAt now pruned).2
