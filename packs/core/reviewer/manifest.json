@@ -972,7 +972,7 @@
     "README.md",
     "agent_behaviors/reviewer/system_prompt.md",
     "pack_config.json",
-    "pages/reviewer/page.jsx",
+    "pages/reviewer/page.js",
     "plugins/reviewer.afb",
     "plugins/reviewer_audit.afb",
     "plugins/reviewer_clock.afb",

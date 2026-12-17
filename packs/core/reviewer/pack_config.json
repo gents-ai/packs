@@ -894,7 +894,7 @@
       "page_id": "reviewer",
       "display_name": "Reviewer",
       "description": "Pull-request review drafts, posted only when you approve them.",
-      "module": "./pages/reviewer/page.jsx",
+      "module": "./pages/reviewer/page.js",
       "data": [
         {
           "surface": "reviewer",

@@ -353,10 +353,10 @@ mod tests {
 
     #[test]
     fn the_plugin_spec_is_the_page_spec() {
-        let page = include_str!("../../../pages/reviewer/page.jsx");
+        let page = include_str!("../../../pages/reviewer/page.js");
         let start = page.find("export const SPEC = ").expect("the page holds the spec") + "export const SPEC = ".len();
         let end = page.find("// ---- end of spec ----").expect("the spec ends");
-        let theirs: Value = serde_json::from_str(page[start..end].trim()).expect("the page's spec is JSON");
+        let theirs: Value = serde_json::from_str(page[start..end].trim().trim_end_matches(';')).expect("the page's spec is JSON");
         assert_eq!(&theirs, spec());
     }
 
