@@ -1,0 +1,13 @@
+{
+  "input": {
+    "verb": "file",
+    "key": "nightly-build"
+  },
+  "expect": {
+    "ok": false,
+    "refusal": {
+      "code": "bad_input",
+      "message": "file needs title, one line a person reads first"
+    }
+  }
+}

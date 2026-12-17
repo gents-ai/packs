@@ -1,0 +1,12 @@
+{
+  "input": {
+    "help": "ask"
+  },
+  "expect": {
+    "ok": false,
+    "refusal": {
+      "code": "use_ask",
+      "message": "the inbox files notices and asks nothing; to ask a person to decide something, call the ask tool instead: ask {\"title\":\"...\",\"question\":{\"prompt\":\"...\",\"options\":[{\"id\":\"...\",\"label\":\"...\"}]}}"
+    }
+  }
+}
