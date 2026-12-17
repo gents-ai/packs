@@ -2,7 +2,7 @@
 
 Live model run of the claim_graph pack. A scenario pack for `make live`; not published.
 
-The seed is a `ResearchRequest` (`request_id` is the run id, `topic` the prompt, `graph_id` `flipper-fcc`). The pack's `research-request` trigger runs the researcher, which starts the graph, fetches sources through `claim_sources`, files claims through the gate and writes a `ResearchReceipt`. That receipt runs the pack's reviewer and this scenario's one trigger, which asks the expert (`claim-sme`) to answer from the new graph. The run passes when the expert's request completes and the home holds at least one `Source`, five `Claim`s, one `GateReceipt` and one `ResearchReceipt`.
+The seed is a `ResearchRequest` (`request_id` is the run id, `topic` the prompt, `graph_id` `flipper-fcc`). The pack's `research-request` trigger runs the researcher, which starts the graph, fetches sources through `claim_sources`, files claims through the gate and writes a `ResearchReceipt`. That receipt runs the pack's reviewer and this scenario's one trigger, which asks this scenario's own agent, running on the expert's context (`claim-sme-context`), to answer from the new graph. The run passes when the expert's request completes and the home holds at least one `Source`, five `Claim`s, one `GateReceipt` and one `ResearchReceipt`.
 
 ## Configuration
 
