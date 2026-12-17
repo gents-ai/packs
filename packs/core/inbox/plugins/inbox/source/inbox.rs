@@ -1,6 +1,8 @@
 //! The verbs. A call that needs notices answers first with `data_calls`; the
 //! host runs those queries as the calling Agent and calls again with the same
 //! arguments and `data_results`, and the second answer carries any `writes`.
+//! A filing that opens a new notice takes one more round, to read whether its
+//! id is already held, before the insert.
 use serde_json::{Map, Value, json};
 
 use crate::{help, time};
@@ -45,11 +47,6 @@ const DEFAULT_EXPIRY_MINUTES: u64 = 10_080;
 const MAX_EXPIRY_MINUTES: u64 = 43_200;
 const MAX_LIST: u64 = 100;
 const MAX_OFFSET: u64 = 100_000;
-/// How many of a key's newest notices a filing reads to number the next one.
-/// Numbers only grow, so the highest is among the newest; reading a few
-/// rather than one keeps notices filed in the same second from hiding it,
-/// and the read stays this size however long the key's history grows.
-const SEQUENCE_ROWS: u64 = 8;
 
 enum Refusal {
     UseAsk,
@@ -58,6 +55,8 @@ enum Refusal {
     NotFound(String),
     NotYours(String),
     NotOpen { notice_id: String, status: String },
+    IdRaced(String),
+    IdHeld { key: String, number: u64 },
     DataUnavailable(String),
 }
 
@@ -87,6 +86,18 @@ impl Refusal {
             Self::NotOpen { notice_id, status } => (
                 "not_open",
                 format!("notice {notice_id} is {status}, not open; file again to open a new one"),
+            ),
+            Self::IdRaced(notice_id) => (
+                "id_taken",
+                format!(
+                    "another filing took {notice_id} a moment ago; file again and this notice takes the next number"
+                ),
+            ),
+            Self::IdHeld { key, number } => (
+                "id_taken",
+                format!(
+                    "notice {key}#{number} already exists but does not hold number {number}, so every filing under key {key} would take that id again; dismissing it does not free the id: delete it first (delete works on a notice this Agent filed, and a closed notice is deleted 30 days after it closed) or file under another key"
+                ),
             ),
             Self::DataUnavailable(reason) => (
                 "data_unavailable",
@@ -173,7 +184,11 @@ struct Call<'a> {
 }
 
 fn query(id: &str, filter: Value, limit: u64, fields: &[&str]) -> Value {
-    json!({"id": id, "query": {"collection": COLLECTION, "filter": filter, "order": {"created_at": "DESC"}, "limit": limit, "fields": fields}})
+    ordered(id, filter, json!({"created_at": "DESC"}), limit, fields)
+}
+
+fn ordered(id: &str, filter: Value, order: Value, limit: u64, fields: &[&str]) -> Value {
+    json!({"id": id, "query": {"collection": COLLECTION, "filter": filter, "order": order, "limit": limit, "fields": fields}})
 }
 
 fn data_calls(requests: Vec<Value>) -> Answer {
@@ -190,6 +205,16 @@ fn doc_id(row: &Map<String, Value>) -> Result<String, Refusal> {
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| Refusal::DataUnavailable("a notice came back without its _docID".into()))
+}
+
+// The node may read a stored Int back as a float such as 9.0.
+fn whole_number(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        value
+            .as_f64()
+            .filter(|n| *n >= 0.0 && n.fract() == 0.0)
+            .map(|n| n as u64)
+    })
 }
 
 impl Call<'_> {
@@ -304,12 +329,16 @@ impl Call<'_> {
         let payload = self.bounded_text("payload", 16_000)?.unwrap_or_default();
         let expires_at = self.expiry(DEFAULT_EXPIRY_MINUTES)?;
         let Some(_) = self.results else {
+            // The key's highest stored number, whoever filed it and whatever
+            // its status: one row, read by number rather than by time, so
+            // the node's clock plays no part in numbering.
             return data_calls(vec![
-                query(
-                    "same_key",
-                    json!({"key": {"_eq": key}}),
-                    SEQUENCE_ROWS,
-                    &["notice_id"],
+                ordered(
+                    "highest",
+                    json!({"key": {"_eq": key}, "number": {"_geq": 1}}),
+                    json!({"number": "DESC"}),
+                    1,
+                    &["number"],
                 ),
                 query(
                     "open",
@@ -319,8 +348,6 @@ impl Call<'_> {
                 ),
             ]);
         };
-        let same_key = self.rows("same_key")?;
-        let open = self.rows("open")?;
         let content = json!({
             "kind": kind,
             "title": title,
@@ -329,7 +356,11 @@ impl Call<'_> {
             "expires_at": expires_at,
             "updated_at": self.now,
         });
-        if let Some(row) = open.into_iter().next() {
+        if self.results.is_some_and(|r| r.get("taken").is_some()) {
+            return self.create(key, content);
+        }
+        let highest = self.rows("highest")?;
+        if let Some(row) = self.rows("open")?.into_iter().next() {
             let doc_id = doc_id(&row)?;
             let mut notice = without_doc_id(row);
             let notice_id = notice
@@ -347,22 +378,51 @@ impl Call<'_> {
                 "writes": [{"op": "update", "collection": COLLECTION, "doc_id": doc_id, "fields": content}],
             }));
         }
-        let prefix = format!("{key}#");
-        let next = same_key
+        let next = highest
             .iter()
-            .filter_map(|row| {
-                row.get("notice_id")?
-                    .as_str()?
-                    .strip_prefix(&prefix)?
-                    .parse::<u64>()
-                    .ok()
-            })
+            .filter_map(|row| whole_number(row.get("number")?))
             .max()
             .unwrap_or(0)
             .saturating_add(1);
+        // A notice written without its number (seeded, or from an earlier
+        // build) can hold the next id; read it before the insert would fail.
+        Ok(json!({"data_calls": {
+            "requests": [query(
+                "taken",
+                json!({"notice_id": {"_eq": format!("{key}#{next}")}}),
+                1,
+                &["notice_id", "number"],
+            )],
+            "state": {"number": next},
+        }}))
+    }
+
+    /// The last round of a filing that opens a new notice: `state` carries the
+    /// number the first round chose, and `taken` whatever already holds its id.
+    fn create(&self, key: String, content: Value) -> Answer {
+        let next = self
+            .input
+            .get("state")
+            .and_then(|state| whole_number(state.get("number")?))
+            .filter(|n| *n >= 1)
+            .ok_or_else(|| {
+                Refusal::DataUnavailable("the host answered without the chosen number".into())
+            })?;
         let notice_id = format!("{key}#{next}");
+        if let Some(row) = self.rows("taken")?.into_iter().next() {
+            let counted = row
+                .get("number")
+                .and_then(whole_number)
+                .is_some_and(|n| n >= next);
+            return Err(if counted {
+                Refusal::IdRaced(notice_id)
+            } else {
+                Refusal::IdHeld { key, number: next }
+            });
+        }
         let mut fields = Map::new();
         fields.insert("notice_id".into(), json!(notice_id));
+        fields.insert("number".into(), json!(next));
         fields.insert("key".into(), json!(key));
         fields.extend(content.as_object().cloned().unwrap_or_default());
         fields.remove("updated_at");

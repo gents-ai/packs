@@ -14,8 +14,8 @@
       "expr": "(sdl | test(\"question|answer|reply|options\"; \"i\") | not) and (schema(\"inbox\").properties.kind.enum == [\"finished\", \"failed\", \"flag\"]) and (schema(\"inbox\").properties | has(\"question\") | not) and (schema(\"inbox\").properties.verb.enum | index(\"ask\") == null)"
     },
     {
-      "name": "a notice has a unique id, a coalescing key, its kind, text, status, expiry and times",
-      "expr": "sdl as $s | ($s | test(\"notice_id: String @index\\\\(unique: true\\\\)\")) and all([\"key\", \"kind\", \"title\", \"summary\", \"payload\", \"status\", \"agent_did\", \"session_id\", \"request_id\", \"expires_at\", \"created_at\", \"updated_at\"][]; . as $f | $s | test(\"\\\\n  \" + $f + \": \"))"
+      "name": "a notice has a unique id, a stored number that never changes, a coalescing key, its kind, text, status, expiry and times",
+      "expr": "sdl as $s | ($s | test(\"notice_id: String @index\\\\(unique: true\\\\)\")) and ($s | test(\"\\\\n  number: Int @index[^\\\\n]*@immutable\")) and all([\"key\", \"kind\", \"title\", \"summary\", \"payload\", \"status\", \"agent_did\", \"session_id\", \"request_id\", \"expires_at\", \"created_at\", \"updated_at\"][]; . as $f | $s | test(\"\\\\n  \" + $f + \": \"))"
     },
     {
       "name": "an action names its notice, what to do, its status and times, and carries no question",

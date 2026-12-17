@@ -4,7 +4,8 @@
 //! that file is not what the model emits now), so no Lean runs here; each
 //! family of the tool in that file must be replayed here exactly once. The
 //! node's side of the data round is played by `answer`: it runs the queries
-//! the plugin asks for over the case's notices, which are listed newest first.
+//! the plugin asks for over the case's notices, which are listed newest first,
+//! in the order each query names.
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
@@ -81,6 +82,7 @@ fn stored(notice: &Value) -> Map<String, Value> {
     let doc = json!({
         "_docID": format!("doc-{key}-{number}"),
         "notice_id": format!("{key}#{number}"),
+        "number": number,
         "key": key,
         "agent_did": notice["agent"],
         "status": notice["status"],
@@ -96,6 +98,12 @@ fn passes(doc: &Map<String, Value>, filter: &Value, caller: &str) -> bool {
         .expect("a filter")
         .iter()
         .all(|(field, test)| {
+            if let Some(floor) = test.get("_geq").and_then(Value::as_u64) {
+                return doc
+                    .get(field)
+                    .and_then(Value::as_u64)
+                    .is_some_and(|n| n >= floor);
+            }
             let want = test
                 .get("_eq")
                 .unwrap_or_else(|| panic!("the replay has no filter {test}"));
@@ -108,8 +116,20 @@ fn passes(doc: &Map<String, Value>, filter: &Value, caller: &str) -> bool {
         })
 }
 
-/// The node's answer to the plugin's `data_calls`: each query over `store`,
-/// newest first, cut at its limit, with only the fields it names.
+/// `store` (newest first) in the order `query` names: newest first by
+/// `created_at`, or highest first by `number`, ties kept newest first.
+fn in_order<'a>(store: &'a [Map<String, Value>], query: &Value) -> Vec<&'a Map<String, Value>> {
+    let mut docs: Vec<&Map<String, Value>> = store.iter().collect();
+    if query["order"] == json!({"number": "DESC"}) {
+        docs.sort_by_key(|doc| std::cmp::Reverse(doc["number"].as_u64()));
+    } else {
+        assert_eq!(query["order"], json!({"created_at": "DESC"}), "{query}");
+    }
+    docs
+}
+
+/// The node's answer to the plugin's `data_calls`: each query over `store`
+/// in its order, cut at its limit, with only the fields it names.
 fn answer(first: &Value, store: &[Map<String, Value>], caller: &str) -> Value {
     let requests = first["data_calls"]["requests"]
         .as_array()
@@ -118,11 +138,10 @@ fn answer(first: &Value, store: &[Map<String, Value>], caller: &str) -> Value {
     for request in requests {
         let query = &request["query"];
         assert_eq!(query["collection"], json!("Notice"), "{request}");
-        assert_eq!(query["order"], json!({"created_at": "DESC"}), "{request}");
         let limit = usize::try_from(query["limit"].as_u64().expect("a limit")).expect("a limit");
         let fields = query["fields"].as_array().expect("fields");
-        let rows: Vec<Value> = store
-            .iter()
+        let rows: Vec<Value> = in_order(store, query)
+            .into_iter()
             .filter(|doc| passes(doc, &query["filter"], caller))
             .take(limit)
             .map(|doc| {
@@ -157,7 +176,12 @@ fn file(case: &Value) -> Value {
     let first = call(&input);
     input["data_calls"] = json!(true);
     input["data_results"] = answer(&first, &store, caller);
-    let second = call(&input);
+    let mut second = call(&input);
+    if second.get("data_calls").is_some() {
+        input["data_results"] = answer(&second, &store, caller);
+        input["state"] = second["data_calls"]["state"].clone();
+        second = call(&input);
+    }
     assert_eq!(second["ok"], json!(true), "{second}");
     let number = second["notice_id"]
         .as_str()
@@ -167,10 +191,15 @@ fn file(case: &Value) -> Value {
     let write = &second["writes"][0];
     if second["filed"] == "updated" {
         assert_eq!(write["op"], json!("update"), "{second}");
-        assert_eq!(write["doc_id"], json!(format!("doc-{key}-{number}")), "{second}");
+        assert_eq!(
+            write["doc_id"],
+            json!(format!("doc-{key}-{number}")),
+            "{second}"
+        );
     } else {
         assert_eq!(write["op"], json!("insert"), "{second}");
         assert_eq!(write["on_conflict"], json!("fail"), "{second}");
+        assert_eq!(write["fields"]["number"], json!(number), "{second}");
     }
     json!({"filed": second["filed"], "number": number})
 }

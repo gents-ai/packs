@@ -38,13 +38,25 @@ fn requests(answer: &Value) -> &Vec<Value> {
         .unwrap_or_else(|| panic!("no data_calls in {answer}"))
 }
 
+/// A filing that creates, through its last round: the key's highest number is
+/// `highest`, this Agent has no open notice, and the new id is free.
+fn created(input: Value, highest: Value) -> Value {
+    let asked = answered(
+        input.clone(),
+        json!({"highest": rows(highest), "open": rows(json!([]))}),
+    );
+    let mut last = input;
+    last["state"] = asked["data_calls"]["state"].clone();
+    answered(last, json!({"taken": rows(json!([]))}))
+}
+
 #[test]
-fn filing_first_reads_the_keys_history_and_this_agents_open_notice() {
+fn filing_first_reads_the_keys_highest_number_and_this_agents_open_notice() {
     let answer = call(filing());
     assert_eq!(
         requests(&answer),
         &vec![
-            json!({"id": "same_key", "query": {"collection": "Notice", "filter": {"key": {"_eq": "nightly-build"}}, "order": {"created_at": "DESC"}, "limit": 8, "fields": ["notice_id"]}}),
+            json!({"id": "highest", "query": {"collection": "Notice", "filter": {"key": {"_eq": "nightly-build"}, "number": {"_geq": 1}}, "order": {"number": "DESC"}, "limit": 1, "fields": ["number"]}}),
             json!({"id": "open", "query": {"collection": "Notice", "filter": {"key": {"_eq": "nightly-build"}, "status": {"_eq": "open"}, "agent_did": {"_eq": "$caller.did"}}, "order": {"created_at": "DESC"}, "limit": 1, "fields": ["_docID", "notice_id", "created_at"]}}),
         ]
     );
@@ -53,10 +65,7 @@ fn filing_first_reads_the_keys_history_and_this_agents_open_notice() {
 
 #[test]
 fn the_first_filing_under_a_key_inserts_one_open_notice_and_leaves_the_stamps_to_the_host() {
-    let answer = answered(
-        filing(),
-        json!({"same_key": rows(json!([])), "open": rows(json!([]))}),
-    );
+    let answer = created(filing(), json!([]));
     assert_eq!(answer["ok"], json!(true), "{answer}");
     assert_eq!(answer["filed"], json!("created"));
     assert_eq!(answer["notice_id"], json!("nightly-build#1"));
@@ -64,6 +73,7 @@ fn the_first_filing_under_a_key_inserts_one_open_notice_and_leaves_the_stamps_to
         answer["writes"],
         json!([{"op": "insert", "collection": "Notice", "on_conflict": "fail", "fields": {
             "notice_id": "nightly-build#1",
+            "number": 1,
             "key": "nightly-build",
             "kind": "failed",
             "title": "Nightly build failed",
@@ -80,15 +90,68 @@ fn the_first_filing_under_a_key_inserts_one_open_notice_and_leaves_the_stamps_to
 
 #[test]
 fn a_filing_after_closed_notices_opens_the_next_one_under_the_key() {
-    let answer = answered(
-        filing(),
-        json!({
-            "same_key": rows(json!([{"notice_id": "nightly-build#3"}, {"notice_id": "nightly-build#1"}, {"notice_id": "other"}])),
-            "open": rows(json!([]))
-        }),
-    );
+    let answer = created(filing(), json!([{"number": 3}]));
     assert_eq!(answer["notice_id"], json!("nightly-build#4"));
     assert_eq!(answer["writes"][0]["op"], json!("insert"));
+    assert_eq!(answer["writes"][0]["fields"]["number"], json!(4));
+}
+
+#[test]
+fn a_highest_number_read_back_as_a_whole_float_still_counts() {
+    let answer = created(filing(), json!([{"number": 9.0}]));
+    assert_eq!(answer["notice_id"], json!("nightly-build#10"));
+    assert_eq!(answer["writes"][0]["fields"]["number"], json!(10));
+}
+
+#[test]
+fn a_new_notice_first_reads_whether_its_id_is_already_held() {
+    let answer = answered(
+        filing(),
+        json!({"highest": rows(json!([{"number": 3}])), "open": rows(json!([]))}),
+    );
+    assert_eq!(
+        requests(&answer),
+        &vec![
+            json!({"id": "taken", "query": {"collection": "Notice", "filter": {"notice_id": {"_eq": "nightly-build#4"}}, "order": {"created_at": "DESC"}, "limit": 1, "fields": ["notice_id", "number"]}})
+        ]
+    );
+    assert_eq!(answer["data_calls"]["state"], json!({"number": 4}));
+    assert!(answer.get("writes").is_none());
+}
+
+#[test]
+fn an_id_held_without_its_number_is_refused_with_what_to_do_instead() {
+    let mut input = filing();
+    input["state"] = json!({"number": 1});
+    let answer = answered(
+        input,
+        json!({"taken": rows(json!([{"notice_id": "nightly-build#1", "number": null}]))}),
+    );
+    assert_eq!(
+        refusal(&answer),
+        (
+            "id_taken",
+            "notice nightly-build#1 already exists but does not hold number 1, so every filing under key nightly-build would take that id again; dismissing it does not free the id: delete it first (delete works on a notice this Agent filed, and a closed notice is deleted 30 days after it closed) or file under another key"
+        )
+    );
+    assert!(answer.get("writes").is_none());
+}
+
+#[test]
+fn an_id_another_filing_just_took_says_to_file_again() {
+    let mut input = filing();
+    input["state"] = json!({"number": 4});
+    let answer = answered(
+        input,
+        json!({"taken": rows(json!([{"notice_id": "nightly-build#4", "number": 4}]))}),
+    );
+    assert_eq!(
+        refusal(&answer),
+        (
+            "id_taken",
+            "another filing took nightly-build#4 a moment ago; file again and this notice takes the next number"
+        )
+    );
 }
 
 #[test]
@@ -99,7 +162,7 @@ fn filing_again_with_the_same_key_updates_the_open_notice_instead_of_adding_one(
     let answer = answered(
         again,
         json!({
-            "same_key": rows(json!([{"notice_id": "nightly-build#2"}, {"notice_id": "nightly-build#1"}])),
+            "highest": rows(json!([{"number": 2}])),
             "open": rows(json!([{"_docID": "bae-2", "notice_id": "nightly-build#2", "created_at": "2026-12-16T12:00:00Z"}]))
         }),
     );
@@ -396,46 +459,61 @@ fn the_host_fields_of_a_round_are_not_arguments() {
     assert_eq!(requests(&answer).len(), 1);
 }
 
-/// The node's side of a filing round: the rows of `request` from `store`,
-/// newest first, and among notices filed in the same second the lowest
-/// number first, the worst order for finding the next one.
-fn read(store: &[(String, u64)], request: &Value) -> Value {
+/// The node's side of a filing round: the `highest` query over `store`,
+/// whose notices are `(number, created_at second)`. The node orders by the
+/// field the request names, so a test can tell an order by time from one by
+/// number.
+fn read(store: &[(u64, u64)], request: &Value) -> Value {
     let query = &request["query"];
-    let key = query["filter"]["key"]["_eq"].as_str().unwrap();
-    let mut found: Vec<&(String, u64)> = store
-        .iter()
-        .filter(|(id, _)| id.starts_with(&format!("{key}#")))
-        .collect();
-    found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    assert_eq!(query["filter"]["number"], json!({"_geq": 1}));
+    let mut found: Vec<&(u64, u64)> = store.iter().collect();
+    match query["order"].as_object().and_then(|o| o.iter().next()) {
+        Some((field, direction)) if field == "number" && direction == "DESC" => {
+            found.sort_by_key(|notice| std::cmp::Reverse(notice.0));
+        }
+        Some((field, direction)) if field == "created_at" && direction == "DESC" => {
+            found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        }
+        order => panic!("the fake node has no order {order:?}"),
+    }
     let limit = query["limit"].as_u64().unwrap() as usize;
-    let newest: Vec<Value> = found
+    let rows_read: Vec<Value> = found
         .iter()
         .take(limit)
-        .map(|(id, _)| json!({"notice_id": id}))
+        .map(|(number, _)| json!({"number": number}))
         .collect();
-    rows(Value::Array(newest))
+    rows(Value::Array(rows_read))
 }
 
 #[test]
-fn three_hundred_filings_under_one_key_each_get_the_next_id_from_a_few_newest_rows() {
-    let mut store: Vec<(String, u64)> = Vec::new();
+fn three_hundred_filings_under_one_key_each_read_one_row_and_ignore_the_clock() {
+    let mut store: Vec<(u64, u64)> = Vec::new();
     for n in 1..=300u64 {
         let asked = call(filing());
-        let same_key = requests(&asked)
+        let highest = requests(&asked)
             .iter()
-            .find(|r| r["id"] == json!("same_key"))
+            .find(|r| r["id"] == json!("highest"))
             .unwrap();
-        let limit = same_key["query"]["limit"].as_u64().unwrap();
-        assert!(limit <= 8, "filing {n} reads {limit} rows of history");
-        assert_eq!(same_key["query"]["order"], json!({"created_at": "DESC"}));
-        let answer = answered(
+        assert_eq!(highest["query"]["limit"], json!(1), "filing {n}");
+        let checking = answered(
             filing(),
-            json!({"same_key": read(&store, same_key), "open": rows(json!([]))}),
+            json!({"highest": read(&store, highest), "open": rows(json!([]))}),
         );
+        let taken = &requests(&checking)[0];
+        assert_eq!(
+            taken["query"]["filter"],
+            json!({"notice_id": {"_eq": format!("nightly-build#{n}")}}),
+            "filing {n}"
+        );
+        let mut last = filing();
+        last["state"] = checking["data_calls"]["state"].clone();
+        let answer = answered(last, json!({"taken": rows(json!([]))}));
         assert_eq!(answer["filed"], json!("created"), "{answer}");
-        let id = answer["notice_id"].as_str().unwrap().to_owned();
-        assert_eq!(id, format!("nightly-build#{n}"));
-        // three filings a second: the newest rows tie on created_at
-        store.push((id, n / 3));
+        assert_eq!(answer["notice_id"], json!(format!("nightly-build#{n}")));
+        assert_eq!(answer["writes"][0]["fields"]["number"], json!(n));
+        // three filings a second, and after the hundredth the clock steps
+        // back a day: the later notices are stamped before the earlier ones
+        let second = if n <= 100 { 86_400 + n / 3 } else { n / 3 };
+        store.push((n, second));
     }
 }
