@@ -8,8 +8,9 @@
     "plugins/inbox/help/filing.md",
     "plugins/inbox/help/lifecycle.md",
     "plugins/inbox/help/reading.md",
-    "plugins/inbox_expiry.afb",
+    "plugins/inbox_actor.afb",
     "schemas/notice.graphql",
+    "schemas/notice_action.graphql",
     "skills/inbox/SKILL.md",
     "tests/content.json",
     "tests/install.json",
@@ -157,12 +158,16 @@
     },
     {
       "actor": {
-        "tick_ms": 60000
+        "tick_ms": 60000,
+        "watch_collections": [
+          "NoticeAction"
+        ]
       },
-      "artifact": "plugins/inbox_expiry.afb",
+      "artifact": "plugins/inbox_actor.afb",
       "data": {
         "collections": [
-          "Notice"
+          "Notice",
+          "NoticeAction"
         ],
         "ops": [
           "query",
@@ -170,7 +175,7 @@
         ],
         "stamped": {}
       },
-      "description": "Background actor of the inbox pack: once a minute it marks open notices whose expiry has passed as expired. It is not a tool.",
+      "description": "Background actor of the inbox pack: once a minute it marks open notices whose expiry has passed as expired, and it applies the acknowledge and dismiss actions people create on the Inbox page. It is not a tool.",
       "host_imports": [
         "host_call"
       ],
@@ -185,12 +190,13 @@
         "memory_mib": 64,
         "wall_clock_secs": 30
       },
-      "name": "inbox_expiry",
-      "source": "plugins/inbox_expiry"
+      "name": "inbox_actor",
+      "source": "plugins/inbox_actor"
     }
   ],
   "schemas": [
-    "schemas/notice.graphql"
+    "schemas/notice.graphql",
+    "schemas/notice_action.graphql"
   ],
   "tags": [
     "inbox",

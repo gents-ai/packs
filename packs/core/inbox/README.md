@@ -2,7 +2,8 @@
 
 An inbox of notices. An Agent files a notice when a person will want to know something later: a job
 finished, a run failed, a result needs a look. Filing again about the same subject updates the open notice
-instead of adding another, a page lists what is open, and a notice nobody clears expires on its own.
+instead of adding another, a page lists what is open and lets a person acknowledge or dismiss it, and a
+notice nobody clears expires on its own.
 
 The pack is optional: nothing in Gents needs it, and a node without it simply has no inbox. Questions are
 not its job. When an Agent needs a person to decide, approve or answer, it calls the core `ask` tool, which
@@ -12,9 +13,10 @@ anything that looks like a question and names `ask` instead.
 | Part | What it is |
 | --- | --- |
 | `Notice` (`schemas/notice.graphql`) | the pack's own collection, one document per notice |
+| `NoticeAction` (`schemas/notice_action.graphql`) | a person's request to acknowledge or dismiss one notice |
 | `inbox` plugin | the model tool: `file`, `list`, `get`, `update`, `dismiss`, `delete` and `help` |
-| `inbox_expiry` plugin | a background actor that marks open notices past their expiry as `expired` once a minute |
-| Inbox page (`ux/inbox/`) | lists notices, newest first, with the number open, and opens a notice's session |
+| `inbox_actor` plugin | a background actor that applies acknowledge and dismiss actions and marks open notices past their expiry as `expired` |
+| Inbox page (`ux/inbox/`) | the open and acknowledged notices by what they need, with search, acknowledge, dismiss and a link to each notice's session |
 | `gents::inbox` skill | when to file a notice, one notice per subject, and why decisions go to `ask` |
 
 ## Install
@@ -67,9 +69,13 @@ fields on every write: `agent_did` (the calling Agent), `session_id` and `reques
 request the call came from), so a notice always says who last filed or changed it and from where; the model
 cannot set them. An Agent may update, dismiss or delete only notices whose `agent_did` is its own.
 
-The `inbox_expiry` actor queries open notices whose `expires_at` has passed and sets their `status` to
-`expired` and `updated_at`; it writes nothing else. It runs as the node's own identity, imports only
-`host_call`, and wakes every 60 seconds.
+The `inbox_actor` actor does two things and writes nothing else. It queries open notices whose
+`expires_at` has passed and sets their `status` to `expired` and `updated_at`. And it reads each `pending`
+`NoticeAction`, moves the notice it names forward (acknowledge: `open` to `acknowledged`; dismiss: `open`
+or `acknowledged` to `dismissed`; anything else is left as it is), and marks the action `applied`, or
+`refused` with a `reason` when the action is unknown or the notice is not on the node. It runs as the
+node's own identity, imports only `host_call`, wakes every 60 seconds and as soon as a `NoticeAction`
+changes.
 
 ## Who can read notices
 
@@ -78,21 +84,33 @@ it and whomever it is about. Keep secrets and other people's private details out
 payloads. A notice is for the people of the node, not for one named person; a pack cannot address a
 notice to one person today.
 
+## Who can act on notices
+
+`NoticeAction` is bound to no policy either: anyone who can read the node can also acknowledge or dismiss
+any notice, not only the ones about them, and the actor applies it. Who asked is the action document's
+signer; the action carries no field naming them, because a page cannot have the host fill one in. An
+Agent's own `dismiss` verb is narrower: it changes only the notices that Agent filed.
+
 ## The Inbox page
 
-The page lists the node's notices, open first and newest first, shows how many are open in its heading,
-and opens the session a notice came from on the same node. It reads through its one surface,
-`inbox-page`, whose only tool is the `list_notices` query, so it can change nothing.
+The page follows the desktop's mailbox design: a greeting and a line of what is waiting ("1 went wrong ·
+2 worth a look"), tabs for All, Went wrong, Worth a look and Done with their counts, a search over titles,
+summaries and keys, and one row per notice with its title, summary, kind, filing Agent, age and a link to
+its session. It shows the open and acknowledged notices of the selected runtime and says when that
+runtime is connecting, unreachable or refusing the app.
 
-Acknowledging and dismissing from the page are not available yet. A page writes only through create and
-upsert entries, and an upsert updates only a document its own writer signed, while a notice is signed by
-the Agent that filed it. The desktop also draws no count on a pack page's navigation entry, so the
-number of open notices is shown on the page itself.
+Its surface, `inbox-page`, has three tools: the `list_notices` and `list_actions` queries and the
+`act_on_notice` create. Acknowledge and Dismiss create a `pending` `NoticeAction` on the runtime the
+notice was read from; the row shows the action as pending until the actor has moved the notice on. The
+page never writes a `Notice`: an upsert updates only a document its own writer signed, and a notice is
+signed by the Agent that filed it, so the change goes through the actor instead. The desktop draws no
+count on a pack page's navigation entry, so the counts are on the page itself.
 
 ## Lifecycle
 
 `open` when filed; `acknowledged` once a person has seen it; `dismissed` when a person or the filing Agent
-clears it; `expired` when nobody cleared it before `expires_at`. A filing whose key has no open notice
+clears it; `expired` when nobody cleared it before `expires_at`. A notice only moves forward: an action on
+a notice that has already moved past it changes nothing. A filing whose key has no open notice
 starts a new one, so the history of a subject stays readable with `{"verb": "list", "status": "all"}`.
 
 ## Validation

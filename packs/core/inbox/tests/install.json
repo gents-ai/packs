@@ -7,7 +7,7 @@
     ],
     "plugins": [
       "inbox",
-      "inbox_expiry"
+      "inbox_actor"
     ],
     "slots": []
   }
