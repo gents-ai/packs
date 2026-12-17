@@ -20,6 +20,10 @@
     {
       "name": "documentation names gents/decision, dry_run, background, drive, and macOS permissions",
       "expr": "tool as $t | readme as $r | ($t | contains(\"gents/decision\")) and ($t | contains(\"dry_run\")) and ($t | contains(\"background\")) and ($t | contains(\"allow_drive\")) and ($r | contains(\"Screen Recording\")) and ($r | contains(\"Accessibility\"))"
+    },
+    {
+      "name": "bring_to_front and restore_focus are opt-in booleans and Spaces handling is documented",
+      "expr": "schema.properties.bring_to_front.type == \"boolean\" and schema.properties.bring_to_front.default == false and schema.properties.restore_focus.type == \"boolean\" and schema.properties.restore_focus.default == false and (tool | contains(\"window_off_space\")) and (tool | contains(\"focus_lost\")) and (readme | contains(\"on_current_space\"))"
     }
   ]
 }

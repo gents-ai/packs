@@ -50,7 +50,7 @@ const HOST_FIELDS: [&str; 8] = [
     "state",
 ];
 
-const KNOWN_FIELDS: [&str; 23] = [
+const KNOWN_FIELDS: [&str; 25] = [
     "op",
     "topic",
     "mode",
@@ -74,6 +74,8 @@ const KNOWN_FIELDS: [&str; 23] = [
     "decision_model",
     "questions",
     "visual",
+    "bring_to_front",
+    "restore_focus",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +252,48 @@ fn opt_bool(obj: &Map<String, Value>, key: &str, default: bool) -> Result<bool, 
     }
 }
 
+/// `(bring_to_front, restore_focus)` forwarded to the worker. Space/focus
+/// handling: macOS can only capture windows on the current Space, so
+/// `bring_to_front` activates the target (switching Spaces) before
+/// observe/act/decide; drive mode activates automatically. `restore_focus`
+/// re-activates the previously frontmost app afterwards.
+fn focus_params(obj: &Map<String, Value>) -> Result<(bool, bool), String> {
+    Ok((
+        opt_bool(obj, "bring_to_front", false)?,
+        opt_bool(obj, "restore_focus", false)?,
+    ))
+}
+
+/// Structured worker refusal (e.g. `error_code: window_off_space`) so callers
+/// can branch on a precise reason instead of parsing an HTTP error string.
+/// Returns `None` for success bodies or errors without an `error_code`.
+fn worker_error_response(op: &str, results: &Value) -> Option<Value> {
+    let entry = results.get(WORKER_REQ_ID)?;
+    let status = entry.get("status").and_then(Value::as_u64)?;
+    if status < 400 {
+        return None;
+    }
+    let body: Value = serde_json::from_str(entry.get("body").and_then(Value::as_str)?).ok()?;
+    let code = body.get("error_code").and_then(Value::as_str)?;
+    let mut out = json!({
+        "ok": false,
+        "op": op,
+        "status": "worker_error",
+        "http_status": status,
+        "error_code": code,
+        "error": body.get("error").cloned().unwrap_or(Value::Null),
+    });
+    for key in ["hint", "windows", "focus", "capture_error"] {
+        if let Some(v) = body.get(key) {
+            out[key] = v.clone();
+        }
+    }
+    if code == "window_off_space" {
+        out["next_call"] = json!({"op": op, "bring_to_front": true, "restore_focus": true});
+    }
+    Some(out)
+}
+
 fn opt_str<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>, String> {
     match obj.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -367,7 +411,8 @@ fn help_response(topic: &str) -> Result<Value, String> {
         "modes" => json!({
             "dry_run": "Default mode. Parses, validates, and runs the full safety gate + decision risk check, and returns what would happen without injecting any OS event.",
             "background": "Acts inside the target app through macOS Accessibility (press/type/focus #N) and `open` while your cursor stays untouched. Refuses raw pointer/keyboard events.",
-            "drive": "Injects real Quartz mouse and keyboard events. Refused unless `allow_drive: true` is explicitly passed."
+            "drive": "Injects real Quartz mouse and keyboard events. Refused unless `allow_drive: true` is explicitly passed. Automatically brings the target (target_app/target_pid, else the app frontmost at batch start) to the front and pins input to it: before every input event the worker checks the frontmost app (re-activating once per batch, else aborting with error_code=focus_lost) and refuses pointer events whose point lands on another app's window (pointer_target_mismatch). After `open \"App\"` the pin moves to that app.",
+            "spaces": "Windows on other macOS Spaces are listed with on_current_space=false/state=off_space and can be read through Accessibility, but their pixels cannot be captured (error_code=window_off_space). Pass `bring_to_front: true` (observe/act/decide) to activate the target and switch to its Space, and `restore_focus: true` to re-activate the previously frontmost app afterwards. Background `open` stays behind (`open -g`) unless bring_to_front=true."
         }),
         "safety" => json!({
             "layers": [
@@ -535,6 +580,7 @@ fn run_act_or_instant(
 ) -> Result<Value, String> {
     let mode = Mode::parse(obj.get("mode"))?;
     let allow_drive = opt_bool(obj, "allow_drive", false)?;
+    let (bring_to_front, restore_focus) = focus_params(obj)?;
     let confirmed_flag = opt_bool(obj, "confirmed", false)?;
     let supplied_confirm_digest = opt_str(obj, "confirm_digest")?
         .map(str::trim)
@@ -1018,6 +1064,8 @@ fn run_act_or_instant(
                 "expected_window_id": effective_window_id,
                 "target_app": target_app,
                 "target_pid": target_pid.map(i64::from).or(observed_pid),
+                "bring_to_front": bring_to_front,
+                "restore_focus": restore_focus,
                 "commands": commands_json
             });
             Ok(worker_http_request_with_state(
@@ -1157,6 +1205,9 @@ fn run_decide(input: &Value, obj: &Map<String, Value>, conn: &WorkerConn) -> Res
         let worker_results = input
             .get("http_results")
             .ok_or_else(|| "missing worker http_results after decide observe".to_owned())?;
+        if let Some(refusal) = worker_error_response("decide", worker_results) {
+            return Ok(refusal);
+        }
         let obs = decode_worker_result(worker_results)?;
         let summary = compact_decision_context(&obs, questions.len());
         if use_vision_slot {
@@ -1230,6 +1281,7 @@ fn run_decide(input: &Value, obj: &Map<String, Value>, conn: &WorkerConn) -> Res
     if input.get("http_calls") != Some(&Value::Bool(true)) {
         return Err("host offers no HTTP calls to reach the darwin worker".to_owned());
     }
+    let (bring_to_front, restore_focus) = focus_params(obj)?;
     let body = json!({
         "target_app": opt_str(obj, "target_app")?,
         "target_pid": opt_pid(obj, "target_pid")?,
@@ -1237,7 +1289,9 @@ fn run_decide(input: &Value, obj: &Map<String, Value>, conn: &WorkerConn) -> Res
         "private_mode": opt_bool(obj, "private_mode", false)?,
         "max_width": opt_u32_range(obj, "max_width", 1280, 320, 2560)?,
         "include_image": visual,
-        "include_ocr": opt_bool(obj, "include_ocr", false)?
+        "include_ocr": opt_bool(obj, "include_ocr", false)?,
+        "bring_to_front": bring_to_front,
+        "restore_focus": restore_focus
     });
     Ok(worker_http_request_with_state(
         conn,
@@ -1338,6 +1392,9 @@ fn run(input: &Value) -> Result<Value, String> {
         }
         "observe" => {
             if let Some(res) = input.get("http_results") {
+                if let Some(refusal) = worker_error_response("observe", res) {
+                    return Ok(refusal);
+                }
                 let mut body = decode_worker_result(res)?;
                 if let Some(map) = body.as_object_mut() {
                     map.insert("ok".into(), json!(true));
@@ -1348,6 +1405,7 @@ fn run(input: &Value) -> Result<Value, String> {
             if !http_offered {
                 return Err("host offers no HTTP calls to reach the darwin worker".to_owned());
             }
+            let (bring_to_front, restore_focus) = focus_params(obj)?;
             let body = json!({
                 "target_app": opt_str(obj, "target_app")?,
                 "target_pid": opt_pid(obj, "target_pid")?,
@@ -1355,7 +1413,9 @@ fn run(input: &Value) -> Result<Value, String> {
                 "private_mode": opt_bool(obj, "private_mode", false)?,
                 "max_width": opt_u32_range(obj, "max_width", 1280, 320, 2560)?,
                 "include_image": opt_bool(obj, "include_image", true)?,
-                "include_ocr": opt_bool(obj, "include_ocr", false)?
+                "include_ocr": opt_bool(obj, "include_ocr", false)?,
+                "bring_to_front": bring_to_front,
+                "restore_focus": restore_focus
             });
             Ok(worker_http_request(worker, "/observe", body))
         }
@@ -1404,3 +1464,6 @@ mod conformance;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "spaces_tests.rs"]
+mod spaces_tests;

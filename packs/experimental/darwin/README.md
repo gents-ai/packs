@@ -69,6 +69,52 @@ See `plugins/darwin/TOOL.md` for all parameters and command lines.
   (never overrideable by `confirmed: true`), and unconfirmed risky, malformed,
   or decision-unavailable actions return `status: "needs_confirmation"`.
 
+## Spaces, focus, and drive-mode input (design note)
+
+**Problem.** Windows on another macOS Space were invisible (`windows: []`) and
+private observes failed with a misleading "Screen Recording not granted"
+error. ScreenCaptureKit cannot capture off-Space windows at all (SCStreamError
+-3811), background `open -g` never switches Spaces, and drive-mode `CGEvent`s go
+to whatever app is frontmost, so keystrokes could land in the user's terminal.
+
+**Design.** Only public APIs (`CGWindowListCopyWindowInfo`, `NSRunningApplication`,
+LaunchServices `open`, AX); no private CGS/SkyLight Space calls.
+
+- *Window listing* uses `.optionAll` and reports `on_current_space` / `state`
+  per window. Off-screen entries are kept only if titled or matched to a
+  minimized AX window, so per-Space menu-bar strips and ordered-out helper
+  panels stay hidden. Public APIs cannot tell an off-Space window from an
+  ordered-out one, so both report `off_space`.
+- *Capture errors* are classified (`window_off_space`, `window_minimized`,
+  `app_hidden`, `no_windows`, `window_not_found`, `screen_recording_denied`,
+  `capture_failed`) and surfaced by the plugin as structured `worker_error`s.
+- *`bring_to_front`* records the frontmost app, calls
+  `NSRunningApplication.activate()`, and falls back to `open -b <bundle>` if
+  cooperative activation refuses within 400 ms. The fallback sends a reopen
+  event, which can create a window. It then polls until the target is frontmost
+  and its window frames are unchanged across two polls, because mid-slide
+  windows report shifted frames and an unfinished Space switch can re-activate
+  the destination Space's app. The poll is bounded to 1.5 s, with no fixed
+  sleeps. `restore_focus` re-activates the previous app and re-checks that it
+  stuck. It is opt-in because switching Spaces is visible to the user.
+- *Drive focus guard*: drive mode always activates the target and pins input
+  to it. Each input event (`move`, `click`, `drag`, `scroll`, `type`, `press`,
+  `hold`, `hold_mouse`) first verifies the frontmost PID. It re-activates once
+  per batch; on the next loss it aborts with `focus_lost`. Pointer events also
+  check the topmost normal window at the point (`pointer_target_mismatch`).
+  `release`/`release_mouse` are exempt so held input can always be released.
+  A `target_pid` that is no longer running never falls back to another app.
+- *Safety gate*: `bring_to_front`/`restore_focus` only change focus, never
+  what an action does, so they are not part of the `confirm_digest`.
+
+**Known limits / follow-ups.** The guard runs per command, not per typed
+character, so a focus flip in the middle of one long `type` line is not
+caught. The visual risk frame captured during `/inspect_elements` does not
+activate the target (dry_run must stay side-effect free), so for off-Space
+targets the decision model falls back to text-only context
+(`image_error_code`). Activation can't pick one specific window on a Space
+other than the one macOS switches to.
+
 ## Validation
 
 ```sh
@@ -86,6 +132,8 @@ Smoke-testing the Swift worker offline in `--fake` mode (macOS):
 
 ## Operational history
 
+- Unreleased: cross-Space window listing, precise capture `error_code`s,
+  `bring_to_front` / `restore_focus`, and the drive-mode focus guard.
 - `0.1.0`: Initial release with Rust WASM policy/grammar plugin, Lean 4
   conformance proofs (`Packs.Darwin`), `gents/decision` dependency, optional
   `vision` slot, and pure-Swift macOS `PluginService` worker.

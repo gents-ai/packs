@@ -153,6 +153,8 @@ final class DesktopEngine: @unchecked Sendable {
     private var latestFrame: CachedFrame?
     private var stopRequested: Bool = false
     private var fakeSearchValue: String = ""
+    /// Last ScreenCaptureKit failure (for precise capture error reporting).
+    private let lastCaptureError = LockedBox<String?>(nil)
 
     init(fake: Bool) {
         self.fake = fake
@@ -266,8 +268,12 @@ final class DesktopEngine: @unchecked Sendable {
     private func resolveTargetApp(targetApp: String?, targetPid: pid_t?) -> (pid: pid_t, name: String, bundleId: String)? {
         var resolved: (pid_t, String, String)?
         DispatchQueue.main.sync {
-            if let pid = targetPid, let app = NSRunningApplication(processIdentifier: pid) {
-                resolved = (pid, app.localizedName ?? app.bundleIdentifier ?? "pid:\(pid)", app.bundleIdentifier ?? "")
+            if let pid = targetPid {
+                // An explicit PID that is no longer running must never fall
+                // back to another app (e.g. the frontmost one).
+                if let app = NSRunningApplication(processIdentifier: pid) {
+                    resolved = (pid, app.localizedName ?? app.bundleIdentifier ?? "pid:\(pid)", app.bundleIdentifier ?? "")
+                }
                 return
             }
             if let query = targetApp?.trimmingCharacters(in: .whitespacesAndNewlines), !query.isEmpty {
@@ -304,6 +310,8 @@ final class DesktopEngine: @unchecked Sendable {
         let maxWidth = max(320, min(2560, (params["max_width"] as? Int) ?? 1280))
         let includeImage = (params["include_image"] as? Bool) ?? true
         let includeOcr = (params["include_ocr"] as? Bool) ?? false
+        let wantFront = (params["bring_to_front"] as? Bool) ?? false
+        let restoreFocus = (params["restore_focus"] as? Bool) ?? false
 
         lock.lock()
         frameSeq += 1
@@ -363,7 +371,11 @@ final class DesktopEngine: @unchecked Sendable {
             if includeOcr {
                 out["ocr_text"] = currentFakeSearch.isEmpty ? "FixtureApp Ready" : "Results for \(currentFakeSearch)"
             }
-            out["windows"] = [["window_id": 1001, "title": appName, "frame": ["x": 0, "y": 0, "w": 640, "h": 400]]]
+            out["windows"] = [["window_id": 1001, "title": appName, "frame": ["x": 0, "y": 0, "w": 640, "h": 400], "on_current_space": true, "state": "on_screen"]]
+            out["target_on_current_space"] = true
+            if wantFront {
+                out["focus"] = ["requested": true, "fake": true, "method": "already_frontmost", "activated": true, "window_on_screen": true, "restored": false]
+            }
             return (200, out)
         }
 
@@ -376,12 +388,30 @@ final class DesktopEngine: @unchecked Sendable {
             return (403, ["error": "refused: credential manager \(appName) is protected from desktop observation and automation"])
         }
 
+        // Optional Space switch: activate the target before listing/capturing,
+        // and re-activate the previously frontmost app on every exit path.
+        var focusReport: [String: Any]? = nil
+        if wantFront {
+            focusReport = bringToFront(pid: pid, name: appName, bundleId: target.bundleId, windowId: windowIdParam)
+        }
+        func withFocus(_ status: Int, _ body: [String: Any]) -> (Int, [String: Any]) {
+            guard var report = focusReport else { return (status, body) }
+            if restoreFocus { report["restored"] = restorePreviousFocus(report) }
+            var b = body
+            b["focus"] = report
+            return (status, b)
+        }
+
         let windows = listWindows(pid: pid)
         var targetWinTitle: String?
         var targetWinFrame: [String: Int]?
         if let wantWin = windowIdParam {
             guard let matched = windows.first(where: { ($0["window_id"] as? Int) == Int(wantWin) }) else {
-                return (404, ["error": "window_id \(wantWin) was not found among visible windows for \(appName)"])
+                return withFocus(404, [
+                    "error_code": "window_not_found",
+                    "error": "window_id \(wantWin) was not found among \(appName)'s windows on any Space",
+                    "windows": windows,
+                ])
             }
             targetWinTitle = matched["title"] as? String
             targetWinFrame = matched["frame"] as? [String: Int]
@@ -415,6 +445,7 @@ final class DesktopEngine: @unchecked Sendable {
             "target_pid": Int(pid),
             "accessibility_trusted": AXIsProcessTrusted(),
             "windows": windows,
+            "target_on_current_space": windows.contains { ($0["on_current_space"] as? Bool) == true },
             "elements": elements.map(serializeElement),
         ]
         if let w = windowIdParam {
@@ -424,7 +455,14 @@ final class DesktopEngine: @unchecked Sendable {
         if includeImage || includeOcr {
             let capturePid: pid_t? = (privateMode || windowIdParam != nil) ? pid : nil
             let captureWidth = includeOcr ? max(maxWidth, 1600) : maxWidth
-            if let cgImage = captureImage(privatePid: capturePid, windowId: windowIdParam, maxWidth: captureWidth) {
+            lastCaptureError.set(nil)
+            var captured = captureImage(privatePid: capturePid, windowId: windowIdParam, maxWidth: captureWidth)
+            if captured == nil, wantFront, capturePid != nil, hasOnScreenWindow(pid: pid, windowId: windowIdParam) {
+                // ScreenCaptureKit's shareable content can lag a Space switch.
+                sleepMs(250)
+                captured = captureImage(privatePid: capturePid, windowId: windowIdParam, maxWidth: captureWidth)
+            }
+            if let cgImage = captured {
                 if includeOcr {
                     out["ocr_text"] = recognizeText(cgImage)
                 }
@@ -443,12 +481,20 @@ final class DesktopEngine: @unchecked Sendable {
                     }
                 }
             } else if privateMode || windowIdParam != nil {
-                return (409, ["error": "window capture failed closed: no matching visible window for \(appName) or Screen Recording not granted"])
+                return withFocus(409, classifyCaptureFailure(
+                    pid: pid, appName: appName, windowId: windowIdParam,
+                    windows: listWindows(pid: pid), attemptedBringToFront: wantFront
+                ))
             } else {
-                out["image_error"] = "Screen Recording permission required to capture frames"
+                let why = classifyCaptureFailure(pid: pid, appName: appName, windowId: nil, windows: windows, attemptedBringToFront: wantFront)
+                let code = CGPreflightScreenCaptureAccess() ? "capture_failed" : "screen_recording_denied"
+                out["image_error_code"] = code
+                out["image_error"] = code == "screen_recording_denied"
+                    ? "Screen Recording permission required to capture frames"
+                    : ((why["capture_error"] as? String).map { "display capture failed: \($0)" } ?? "display capture failed")
             }
         }
-        return (200, out)
+        return withFocus(200, out)
     }
 
     // MARK: Authoritative Element Inspection & Visual Safety Frame (called by plugin before safety gate)
@@ -534,6 +580,7 @@ final class DesktopEngine: @unchecked Sendable {
                 out["image_mime"] = "image/jpeg"
             } else {
                 let capturePid: pid_t? = (privateMode || windowIdParam != nil) ? respPid : nil
+                lastCaptureError.set(nil)
                 if let captured = captureImageWithOrigin(privatePid: capturePid, windowId: windowIdParam, maxWidth: maxWidth) {
                     let annotated = annotateSafetyTargets(
                         captured.image,
@@ -549,6 +596,11 @@ final class DesktopEngine: @unchecked Sendable {
                     }
                 } else {
                     out["image_error"] = "Screen Recording permission required or target window unavailable"
+                    if let p = capturePid {
+                        let why = classifyCaptureFailure(pid: p, appName: respApp, windowId: windowIdParam, windows: listWindows(pid: p), attemptedBringToFront: false)
+                        out["image_error"] = why["error"]
+                        out["image_error_code"] = why["error_code"]
+                    }
                 }
             }
         }
@@ -683,36 +735,433 @@ final class DesktopEngine: @unchecked Sendable {
         return (halfW, halfH, data.base64EncodedString())
     }
 
-    private func listWindows(pid: pid_t) -> [[String: Any]] {
-        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+    // MARK: Spaces, window state & focus (darwin-spaces)
+    //
+    // macOS only lets ScreenCaptureKit capture pixels of windows on the
+    // *current* Space (off-Space windows fail with SCStreamError -3811), while
+    // Accessibility reads work across Spaces. These helpers therefore:
+    //   * list windows across all Spaces with an `on_current_space` flag and a
+    //     `state` (`on_screen`, `minimized`, `app_hidden`, `off_space`),
+    //   * classify capture failures precisely instead of blaming Screen Recording,
+    //   * optionally bring the target app to the current Space (public
+    //     `NSRunningApplication.activate`, falling back to LaunchServices
+    //     `open`), polling until a target window is on screen, then restore the
+    //     previously frontmost app,
+    //   * guard drive-mode input so events are never posted to a different app.
+    // No private CGS/SkyLight Space APIs are used.
+
+    /// Bounded wait for a target window to reach the current Space after activation.
+    private let focusTimeoutMs = 1500
+
+    private func cgWindowFrame(_ entry: [String: Any]) -> [String: Int]? {
+        guard let bounds = entry[kCGWindowBounds as String] as? [String: Any] else { return nil }
+        return [
+            "x": Int((bounds["X"] as? Double) ?? 0),
+            "y": Int((bounds["Y"] as? Double) ?? 0),
+            "w": Int((bounds["Width"] as? Double) ?? 0),
+            "h": Int((bounds["Height"] as? Double) ?? 0),
+        ]
+    }
+
+    /// Titles/frames of this app's AX windows that are minimized (Dock).
+    private func axMinimizedWindows(pid: pid_t) -> [(title: String, frame: [String: Int]?)] {
+        guard AXIsProcessTrusted() else { return [] }
+        let appEl = AXUIElementCreateApplication(pid)
+        var windowsRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+              let wins = windowsRef as? [AXUIElement] else {
             return []
         }
-        var out: [[String: Any]] = []
+        var out: [(String, [String: Int]?)] = []
+        for w in wins.prefix(64) {
+            var minRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(w, kAXMinimizedAttribute as CFString, &minRef) == .success,
+               let minimized = minRef as? Bool, minimized {
+                out.append((axString(w, kAXTitleAttribute), axFrame(w)))
+            }
+        }
+        return out
+    }
+
+    private func framesClose(_ a: [String: Int]?, _ b: [String: Int]?) -> Bool {
+        guard let a, let b else { return false }
+        for k in ["x", "y", "w", "h"] {
+            guard let av = a[k], let bv = b[k], abs(av - bv) <= 4 else { return false }
+        }
+        return true
+    }
+
+    /// Lists the app's normal (layer 0) windows across ALL Spaces. On-screen
+    /// windows come first (front-to-back) with the historical size filter;
+    /// off-screen windows are included only when they look like real windows
+    /// (titled, or matched to a minimized AX window) so per-Space menu-bar
+    /// strips and ordered-out helper panels are skipped.
+    private func listWindows(pid: pid_t) -> [[String: Any]] {
+        guard let info = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        var appHidden = false
+        DispatchQueue.main.sync {
+            appHidden = NSRunningApplication(processIdentifier: pid)?.isHidden ?? false
+        }
+        var onScreen: [[String: Any]] = []
+        var offScreen: [[String: Any]] = []
+        var minimizedCache: [(title: String, frame: [String: Int]?)]?
         for entry in info {
             guard let ownerPid = entry[kCGWindowOwnerPID as String] as? Int32,
                   ownerPid == pid,
                   let layer = entry[kCGWindowLayer as String] as? Int,
                   layer == 0,
-                  let winId = entry[kCGWindowNumber as String] as? Int else {
+                  let winId = entry[kCGWindowNumber as String] as? Int,
+                  let frame = cgWindowFrame(entry),
+                  let w = frame["w"], let h = frame["h"], w > 1, h > 1 else {
                 continue
             }
             let title = (entry[kCGWindowName as String] as? String) ?? ""
-            var frame: [String: Int] = ["x": 0, "y": 0, "w": 0, "h": 0]
-            if let bounds = entry[kCGWindowBounds as String] as? [String: Any] {
-                let w = Int((bounds["Width"] as? Double) ?? 0)
-                let h = Int((bounds["Height"] as? Double) ?? 0)
-                if w <= 1 || h <= 1 { continue }
-                frame = [
-                    "x": Int((bounds["X"] as? Double) ?? 0),
-                    "y": Int((bounds["Y"] as? Double) ?? 0),
-                    "w": w,
-                    "h": h,
-                ]
+            let isOn = (entry[kCGWindowIsOnscreen as String] as? Bool) ?? false
+            let alpha = (entry[kCGWindowAlpha as String] as? Double) ?? 1.0
+            if alpha <= 0 { continue }  // fully transparent strips are never real targets
+            if isOn {
+                onScreen.append([
+                    "window_id": winId, "title": title, "frame": frame,
+                    "on_current_space": true, "state": "on_screen",
+                ])
+                continue
             }
-            out.append(["window_id": winId, "title": title, "frame": frame])
-            if out.count >= 24 { break }
+            if w < 50 || h < 50 { continue }
+            if minimizedCache == nil { minimizedCache = axMinimizedWindows(pid: pid) }
+            let minimized = minimizedCache!.contains { m in
+                (!title.isEmpty && m.title == title) || framesClose(m.frame, frame)
+            }
+            if title.isEmpty && !minimized { continue }
+            let state = minimized ? "minimized" : (appHidden ? "app_hidden" : "off_space")
+            offScreen.append([
+                "window_id": winId, "title": title, "frame": frame,
+                "on_current_space": false, "state": state,
+            ])
+        }
+        return Array((onScreen + offScreen).prefix(24))
+    }
+
+    /// True when the app owns a visible normal window on the current Space
+    /// (optionally a specific `window_id`).
+    private func hasOnScreenWindow(pid: pid_t, windowId: UInt32?) -> Bool {
+        return !onScreenWindowEntries(pid: pid, windowId: windowId).isEmpty
+    }
+
+    /// Window ids + frames of the app's visible windows; changes while a
+    /// Space-switch slide animation is still moving them.
+    private func onScreenSignature(pid: pid_t, windowId: UInt32?) -> String {
+        return onScreenWindowEntries(pid: pid, windowId: windowId).map { e -> String in
+            let f = cgWindowFrame(e) ?? [:]
+            return "\(e[kCGWindowNumber as String] ?? 0):\(f["x"] ?? 0),\(f["y"] ?? 0),\(f["w"] ?? 0),\(f["h"] ?? 0)"
+        }.sorted().joined(separator: ";")
+    }
+
+    private func onScreenWindowEntries(pid: pid_t, windowId: UInt32?) -> [[String: Any]] {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        return info.filter { entry in
+            guard (entry[kCGWindowOwnerPID as String] as? Int32) == pid,
+                  (entry[kCGWindowLayer as String] as? Int) == 0,
+                  ((entry[kCGWindowAlpha as String] as? Double) ?? 1.0) > 0,
+                  let f = cgWindowFrame(entry), (f["w"] ?? 0) >= 50, (f["h"] ?? 0) >= 50 else {
+                return false
+            }
+            if let want = windowId {
+                return (entry[kCGWindowNumber as String] as? Int) == Int(want)
+            }
+            return true
+        }
+    }
+
+    private func frontmostInfo() -> (pid: pid_t, name: String, bundleId: String)? {
+        var out: (pid_t, String, String)?
+        DispatchQueue.main.sync {
+            if let app = NSWorkspace.shared.frontmostApplication {
+                out = (app.processIdentifier, app.localizedName ?? app.bundleIdentifier ?? "pid:\(app.processIdentifier)", app.bundleIdentifier ?? "")
+            }
         }
         return out
+    }
+
+    private func sleepMs(_ ms: Int) {
+        Thread.sleep(forTimeInterval: Double(ms) / 1000.0)
+    }
+
+
+    /// Runs `/usr/bin/open` (bounded 3s) to activate a running app through
+    /// LaunchServices when `NSRunningApplication.activate` is refused by
+    /// macOS cooperative activation. Note: this sends a reopen event, which
+    /// may create a new window for apps that currently have none.
+    private func launchServicesActivate(bundleId: String, name: String) -> Bool {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        if !bundleId.isEmpty {
+            proc.arguments = ["-b", bundleId]
+        } else if !name.isEmpty, !name.hasPrefix("-"), !name.contains("/") {
+            proc.arguments = ["-a", name]
+        } else {
+            return false
+        }
+        do {
+            try proc.run()
+        } catch {
+            return false
+        }
+        let deadline = Date().addingTimeInterval(3.0)
+        while proc.isRunning && Date() < deadline { sleepMs(25) }
+        if proc.isRunning { proc.terminate(); return false }
+        return proc.terminationStatus == 0
+    }
+
+    /// Activates `pid` (switching Spaces if macOS's "switch to a Space with
+    /// open windows" preference is on) and polls until it is frontmost and,
+    /// when it has real windows, one of them (or `windowId`) is on screen.
+    /// Returns a `focus` report; never throws.
+    private func bringToFront(pid: pid_t, name: String, bundleId: String, windowId: UInt32?, timeoutMs: Int? = nil) -> [String: Any] {
+        let budget = timeoutMs ?? focusTimeoutMs
+        let start = Date()
+        let prev = frontmostInfo()
+        var report: [String: Any] = [
+            "requested": true,
+            "target_pid": Int(pid),
+            "target_app": name,
+            "previous_app": prev?.name ?? NSNull(),
+            "previous_pid": prev.map { Int($0.pid) } ?? NSNull(),
+        ]
+        // Only wait for a window when the app actually has one somewhere.
+        let expectWindow = windowId != nil || !listWindows(pid: pid).isEmpty
+        // Ready = frontmost + (window on screen) + window frames unchanged since
+        // the previous poll, i.e. any Space-switch slide animation has finished
+        // (mid-animation windows report shifted frames, and the Space switch
+        // completing can re-activate the destination Space's app).
+        var lastSig: String? = nil
+        var settled = false
+        func ready() -> Bool {
+            guard frontmostInfo()?.pid == pid else { lastSig = nil; return false }
+            guard expectWindow else { settled = true; return true }
+            let sig = onScreenSignature(pid: pid, windowId: windowId)
+            defer { lastSig = sig }
+            guard !sig.isEmpty, sig == lastSig else { return false }
+            settled = true
+            return true
+        }
+        func finish(_ method: String) -> [String: Any] {
+            let isFront = frontmostInfo()?.pid == pid
+            report["method"] = method
+            report["activated"] = isFront
+            report["settled"] = settled
+            report["window_on_screen"] = hasOnScreenWindow(pid: pid, windowId: windowId)
+            report["waited_ms"] = Int(Date().timeIntervalSince(start) * 1000)
+            return report
+        }
+        // Two samples are needed to prove the frames are stable.
+        if ready() { return finish("already_frontmost") }
+        sleepMs(60)
+        if ready() { return finish("already_frontmost") }
+
+        var activated = false
+        DispatchQueue.main.sync {
+            guard let app = NSRunningApplication(processIdentifier: pid) else { return }
+            if app.isHidden { app.unhide() }
+            if #available(macOS 14.0, *) {
+                activated = app.activate()
+            } else {
+                activated = app.activate(options: [.activateIgnoringOtherApps])
+            }
+        }
+        var method = "activate"
+        // Give the cooperative activation path a short window, then fall back.
+        let firstDeadline = Date().addingTimeInterval(Double(min(budget, 400)) / 1000.0)
+        while Date() < firstDeadline {
+            if frontmostInfo()?.pid == pid { break }
+            if isStopRequested() { return finish("stopped") }
+            sleepMs(25)
+        }
+        if frontmostInfo()?.pid != pid {
+            method = activated ? "activate+open" : "open"
+            _ = launchServicesActivate(bundleId: bundleId, name: name)
+        }
+        let deadline = start.addingTimeInterval(Double(budget) / 1000.0)
+        while Date() < deadline {
+            if ready() { break }
+            if isStopRequested() { return finish("stopped") }
+            sleepMs(40)
+        }
+        return finish(method)
+    }
+
+    /// Re-activates the app that was frontmost before `bringToFront`.
+    private func restorePreviousFocus(_ report: [String: Any]?) -> Bool {
+        guard let report,
+              let prevPid = (report["previous_pid"] as? Int).map({ pid_t($0) }),
+              let targetPid = report["target_pid"] as? Int,
+              Int(prevPid) != targetPid else {
+            return false
+        }
+        if frontmostInfo()?.pid == prevPid { return true }
+        var bundleId = ""
+        var name = ""
+        var alive = false
+        DispatchQueue.main.sync {
+            if let app = NSRunningApplication(processIdentifier: prevPid) {
+                alive = true
+                bundleId = app.bundleIdentifier ?? ""
+                name = app.localizedName ?? ""
+            }
+        }
+        guard alive else { return false }
+        // Verify the restore sticks: a just-finished Space switch can hand
+        // activation back to the target, so re-check and retry once.
+        for _ in 0..<2 {
+            _ = bringToFront(pid: prevPid, name: name, bundleId: bundleId, windowId: nil, timeoutMs: focusTimeoutMs)
+            sleepMs(150)
+            if frontmostInfo()?.pid == prevPid { return true }
+        }
+        return false
+    }
+
+    /// Precise, actionable reason for a failed window/app capture.
+    private func classifyCaptureFailure(
+        pid: pid_t,
+        appName: String,
+        windowId: UInt32?,
+        windows: [[String: Any]],
+        attemptedBringToFront: Bool
+    ) -> [String: Any] {
+        let scError = lastCaptureError.get()
+        func result(_ code: String, _ msg: String, _ hint: String) -> [String: Any] {
+            var out: [String: Any] = ["error_code": code, "error": msg, "hint": hint, "windows": windows]
+            if let scError { out["capture_error"] = scError }
+            return out
+        }
+        if !CGPreflightScreenCaptureAccess() {
+            return result(
+                "screen_recording_denied",
+                "window capture failed closed: Screen Recording is not granted to the darwin worker",
+                "Grant Screen & System Audio Recording in System Settings > Privacy & Security, then restart the runtime."
+            )
+        }
+        let offSpaceHint = attemptedBringToFront
+            ? "bring_to_front was attempted but no \(appName) window reached the current Space within \(focusTimeoutMs) ms; check System Settings > Desktop & Dock > \"When switching to an application, switch to a Space with open windows\", or the window may be ordered out."
+            : "macOS can only capture windows on the current Space. Re-call with bring_to_front: true (optionally restore_focus: true), or use AX-only reads (include_image: false), which work across Spaces."
+        let states: [String]
+        if let wantWin = windowId {
+            guard let entry = windows.first(where: { ($0["window_id"] as? Int) == Int(wantWin) }) else {
+                return result("window_not_found", "window capture failed closed: window_id \(wantWin) does not belong to \(appName)", "Call op=observe without window_id to list the app's windows.")
+            }
+            states = [(entry["state"] as? String) ?? "on_screen"]
+        } else {
+            states = windows.compactMap { $0["state"] as? String }
+        }
+        if states.isEmpty {
+            return result("no_windows", "window capture failed closed: \(appName) has no open windows", "Open a window first (e.g. `open \"\(appName)\"` with bring_to_front: true).")
+        }
+        if states.contains("on_screen") {
+            return result("capture_failed", "window capture failed closed: ScreenCaptureKit could not capture the on-screen \(appName) window", "Retry op=observe; see capture_error for the ScreenCaptureKit error.")
+        }
+        if states.contains("off_space") {
+            return result("window_off_space", "window capture failed closed: \(appName) window is not on the current Space", offSpaceHint)
+        }
+        if states.contains("app_hidden") {
+            return result("app_hidden", "window capture failed closed: \(appName) is hidden (cmd+h)", "Re-call with bring_to_front: true to unhide and activate it.")
+        }
+        return result("window_minimized", "window capture failed closed: \(appName) window is minimized to the Dock", "Un-minimize the window (it cannot be captured while minimized); AX reads still work.")
+    }
+
+    /// Drive-mode focus pin: input events are only posted while `pid` is frontmost.
+    struct FocusPin {
+        var pid: pid_t
+        var name: String
+        var bundleId: String
+        var refocusBudget: Int = 1
+    }
+
+    private static let driveInputVerbs: Set<String> = ["move", "click", "drag", "scroll", "type", "press", "hold", "hold_mouse"]
+
+    /// Topmost normal window owner at a global point, unless a higher-layer
+    /// window of `allowPid` (menu, popover) covers it. nil = no window there.
+    private func windowOwnerAt(x: Int, y: Int, allowPid: pid_t) -> (pid: pid_t, name: String)? {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        for entry in info {  // front-to-back
+            guard let f = cgWindowFrame(entry), let fx = f["x"], let fy = f["y"], let fw = f["w"], let fh = f["h"],
+                  x >= fx, x < fx + fw, y >= fy, y < fy + fh,
+                  ((entry[kCGWindowAlpha as String] as? Double) ?? 1.0) > 0,
+                  let owner = entry[kCGWindowOwnerPID as String] as? Int32 else {
+                continue
+            }
+            let layer = (entry[kCGWindowLayer as String] as? Int) ?? 0
+            if layer != 0 {
+                if owner == allowPid { return (owner, "") }
+                continue
+            }
+            return (owner, (entry[kCGWindowOwnerName as String] as? String) ?? "pid:\(owner)")
+        }
+        return nil
+    }
+
+    /// Verifies the pinned app is frontmost (re-activating once per batch) and,
+    /// for pointer events, that the point lands on one of its windows. Returns
+    /// a failed result entry, or nil when it is safe to post the event.
+    private func driveFocusGuard(_ pin: inout FocusPin, verb: String, args: [String: Any]) -> [String: Any]? {
+        if pin.pid <= 0 {
+            return [
+                "verb": verb, "ok": false, "error_code": "focus_lost",
+                "error": pin.name.hasPrefix("pid:")
+                    ? "refusing to send \(verb) input: target \(pin.name) is not running"
+                    : "refusing to send \(verb) input: target \(pin.name) is not running (add an `open \"\(pin.name)\"` line first)",
+                "target_app": pin.name,
+            ]
+        }
+        if frontmostInfo()?.pid != pin.pid {
+            if pin.refocusBudget > 0 {
+                pin.refocusBudget -= 1
+                _ = bringToFront(pid: pin.pid, name: pin.name, bundleId: pin.bundleId, windowId: nil, timeoutMs: 1000)
+            }
+            if let front = frontmostInfo(), front.pid != pin.pid {
+                return [
+                    "verb": verb, "ok": false, "error_code": "focus_lost",
+                    "error": "refusing to send \(verb) input: frontmost app is \(front.name) (pid \(front.pid)), not the target \(pin.name) (pid \(pin.pid))",
+                    "frontmost_app": front.name, "frontmost_pid": Int(front.pid),
+                    "target_app": pin.name, "target_pid": Int(pin.pid),
+                ]
+            }
+        }
+        if verb == "click" || verb == "scroll" || verb == "drag" {
+            let px = (args["x"] as? Int) ?? (args["x1"] as? Int)
+            let py = (args["y"] as? Int) ?? (args["y1"] as? Int)
+            if let px, let py, let owner = windowOwnerAt(x: px, y: py, allowPid: pin.pid), owner.pid != pin.pid {
+                return [
+                    "verb": verb, "ok": false, "error_code": "pointer_target_mismatch",
+                    "error": "refusing to \(verb) at (\(px), \(py)): the topmost window there belongs to \(owner.name) (pid \(owner.pid)), not the target \(pin.name)",
+                    "hit_app": owner.name, "hit_pid": Int(owner.pid),
+                    "target_app": pin.name, "target_pid": Int(pin.pid),
+                ]
+            }
+        }
+        return nil
+    }
+
+    /// After a drive-mode `open`, pin input to whatever the open brought forward.
+    private func repinAfterOpen(_ pin: inout FocusPin, target: String) {
+        let isUrl = target.lowercased().hasPrefix("http://") || target.lowercased().hasPrefix("https://")
+        let deadline = Date().addingTimeInterval(Double(focusTimeoutMs) / 1000.0)
+        while Date() < deadline {
+            if isUrl {
+                if let front = frontmostInfo(), front.pid != pin.pid {
+                    pin = FocusPin(pid: front.pid, name: front.name, bundleId: front.bundleId, refocusBudget: pin.refocusBudget)
+                    return
+                }
+            } else if let app = resolveTargetApp(targetApp: target, targetPid: nil) {
+                pin = FocusPin(pid: app.pid, name: app.name, bundleId: app.bundleId, refocusBudget: pin.refocusBudget)
+                if frontmostInfo()?.pid == app.pid { return }
+            }
+            sleepMs(40)
+        }
     }
 
     private func resizeImage(_ image: CGImage, maxWidth: Int) -> CGImage? {
@@ -785,17 +1234,21 @@ final class DesktopEngine: @unchecked Sendable {
                             && $0.frame.width > 1
                             && $0.frame.height > 1
                     }) else {
+                        self.lastCaptureError.set("window \(wantId) is not in on-screen shareable content")
                         return
                     }
                     filter = SCContentFilter(desktopIndependentWindow: win)
                     sourceRect = win.frame
                 } else if let pid = privatePid {
-                    guard let win = content.windows.first(where: {
+                    // Prefer a real window over thin/transparent title-bar strips.
+                    let candidates = content.windows.filter {
                         $0.owningApplication?.processID == pid
                             && $0.windowLayer == 0
                             && $0.frame.width > 1
                             && $0.frame.height > 1
-                    }) else {
+                    }
+                    guard let win = candidates.first(where: { $0.frame.width >= 50 && $0.frame.height >= 50 }) ?? candidates.first else {
+                        self.lastCaptureError.set("no on-screen window for pid \(pid) in shareable content")
                         return
                     }
                     filter = SCContentFilter(desktopIndependentWindow: win)
@@ -827,6 +1280,7 @@ final class DesktopEngine: @unchecked Sendable {
                 box.set((img, sourceRect))
             } catch {
                 logErr("ScreenCaptureKit error: \(error)")
+                self.lastCaptureError.set("\(error)")
             }
         }
         _ = sem.wait(timeout: .now() + 8.0)
@@ -986,6 +1440,8 @@ final class DesktopEngine: @unchecked Sendable {
         let expectedWindowId = (params["expected_window_id"] as? Int).flatMap { $0 > 0 ? UInt32($0) : nil }
         let targetPid = parsePositivePid(params["target_pid"])
         let targetApp = params["target_app"] as? String
+        let wantFront = (params["bring_to_front"] as? Bool) ?? false
+        let restoreFocus = (params["restore_focus"] as? Bool) ?? false
         guard let commands = params["commands"] as? [[String: Any]] else {
             return (400, ["error": "commands array is required"])
         }
@@ -1043,14 +1499,40 @@ final class DesktopEngine: @unchecked Sendable {
             }
         }
 
+        // Focus/Space handling (darwin-spaces): drive mode always pins input to
+        // the target (or the app frontmost at batch start); background mode
+        // only activates when bring_to_front=true.
+        let pinStart = fake ? nil : frontmostInfo()
+        var (pin, focusReport) = (mode == "drive" && !allowDrive)
+            ? (nil, nil)
+            : prepareActFocus(mode: mode, wantFront: wantFront, targetApp: targetApp, targetPid: targetPid, windowId: expectedWindowId, commands: commands)
+        func done(_ body: [String: Any]) -> (Int, [String: Any]) {
+            var b = body
+            if var report = focusReport {
+                if restoreFocus { report["restored"] = restorePreviousFocus(report) }
+                b["focus"] = report
+            } else if restoreFocus, !fake, mode == "drive", let start = pinStart, start.pid > 0 {
+                // Drive batch may have moved focus via `open`; return to the batch-start app.
+                b["focus"] = ["restored": restorePreviousFocus(["previous_pid": Int(start.pid), "target_pid": -1])]
+            }
+            if let p = pin {
+                b["focus_guard"] = ["pinned_app": p.name, "pinned_pid": Int(p.pid), "refocused": p.refocusBudget == 0]
+            }
+            return (200, b)
+        }
+        if let failure = focusReport?["abort"] as? [String: Any] {
+            focusReport?["abort"] = nil
+            return done(["mode": mode, "executed": 0, "aborted": true, "results": [failure]])
+        }
+
         var results: [[String: Any]] = []
         for cmd in commands {
             if isStopRequested() {
-                return (200, ["mode": mode, "executed": results.count, "aborted": true, "stopped": true, "results": results])
+                return done(["mode": mode, "executed": results.count, "aborted": true, "stopped": true, "results": results])
             }
             let verb = (cmd["verb"] as? String) ?? ""
             let cls = (cmd["class"] as? String) ?? ""
-            let args = (cmd["args"] as? [String: Any]) ?? [:]
+            var args = (cmd["args"] as? [String: Any]) ?? [:]
             if verb != "wait" {
                 if mode == "background" && (cls == "pointer_act" || cls == "keyboard_act") {
                     return (403, ["error": "background mode refuses pointer/keyboard command: \(verb)"])
@@ -1059,13 +1541,71 @@ final class DesktopEngine: @unchecked Sendable {
                     return (403, ["error": "drive mode requires allow_drive=true"])
                 }
             }
+            if verb == "open" && wantFront { args["foreground"] = true }
+            if mode == "drive", !fake, var p = pin, Self.driveInputVerbs.contains(verb) {
+                let failure = driveFocusGuard(&p, verb: verb, args: args)
+                pin = p
+                if let failure {
+                    results.append(failure)
+                    return done(["mode": mode, "executed": results.count, "aborted": true, "results": results])
+                }
+            }
             let outcome = executeOne(mode: mode, verb: verb, args: args, frame: currentFrame, confirmed: confirmed)
             results.append(outcome)
             if (outcome["ok"] as? Bool) != true {
-                return (200, ["mode": mode, "executed": results.count, "aborted": true, "results": results])
+                return done(["mode": mode, "executed": results.count, "aborted": true, "results": results])
+            }
+            if mode == "drive", !fake, verb == "open", var p = pin, let target = args["target"] as? String {
+                repinAfterOpen(&p, target: target)
+                pin = p
             }
         }
-        return (200, ["mode": mode, "executed": results.count, "aborted": false, "results": results])
+        return done(["mode": mode, "executed": results.count, "aborted": false, "results": results])
+    }
+
+    /// Resolves the drive-mode focus pin and performs the optional/automatic
+    /// activation before an `/act` batch. A non-nil `abort` entry in the
+    /// report means no input may be sent.
+    private func prepareActFocus(
+        mode: String,
+        wantFront: Bool,
+        targetApp: String?,
+        targetPid: pid_t?,
+        windowId: UInt32?,
+        commands: [[String: Any]]
+    ) -> (FocusPin?, [String: Any]?) {
+        guard !fake, mode == "drive" || (mode == "background" && wantFront) else { return (nil, nil) }
+        let hasInput = commands.contains { Self.driveInputVerbs.contains(($0["verb"] as? String) ?? "") }
+        let appQuery = targetApp?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let explicit = targetPid != nil || !appQuery.isEmpty
+        var pin: FocusPin?
+        var report: [String: Any]?
+        if explicit {
+            if let t = resolveTargetApp(targetApp: targetApp, targetPid: targetPid),
+               targetPid == nil || t.pid == targetPid {
+                if wantFront || (mode == "drive" && hasInput) {
+                    report = bringToFront(pid: t.pid, name: t.name, bundleId: t.bundleId, windowId: windowId)
+                }
+                pin = FocusPin(pid: t.pid, name: t.name, bundleId: t.bundleId)
+            } else {
+                // Target not running (yet): only an `open` line may re-pin it.
+                pin = FocusPin(pid: -1, name: appQuery.isEmpty ? "pid:\(targetPid ?? 0)" : appQuery, bundleId: "")
+            }
+        } else if let front = frontmostInfo() {
+            pin = FocusPin(pid: front.pid, name: front.name, bundleId: front.bundleId)
+        }
+        if mode == "drive", hasInput, var r = report, (r["activated"] as? Bool) != true,
+           let firstInput = commands.firstIndex(where: { Self.driveInputVerbs.contains(($0["verb"] as? String) ?? "") }),
+           !commands[..<firstInput].contains(where: { ($0["verb"] as? String) == "open" }) {
+            let front = frontmostInfo()
+            r["abort"] = [
+                "verb": (commands[firstInput]["verb"] as? String) ?? "", "ok": false, "error_code": "focus_failed",
+                "error": "could not bring \(pin?.name ?? "target") to the front within \(focusTimeoutMs) ms (frontmost: \(front?.name ?? "unknown")); no input was sent",
+            ]
+            report = r
+        }
+        if mode == "background" { pin = nil }
+        return (pin, report)
     }
 
     private func executeOne(mode: String, verb: String, args: [String: Any], frame: CachedFrame?, confirmed: Bool) -> [String: Any] {
@@ -1145,15 +1685,18 @@ final class DesktopEngine: @unchecked Sendable {
                 return ["verb": verb, "target": target, "ok": false, "error": "refusing to open protected credential manager: \(target)"]
             }
             let lower = target.lowercased()
+            // Background `open` stays behind the user's current app/Space unless
+            // the caller asked for bring_to_front (`foreground`).
+            let openInBackground = mode == "background" && !((args["foreground"] as? Bool) ?? false)
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
             if lower.hasPrefix("https://") || lower.hasPrefix("http://") {
-                proc.arguments = mode == "background" ? ["-g", "--", target] : ["--", target]
+                proc.arguments = openInBackground ? ["-g", "--", target] : ["--", target]
             } else {
                 if target.contains("/") || target.contains("\\") || target.hasPrefix("~") {
                     return ["verb": verb, "ok": false, "error": "open refuses filesystem paths"]
                 }
-                proc.arguments = mode == "background" ? ["-g", "-a", target] : ["-a", target]
+                proc.arguments = openInBackground ? ["-g", "-a", target] : ["-a", target]
             }
             do {
                 try proc.run()
