@@ -6,8 +6,8 @@
       "expr": "(.config.pages | length) == 1 and (.config.pages[0] | .page_id == \"bench\" and .display_name == \"Bench\" and (.capabilities == [\"eval\"])) and (.config.pages[0].module == .assets[\"pages/bench/page.js\"]) and (.config.pages[0].css == .assets[\"pages/bench/page.css\"]) and (.assets[\"pack_config.json\"] | fromjson | .pages[0] | .module == \"./pages/bench/page.js\" and .css == \"./pages/bench/page.css\" and .capabilities == [\"eval\"]) and (.assets[\"pages/bench/page.js\"] | contains(\"id: 'bench'\")) and (.manifest | has(\"ux\") | not)"
     },
     {
-      "name": "the pack is a pure thin-client UI pack with no WASM plugins, agents, or inference documents",
-      "expr": "((.manifest.plugins // []) | length) == 0 and ((.config.agents // []) | length) == 0 and ((.config.inference_backends // []) | length) == 0 and ((.config.inference_profiles // []) | length) == 0"
+      "name": "the pack is a pure thin-client UI pack with no WASM plugins, agents, inference documents, or fabricated baseline fixtures",
+      "expr": "((.manifest.plugins // []) | length) == 0 and ((.config.agents // []) | length) == 0 and ((.config.inference_backends // []) | length) == 0 and ((.config.inference_profiles // []) | length) == 0 and ((.manifest.assets | any(contains(\"reference_baselines\"))) | not)"
     },
     {
       "name": "the Bench page accesses only the pack-owned BenchBaseline datastore surface and never protected eval collections",
@@ -18,12 +18,8 @@
       "expr": ".assets[\"schemas/bench_baseline.graphql\"] | contains(\"type BenchBaseline\") and contains(\"baseline_id: String @index\") and contains(\"model_id: String @index\") and contains(\"suite_category: String @index\") and contains(\"pass_rate_bp: Int\") and contains(\"passed_trials: Int\") and contains(\"total_trials: Int\") and contains(\"input_tokens: Int\") and contains(\"output_tokens: Int\") and contains(\"cost_usd_micros: Int\")"
     },
     {
-      "name": "reference baselines cover all 8 val28 suite categories and reference models",
-      "expr": "(.assets[\"fixtures/reference_baselines.json\"] | fromjson) as $ref | ($ref.suites | map(.id)) == [\"composite-apps\", \"access-matrix\", \"org-lifecycle\", \"breaking-migration\", \"live-views\", \"operations-triage\", \"inherited-node-repair\", \"pack-release-lifecycle\"] and ([$ref.baselines[].model_id] | unique | sort) == [\"claude-sonnet-4.6\", \"deepseek-v4.1-flash\", \"gpt-6.3-astra\", \"mistral-nomochonk-nano\", \"mistral-nomochonk-small\", \"qwen4-35b-a3b\", \"qwen4-35b-a3b-rl-s200\"] and (($ref.baselines | length) == 56)"
-    },
-    {
-      "name": "page.js keeps allow_host_bash strictly false and routes ctx.data calls only through bench-baselines",
-      "expr": "(.assets[\"pages/bench/page.js\"] | contains(\"allow_host_bash: false\") and (contains(\"allow_host_bash: true\") | not) and (contains(\"BASELINES_SURFACE = 'bench-baselines'\"))) and ([.config.datastore_tool_surfaces[] | (if (.entries | type) == \"array\" then .entries else .entries.entries end)[] | .collection] | all(. == \"BenchBaseline\"))"
+      "name": "page.js keeps allow_host_bash strictly false, uses shell-changed (no polling/client-updated hammer), and routes ctx.data only through bench-baselines",
+      "expr": "(.assets[\"pages/bench/page.js\"] | contains(\"allow_host_bash: false\") and (contains(\"allow_host_bash: true\") | not) and contains(\"shell-changed\") and (contains(\"setInterval\") | not) and (contains(\"client-updated\") | not) and contains(\"BASELINES_SURFACE = 'bench-baselines'\")) and ([.config.datastore_tool_surfaces[] | (if (.entries | type) == \"array\" then .entries else .entries.entries end)[] | .collection] | all(. == \"BenchBaseline\"))"
     }
   ]
 }

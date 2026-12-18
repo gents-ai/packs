@@ -3,7 +3,7 @@
   "name": "bench",
   "namespace": "gents",
   "version": "0.1.0",
-  "description": "Gents Bench desktop UI pack: compare model scorecards against BenchBaseline reference runs, inspect eval cases and grading criteria, launch single-case or batch trials, and watch live runs.",
+  "description": "Gents Bench desktop UI pack: compare live eval runs against pinned BenchBaseline records, inspect eval cases and criteria, launch single-case or batch trials, and watch live runs.",
   "authors": [
     "gents-ai contributors"
   ],
@@ -19,7 +19,6 @@
   ],
   "assets": [
     "README.md",
-    "fixtures/reference_baselines.json",
     "pack_config.json",
     "pages/bench/page.css",
     "pages/bench/page.js",
