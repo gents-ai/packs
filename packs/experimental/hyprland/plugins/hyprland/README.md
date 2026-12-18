@@ -214,6 +214,17 @@ max_secs only with `start`; default target the agent window).
   `pilot.recording` (the path) plus a note in `pilot.detail`.
 - Logs: target, path and counters only.
 
+Live check (2026-12-18, release build, this machine; operator on workspace 4
+with foot focused, `gents` not in view): `{"action":"start","target":{"window":"w5"}}`
+on "gents test form - Chromium" (781×981 logical, 1250×1570 buffer) for 5 s at
+10 fps → `frames 51, dropped 0, duration_ms 5023`, h264 1250×1570, 23.6 KB,
+`ended_by stop_requested`; ffprobe decoded 51 frames, 5.1 s; file 0600, dir
+0700. Per frame: capture 10.6 ms average (16.4 max), conversion 0 ms (passed
+through), ffmpeg write 6.4 ms average (45 max). `j/monitors` and
+`activewindow` were identical before and after (no view or focus change).
+Hyprland delivered a new frame for every request of the hidden window
+(52 fresh frames), so the repeat-last-frame path was not exercised live.
+
 ## Pilot mode (M6)
 
 `mode: "pilot"` drives the real seat with a virtual keyboard and pointer. The

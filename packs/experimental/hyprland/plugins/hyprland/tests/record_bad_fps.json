@@ -1,0 +1,1 @@
+{"input":{"op":"record","action":"start","fps":0},"expect":{"code":"invalid_input","error":"fps must be an integer from 1 to 30","ok":false}}
