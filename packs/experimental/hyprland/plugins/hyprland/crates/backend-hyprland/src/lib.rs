@@ -58,7 +58,7 @@ pub const ENDED_COLOR: &str = "rgb(33ccff)";
 /// Lifetime of the "stopped driving" notification.
 pub const ENDED_TIMEOUT_MS: u32 = 4_000;
 /// Window property used for the pilot border (`unset` restores it).
-pub const BORDER_PROP: &str = "border_color";
+pub const BORDER_PROP: &str = "active_border_color";
 
 /// The Hyprland [`Compositor`].
 #[derive(Debug)]
@@ -544,8 +544,8 @@ mod tests {
                 r#"dispatch function() hl.notification.create({ text = "driving", timeout = 2000, color = "rgb(ff0000)" }) end"#,
                 r#"dispatch function() for _, n in ipairs(hl.notification.get()) do if n:get_text() == "driving" then n:dismiss() end end end"#,
                 r#"dispatch function() hl.notification.create({ text = "stopped", timeout = 4000, color = "rgb(33ccff)" }) end"#,
-                r#"dispatch hl.dsp.window.set_prop({ prop = "border_color", value = "rgb(ff0000)", window = "address:0xabc" })"#,
-                r#"dispatch hl.dsp.window.set_prop({ prop = "border_color", value = "unset", window = "address:0xabc" })"#,
+                r#"dispatch hl.dsp.window.set_prop({ prop = "active_border_color", value = "rgb(ff0000)", window = "address:0xabc" })"#,
+                r#"dispatch hl.dsp.window.set_prop({ prop = "active_border_color", value = "unset", window = "address:0xabc" })"#,
                 r#"dispatch function() hl.notification.create({ text = "rec \"w3\"", timeout = 70000, color = "rgb(ff8800)" }) end"#,
                 r#"dispatch function() for _, n in ipairs(hl.notification.get()) do if n:get_text() == "rec \"w3\"" then n:dismiss() end end end"#,
                 r#"dispatch function() hl.notification.create({ text = "saved", timeout = 4000, color = "rgb(33ccff)" }) end"#,

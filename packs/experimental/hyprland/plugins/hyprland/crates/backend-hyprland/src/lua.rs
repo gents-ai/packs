@@ -176,7 +176,7 @@ pub enum Dispatch {
         workspace: String,
     },
     /// Set a window property (`hl.dsp.window.set_prop`), e.g. the pilot
-    /// border: `border_color` = `rgb(ff0000)`, reset with `unset`.
+    /// border: `active_border_color` = `rgb(ff0000)` (verified on 0.56.2; `border_color` is rejected), reset with `unset`.
     SetProp {
         /// Window.
         window: Address,
