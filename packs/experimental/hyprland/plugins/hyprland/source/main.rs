@@ -4,7 +4,8 @@
 //! `gents-desktopd` over loopback HTTP: one `http_calls` round per op, plus an
 //! optional `tool_calls` round into `gents/ocr` for `observe` with `ocr: true`.
 //! `record` starts, stops or reports a screen recording; on stop the contact
-//! sheet comes back as an image part (the video stays on disk).
+//! sheet comes back as an image part (the video stays on disk). `screenshot`
+//! saves a full-resolution PNG and returns a downscaled preview part.
 //! The daemon is authoritative for everything that touches the desktop,
 //! including the safety policy and the desktop confirmation prompt; the plugin
 //! never approves anything itself. Request and response bodies are the shared
@@ -17,7 +18,7 @@ use std::io::{Read, Write};
 use desktop_core::protocol::{
     self, ActRequest, MAX_RECORD_FPS, MAX_RECORD_SECS, Mode, ObserveRequest, ObserveResponse,
     OutputTarget, PROTOCOL_VERSION, RecordAction, RecordRequest, RecordResponse, RecordTarget,
-    StopRequest, View, WindowTarget, WindowsRequest, paths,
+    ScreenshotRequest, ScreenshotResponse, StopRequest, View, WindowTarget, WindowsRequest, paths,
 };
 use serde_json::{Map, Value, json};
 
@@ -268,18 +269,7 @@ fn record_request(o: &Map<String, Value>) -> Result<RecordRequest, String> {
             ..RecordRequest::default()
         });
     }
-    let target = match (window, output) {
-        // `window` defaults to agent in the schema; an explicit output wins.
-        (Some("agent") | None, Some(out)) => Some(RecordTarget::Output(
-            serde_json::from_value::<OutputTarget>(json!(out))
-                .map_err(|e| format!("output: {e}"))?,
-        )),
-        (Some(_), Some(_)) => return Err("record either a window or an output, not both".into()),
-        (Some(w), None) => Some(RecordTarget::Window(w.parse().map_err(|e| {
-            format!("window: {e}; use \"agent\", \"focused\" or a wN from op=windows")
-        })?)),
-        (None, None) => None,
-    };
+    let target = capture_target(window, output)?;
     let req = RecordRequest {
         action,
         target,
@@ -288,6 +278,60 @@ fn record_request(o: &Map<String, Value>) -> Result<RecordRequest, String> {
     };
     req.validate()?;
     Ok(req)
+}
+
+/// The target of `record` (start) and `screenshot`: `window` or `output`.
+/// The schema defaults `window` to `agent`, so an explicit `output` wins over
+/// that default; any other window together with an output is an error.
+fn capture_target(
+    window: Option<&str>,
+    output: Option<&str>,
+) -> Result<Option<RecordTarget>, String> {
+    Ok(match (window, output) {
+        (Some("agent") | None, Some(out)) => Some(RecordTarget::Output(
+            serde_json::from_value::<OutputTarget>(json!(out))
+                .map_err(|e| format!("output: {e}"))?,
+        )),
+        (Some(_), Some(_)) => {
+            return Err("capture either a window or an output, not both".into());
+        }
+        (Some(w), None) => Some(RecordTarget::Window(w.parse().map_err(|e| {
+            format!("window: {e}; use \"agent\", \"focused\" or a wN from op=windows")
+        })?)),
+        (None, None) => None,
+    })
+}
+
+fn screenshot_request(o: &Map<String, Value>) -> Result<ScreenshotRequest, String> {
+    Ok(ScreenshotRequest {
+        target: capture_target(opt_str(o, "window")?, opt_str(o, "output")?)?,
+    })
+}
+
+/// The screenshot reply: metadata, and the preview as an image part.
+fn screenshot_result(mut r: ScreenshotResponse) -> Value {
+    let preview = r.preview.take();
+    let mut response = json!({
+        "ok": true,
+        "op": "screenshot",
+        "path": r.path,
+        "width": r.width,
+        "height": r.height,
+        "bytes": r.bytes,
+        "target": r.target,
+        "note": "saved at full resolution; the image attached is a downscaled preview. The operator's view was not switched."
+    });
+    match preview {
+        Some(img) => {
+            response["preview"] =
+                json!({"mime": img.mime, "width": img.width, "height": img.height});
+            json!({
+                "response": response,
+                "parts": [{"type": "image", "data": img.data_base64, "mimeType": img.mime}]
+            })
+        }
+        None => response,
+    }
 }
 
 /// The record reply: start → where it goes; stop → metadata plus the
@@ -429,13 +473,16 @@ fn step(input: &Value, o: &Map<String, Value>) -> Result<Value, Value> {
         "observe" => serde_json::to_value(observe_request(o).map_err(bad)?).expect("serializable"),
         "act" => serde_json::to_value(act_request(o).map_err(bad)?).expect("serializable"),
         "record" => serde_json::to_value(record_request(o).map_err(bad)?).expect("serializable"),
+        "screenshot" => {
+            serde_json::to_value(screenshot_request(o).map_err(bad)?).expect("serializable")
+        }
         "stop" => serde_json::to_value(StopRequest {
             reason: opt_str(o, "reason").map_err(bad)?.map(str::to_owned),
         })
         .expect("serializable"),
         other => {
             return Err(bad(format!(
-                "unknown op {other:?}; use help, doctor, windows, observe, act, record, stop or status"
+                "unknown op {other:?}; use help, doctor, windows, observe, act, record, screenshot, stop or status"
             )));
         }
     };
@@ -456,6 +503,11 @@ fn step(input: &Value, o: &Map<String, Value>) -> Result<Value, Value> {
             let r: RecordResponse = serde_json::from_value(reply)
                 .map_err(|e| fail("transport", &format!("unexpected record reply: {e}")))?;
             return Ok(record_result(action, r));
+        }
+        if op == "screenshot" {
+            let r: ScreenshotResponse = serde_json::from_value(reply)
+                .map_err(|e| fail("transport", &format!("unexpected screenshot reply: {e}")))?;
+            return Ok(screenshot_result(r));
         }
         if op != "observe" {
             return Ok(with_op(reply, op));
@@ -499,6 +551,7 @@ fn step(input: &Value, o: &Map<String, Value>) -> Result<Value, Value> {
         "observe" => paths::OBSERVE,
         "act" => paths::ACT,
         "record" => paths::RECORD,
+        "screenshot" => paths::SCREENSHOT,
         _ => paths::STOP,
     };
     Ok(http_round(&d, path, body, json!({"phase": "daemon"})))

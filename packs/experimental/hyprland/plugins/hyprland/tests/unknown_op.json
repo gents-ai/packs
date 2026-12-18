@@ -1,1 +1,1 @@
-{"input":{"op":"dance"},"expect":{"code":"invalid_input","error":"unknown op \"dance\"; use help, doctor, windows, observe, act, record, stop or status","ok":false}}
+{"input":{"op":"dance"},"expect":{"code":"invalid_input","error":"unknown op \"dance\"; use help, doctor, windows, observe, act, record, screenshot, stop or status","ok":false}}

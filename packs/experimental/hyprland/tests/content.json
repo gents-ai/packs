@@ -18,6 +18,10 @@
       "expr": "(schema.properties.op.enum | index(\"record\")) != null and schema.properties.action.enum == [\"start\", \"stop\", \"status\"] and schema.properties.fps.maximum == 30 and schema.properties.max_secs.maximum == 600 and (tool | contains(\"contact sheet\")) and (readme | contains(\"GENTS_DESKTOP_RECORD_PILOT\"))"
     },
     {
+      "name": "op=screenshot saves files and the docs send looking to observe",
+      "expr": "(schema.properties.op.enum | index(\"screenshot\")) != null and (tool | contains(\"Use `screenshot` only\")) and (tool | contains(\"screenshot_outside_agent_workspace\")) and (readme | contains(\"GENTS_DESKTOP_PICTURES_DIR\"))"
+    },
+    {
       "name": "documentation explains the agent workspace, modes, pilot-only input and the desktop prompt",
       "expr": "tool as $t | readme as $r | ($t | contains(\"agent workspace `gents`\")) and ($t | contains(\"GENTS_DESKTOP_FOLLOW\")) and ($t | contains(\"needs_pilot\")) and ($t | contains(\"Allow/Deny\")) and ($r | contains(\"gents-desktopd\")) and ($r | contains(\"--force-renderer-accessibility\"))"
     }

@@ -117,6 +117,20 @@ recording. Who may be recorded:
 An orange notification tells the operator while it records. Videos are saved
 in `~/Videos/gents/` (their `XDG_VIDEOS_DIR`).
 
+## Screenshots (`op: "screenshot"`)
+
+To **look** at a window, use `observe`. Use `screenshot` only to **save a
+file** the operator asked for (e.g. "take a screenshot of the form").
+
+`{"op": "screenshot", "window": "agent"}` (or `"focused"`, a `wN`, or
+`"output": "agent"` / `"eDP-1"`) saves a full-resolution PNG and returns
+`{path, width, height, bytes}` plus a downscaled **preview image** so you can
+check it. Give the operator the `path`. Same rules as recording: a window in
+the agent workspace needs no prompt; any other window and every whole monitor
+ask first (`screenshot_outside_agent_workspace`); password managers and a
+locked screen are never captured; the view never switches. Files go to
+`~/Pictures/gents/` (their `XDG_PICTURES_DIR`).
+
 ## Safety (enforced by the daemon, not negotiable)
 
 - **Never allowed:**

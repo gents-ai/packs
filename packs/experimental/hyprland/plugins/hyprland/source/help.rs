@@ -52,7 +52,12 @@ for a video, or to show a result):
       evenly spaced frames). You get the path, never the video itself.
   op=record (action=status): what is recording, and the last result.
   It also ends by itself at max_secs, when the window closes, on op=stop or
-  the stop key, and when the session locks (ended_by says which).";
+  the stop key, and when the session locks (ended_by says which).
+
+Saved screenshot (op=screenshot; to look at a window use op=observe instead):
+  op=screenshot [window=agent|focused|wN | output=agent|<name>]
+      saves a full-resolution PNG and returns {path, width, height, bytes}
+      plus a downscaled preview image. Only when the operator wants a file.";
 
 const MODES: &str = "\
 mode=assist (default): no keyboard or pointer input. Accessibility actions on
@@ -90,12 +95,14 @@ The daemon checks every line before it runs:
 - Before each step the target is re-checked (window, role, name, position); a
   changed target fails with target_changed: observe again.
 - op=stop makes every older snapshot invalid, even for work not yet started.
-- Recording: never a password manager or similar window, nor a monitor that
-  shows one; a window in the agent workspace records without asking, any
-  other window and every whole monitor ask the operator first (reason
-  record_outside_agent_workspace); never while locked. An orange
+- Recording and saved screenshots: never a password manager or similar
+  window, nor a monitor that shows one; a window in the agent workspace is
+  captured without asking, any other window and every whole monitor ask the
+  operator first (reasons record_outside_agent_workspace and
+  screenshot_outside_agent_workspace); never while locked. An orange
   notification shows while it records; op=stop or the stop key ends it.
-  Videos go to ~/Videos/gents/ (XDG_VIDEOS_DIR); typed text is never logged.";
+  Videos go to ~/Videos/gents/ (XDG_VIDEOS_DIR), screenshots to
+  ~/Pictures/gents/ (XDG_PICTURES_DIR); typed text is never logged.";
 
 const SETUP: &str = "\
 1. Install gents-desktopd so it is on PATH, without root via the pack's

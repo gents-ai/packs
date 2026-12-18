@@ -21,6 +21,9 @@ Lets a gents agent see and use your Hyprland desktop.
   it. A window outside `gents` or a whole monitor asks you first; password
   managers are never recorded. The agent gets the file path and a contact
   sheet of up to 6 frames, not the video.
+- **Screenshots (when you ask for a file):** the same targets and rules save a
+  full-resolution PNG to `~/Pictures/gents/` (your `XDG_PICTURES_DIR`); the
+  agent gets the path and a small preview.
 
 ## How it is built
 
@@ -77,6 +80,7 @@ Set these for the daemon with `systemctl --user edit gents-desktopd`
 | `GENTS_DESKTOP_PORT` | `18776` | Loopback port (the pack must use the same). |
 | `GENTS_DESKTOP_RECORD_PILOT` | `0` | `1`: record every pilot batch (the window it drives, from lease start to the restore) as an audit trail, without asking; the path is reported in the act result (`pilot.recording`). Password managers are still never recorded. |
 | `GENTS_DESKTOP_VIDEOS_DIR` | `$XDG_VIDEOS_DIR/gents` | Directory for recordings (also `gents-desktopd run --videos-dir DIR`). Files are `gents-YYYYmmdd-HHMMSS-<target>.mp4`, mode 0600. |
+| `GENTS_DESKTOP_PICTURES_DIR` | `$XDG_PICTURES_DIR/gents` | Directory for saved screenshots (also `--pictures-dir DIR`). Files are `gents-YYYYmmdd-HHMMSS-<target>.png`, mode 0600. |
 
 ## Development
 
@@ -100,10 +104,10 @@ live checks.
   read, and password values are masked.
 - Hyprland's `no_screen_share` window rule hides those windows from every
   capture path as well.
-- Recordings: never a password manager (or a monitor showing one), never
-  while locked; a window outside `gents` and any whole monitor need your
-  Allow first. The daemon logs only the target, the path and frame counts.
-- See `plugins/hyprland/TOOL.md` § Safety and § Recording for what is refused
+- Recordings and saved screenshots: never a password manager (or a monitor
+  showing one), never while locked; a window outside `gents` and any whole
+  monitor need your Allow first. The daemon logs only the target, the path and frame counts.
+- See `plugins/hyprland/TOOL.md` § Safety, § Recording and § Screenshots for what is refused
   outright and what asks you first.
 
 ## Requirements

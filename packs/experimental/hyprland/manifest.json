@@ -33,7 +33,7 @@
       "source": "plugins/hyprland",
       "artifact": "plugins/hyprland.afb",
       "instructions": "plugins/hyprland/TOOL.md",
-      "description": "Observe and control the operator's Hyprland desktop: windows, window screenshots with a numbered accessibility element table, background actions in the agent workspace, pilot-mode keyboard/pointer, and screen recordings (path plus contact sheet), via the gents-desktopd daemon.",
+      "description": "Observe and control the operator's Hyprland desktop: windows, window screenshots with a numbered accessibility element table, background actions in the agent workspace, pilot-mode keyboard/pointer, screen recordings (path plus contact sheet) and saved screenshots, via the gents-desktopd daemon.",
       "input_schema": {
         "type": "object",
         "additionalProperties": false,
@@ -47,11 +47,12 @@
               "observe",
               "act",
               "record",
+              "screenshot",
               "stop",
               "status"
             ],
             "default": "help",
-            "description": "help (offline), doctor (setup checks), windows (monitors, workspaces, windows as wN), observe (one window: image + #N element table + snapshot), act (run command lines), record (screen recording of a window or monitor: start, stop returns the file path plus a contact sheet image; only when the operator asks), stop (cancel everything in flight), status."
+            "description": "help (offline), doctor (setup checks), windows (monitors, workspaces, windows as wN), observe (one window: image + #N element table + snapshot), act (run command lines), record (screen recording of a window or monitor: start, stop returns the file path plus a contact sheet image; only when the operator asks), screenshot (save a full-resolution PNG of a window or monitor and return its path plus a preview; only to save a file the operator asked for, use observe to look), stop (cancel everything in flight), status."
           },
           "topic": {
             "type": "string",
@@ -73,7 +74,7 @@
           "window": {
             "type": "string",
             "default": "agent",
-            "description": "op=observe and op=record action=start target: `agent` (focused window in the agent workspace, `gents` by default), `focused` (the operator's focused window) or a `wN` from op=windows. Recording never switches the view (hidden windows record fine)."
+            "description": "op=observe, op=screenshot and op=record action=start target: `agent` (focused window in the agent workspace, `gents` by default), `focused` (the operator's focused window) or a `wN` from op=windows. Screenshots and recordings never switch the view (hidden windows work fine)."
           },
           "image": {
             "type": "boolean",
@@ -145,7 +146,7 @@
           "output": {
             "type": "string",
             "minLength": 1,
-            "description": "op=record action=start: record a whole monitor instead of a window: `agent` (the monitor showing the agent workspace) or a name like `eDP-1`. Always asks the operator first."
+            "description": "op=record action=start and op=screenshot: capture a whole monitor instead of a window: `agent` (the monitor showing the agent workspace) or a name like `eDP-1`. Always asks the operator first."
           },
           "fps": {
             "type": "integer",

@@ -48,6 +48,8 @@ fn help_describes_the_visible_agent_workspace_and_follow() {
     assert!(commands.contains("op=record action=start") && commands.contains("contact sheet"));
     assert!(commands.contains("Never switches the view"));
     assert!(text("safety").contains("record_outside_agent_workspace"));
+    assert!(text("safety").contains("screenshot_outside_agent_workspace"));
+    assert!(commands.contains("op=screenshot") && commands.contains("use op=observe instead"));
 }
 
 #[test]
@@ -337,4 +339,68 @@ fn record_replies_start_status_and_stop_with_the_sheet() {
         (v["ok"].clone(), v["code"].clone()),
         (json!(false), json!("denied"))
     );
+}
+
+#[test]
+fn screenshot_builds_requests_and_returns_a_preview_part() {
+    let body = |input: Value| {
+        let v = run(&with_host(input));
+        let req = &v["http_calls"]["requests"][0];
+        assert_eq!(req["url"], "http://127.0.0.1:18776/v1/screenshot", "{v}");
+        serde_json::from_str::<Value>(req["body"].as_str().unwrap()).unwrap()
+    };
+    assert_eq!(body(json!({"op": "screenshot"})), json!({}));
+    assert_eq!(
+        body(json!({"op": "screenshot", "window": "w5"})),
+        json!({"target": {"window": "w5"}})
+    );
+    assert_eq!(
+        body(json!({"op": "screenshot", "window": "agent", "output": "agent"})),
+        json!({"target": {"output": "agent"}})
+    );
+    for bad in [
+        json!({"op": "screenshot", "window": "w3", "output": "eDP-1"}),
+        json!({"op": "screenshot", "window": "front"}),
+    ] {
+        assert_eq!(
+            run(&with_host(bad.clone()))["code"],
+            "invalid_input",
+            "{bad}"
+        );
+    }
+
+    let mut input = with_host(json!({"op": "screenshot", "window": "w5"}));
+    input["http_results"] = reply(
+        200,
+        json!({
+            "path": "/home/op/Pictures/gents/gents-20261218-040000-w5-chromium.png",
+            "width": 1250, "height": 1570, "bytes": 81234, "target": "w5 (chromium)",
+            "preview": {"mime": "image/jpeg", "width": 1019, "height": 1280, "data_base64": "AQID"}
+        }),
+    );
+    let v = run(&input);
+    let r = &v["response"];
+    assert_eq!(
+        (r["ok"].clone(), r["op"].clone()),
+        (json!(true), json!("screenshot"))
+    );
+    assert_eq!(
+        (r["width"].clone(), r["height"].clone(), r["bytes"].clone()),
+        (json!(1250), json!(1570), json!(81234))
+    );
+    assert!(r["path"].as_str().unwrap().ends_with(".png"));
+    assert_eq!(
+        r["preview"],
+        json!({"mime": "image/jpeg", "width": 1019, "height": 1280})
+    );
+    assert_eq!(
+        v["parts"],
+        json!([{"type": "image", "data": "AQID", "mimeType": "image/jpeg"}])
+    );
+    let mut input = with_host(json!({"op": "screenshot", "output": "eDP-1"}));
+    input["http_results"] = reply(
+        403,
+        json!({"code": "denied", "message": "denied_by_operator: the operator denied this screenshot"}),
+    );
+    assert_eq!(run(&input)["code"], "denied");
 }
