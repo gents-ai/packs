@@ -1,0 +1,20 @@
+[workspace]
+
+[package]
+name = "reviewer_find"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "reviewer_find"
+path = "source/main.rs"
+
+[dependencies]
+reviewer = { path = "../reviewer" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
