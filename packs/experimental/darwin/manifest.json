@@ -39,6 +39,11 @@
             "description": "Explicit opt-in required to execute raw Quartz mouse/keyboard events in mode=drive.",
             "type": "boolean"
           },
+          "bring_to_front": {
+            "default": false,
+            "description": "Activate the target app (target_app/target_pid) and switch to its macOS Space before op=observe/act/decide, polling (<=1.5s) until a target window is on screen and settled. Needed to capture windows on another Space (otherwise error_code=window_off_space); AX-only reads work without it. Drive mode activates and pins the target automatically. Background `open` lines run in the foreground when true.",
+            "type": "boolean"
+          },
           "center_x": {
             "default": 640,
             "description": "Optional X coordinate used by op=instant pointer phrases.",
@@ -196,6 +201,11 @@
           "request_permissions": {
             "default": false,
             "description": "For op=doctor: trigger macOS native Accessibility and Screen Recording permission prompts so macOS registers the runtime binary in System Settings.",
+            "type": "boolean"
+          },
+          "restore_focus": {
+            "default": false,
+            "description": "After the operation, re-activate the app that was frontmost before darwin changed focus (bring_to_front, drive-mode activation, or drive `open`), switching back to its Space.",
             "type": "boolean"
           },
           "target_app": {

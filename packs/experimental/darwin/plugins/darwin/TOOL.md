@@ -49,6 +49,31 @@ third-party packages.
   `google`) or falls back to the optional `vision` slot.
 - `stop`: abort and release any held input state.
 
+## Spaces and focus
+
+macOS only lets ScreenCaptureKit capture windows on the **current Space**;
+Accessibility (`#N` elements, background `press`/`type`) works across Spaces.
+
+- `observe` lists the app's windows on **all** Spaces; each entry carries
+  `on_current_space` and `state` (`on_screen`, `off_space`, `minimized`,
+  `app_hidden`), plus a top-level `target_on_current_space`.
+- Capture failures (private_mode / `window_id`) return `status: "worker_error"`
+  with a precise `error_code`: `window_off_space`, `window_minimized`,
+  `app_hidden`, `no_windows`, `window_not_found`, `screen_recording_denied`, or
+  `capture_failed`, plus a `hint`. `window_off_space` also returns a `next_call`.
+- `bring_to_front: true` (observe/act/decide) activates the target and switches
+  to its Space, polling until a target window is on screen and settled
+  (≤1.5 s). `restore_focus: true` re-activates the previously frontmost app
+  afterwards. Responses include a `focus` report (`method`, `activated`,
+  `settled`, `waited_ms`, `previous_app`, `restored`).
+- **Drive mode** always activates and pins the target (`target_app`/`target_pid`,
+  else the app frontmost at batch start). Before every input event the worker
+  checks the frontmost app: it re-activates once per batch, otherwise aborts
+  with `error_code: "focus_lost"` — input is never sent to another app. Clicks,
+  drags and scrolls whose point lands on another app's window are refused
+  (`pointer_target_mismatch`). After `open "App"` the pin moves to that app.
+- Background `open` stays behind the user (`open -g`) unless `bring_to_front: true`.
+
 ## Safety and `gents/decision`
 
 Every mutating line passes five ordered checks:
