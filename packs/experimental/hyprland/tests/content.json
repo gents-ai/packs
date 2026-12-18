@@ -24,6 +24,10 @@
     {
       "name": "documentation explains the agent workspace, modes, pilot-only input and the desktop prompt",
       "expr": "tool as $t | readme as $r | ($t | contains(\"agent workspace `gents`\")) and ($t | contains(\"GENTS_DESKTOP_FOLLOW\")) and ($t | contains(\"needs_pilot\")) and ($t | contains(\"Allow/Deny\")) and ($r | contains(\"gents-desktopd\")) and ($r | contains(\"--force-renderer-accessibility\"))"
+    },
+    {
+      "name": "file work goes through browse and the file manager; deletes and a terminal's Return ask first",
+      "expr": "tool as $t | readme as $r | ($t | contains(\"`browse \\\"folder\\\"`\")) and ($t | contains(\"Never use a terminal to work around a missing tool\")) and ($t | contains(\"terminal_command\")) and ($t | contains(\"file_delete\")) and ($t | contains(\"permanent_delete\")) and ($t | contains(\"sensitive_folder\")) and ($r | contains(\"file_manager\"))"
     }
   ]
 }

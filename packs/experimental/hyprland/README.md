@@ -21,6 +21,13 @@ Lets a gents agent see and use your Hyprland desktop.
   it. A window outside `gents` or a whole monitor asks you first; password
   managers are never recorded. The agent gets the file path and a contact
   sheet of up to 6 frames, not the video.
+- **Files:** the agent opens folders with `browse` in your default file
+  manager (Omarchy: Files, `folio`) in `gents`, and works there. Deleting asks
+  you first (Delete, shift+Delete, Empty Trash, Move to Trash); folders
+  outside your home ask first; `~/.ssh`, `~/.gnupg`, password stores,
+  keyrings and the gents configuration are never opened. In a terminal,
+  Return (and anything else that submits a command) asks you first, with the
+  command shown, so a terminal cannot be used to get around this.
 - **Screenshots (when you ask for a file):** the same targets and rules save a
   full-resolution PNG to `~/Pictures/gents/` (your `XDG_PICTURES_DIR`); the
   agent gets the path and a small preview.
@@ -63,7 +70,9 @@ agent ─▶ gents/hyprland (WASM plugin, sandboxed) ──HTTP 127.0.0.1 + toke
    OCR is optional: install the `ocr` pack and add `gents/ocr` to the same
    agent's Tools. `observe` with `ocr: true` then reads the window's text;
    without it, `ocr` reports `unavailable` and the rest still works.
-3. Run `{"op": "doctor"}`. Accessibility must be on. Apps started before it was
+3. Run `{"op": "doctor"}`. Accessibility must be on. Its `file_manager`
+   check names the file manager `browse` uses (from your `inode/directory`
+   default) and whether its profile is verified. Apps started before it was
    turned on need a restart. Chromium and Electron need
    `--force-renderer-accessibility`; Qt apps need
    `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`.

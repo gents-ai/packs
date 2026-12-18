@@ -43,6 +43,7 @@ In **assist** and **pilot**:
 | `value #N 42` | Set a slider or spin value |
 | `scroll #N up\|down [n]` | Scroll the element |
 | `launch "app"` | Open a `.desktop` app (id or name) in the agent workspace |
+| `browse "folder"` | Open a folder (absolute, or `~/…`) in the operator's default file manager, in the agent workspace (see Files) |
 | `window wN to agent\|<workspace>` | Move a window; in assist only to or from the agent workspace |
 | `show agent` / `hide agent` | Switch the operator's view to the agent workspace / back to the workspace they were on |
 | `close wN` | Close a window (asks the operator first) |
@@ -55,6 +56,34 @@ In **assist** and **pilot**:
 | `type "text"` | Type into the focused element |
 | `key <chord> [to wN]` | Press a key chord, e.g. `key ctrl+l`, `key Return` |
 | `click @x,y [left\|right\|middle] [double]`, `drag @x,y @x,y`, `move @x,y`, `wheel @x,y dy` | Pointer; `@x,y` are pixels of the snapshot image |
+
+## Files
+
+Manage files **through `browse` and the file manager**, never through a
+terminal.
+
+- `browse "~/Videos/gents"` opens the folder in the default file manager
+  (Omarchy: Files, `folio`) in the agent workspace, like `launch`. A folder
+  outside the home folder asks the operator first (`browse_outside_home`);
+  `~/.ssh`, `~/.gnupg`, `~/.password-store`, keyrings and the gents
+  configuration are refused (`sensitive_folder`). A missing folder fails
+  `not_found`; no file manager at all fails `no_file_manager`.
+- In **folio** the file list is **not readable by accessibility**: the
+  element table has the sidebar (`Documents`, `Videos`, `Trash`, …), the
+  toolbar and buttons such as `Empty Trash`, but not the files. Look at the
+  observe **image**, then pick files with **pilot**: `click @x,y`, or keys
+  (arrows; typing a name filters the folder).
+- Deleting asks the operator first: `key Delete` moves the selection to the
+  trash (`file_delete`), `key shift+Delete` deletes permanently
+  (`permanent_delete`), and pressing `Empty Trash` or `Move to Trash` asks
+  too (`destructive_action`). The sidebar place `Trash` only opens the trash
+  and does not ask. The prompt shows the folder and, where the app exposes
+  it, the selected files.
+- **Never use a terminal to work around a missing tool** (deleting, moving or
+  renaming files, installing things, …). If `browse` and the file manager
+  cannot do it, tell the operator. In a terminal, `key Return` (also
+  `KP_Enter`, `ctrl+m`, `ctrl+j`, `ctrl+o`) and text with a line break ask
+  the operator first (`terminal_command`); the prompt shows the command.
 
 ## Modes (`mode` on `op: "act"`)
 
@@ -138,11 +167,21 @@ locked screen are never captured; the view never switches. Files go to
   - typing `sudo`, `curl … | sh`, `rm -rf /`, `mkfs` or `dd`;
   - the compositor's own key binds and session escapes;
   - anything while the screen is locked.
+- **Never allowed (files):** `browse` of `~/.ssh`, `~/.gnupg`,
+  `~/.password-store`, keyrings, `~/.config/gents`, `~/.gents` or the daemon's
+  runtime folder (`sensitive_folder`).
 - **Asks the operator** with a desktop Allow/Deny prompt:
-  - pressing things named delete, send, submit, pay, buy, publish…;
+  - pressing things named delete, send, submit, pay, buy, publish, wipe,
+    destroy, purge, "empty trash", "move to trash", "delete permanently",
+    "throw away"…;
   - `close`;
   - `ctrl+w`, `ctrl+q` and `alt+F4`;
-  - multi-line text into a terminal;
+  - in a terminal: `key Return` / `KP_Enter` / `ctrl+m` / `ctrl+j` /
+    `ctrl+o`, and `type`/`set`/`insert` text with a line break
+    (`terminal_command`; the prompt shows the command being submitted);
+  - in a file manager: `Delete` (`file_delete`) and `shift+Delete`
+    (`permanent_delete`);
+  - `browse` of a folder outside the home folder (`browse_outside_home`);
   - launching something that is not a `.desktop` app.
 - **When a prompt is answered or times out:**
   - Allow runs the line.
@@ -163,6 +202,9 @@ locked screen are never captured; the view never switches. Files go to
     Stop and report; do not retry on your own.
   - `needs_confirmation`, `denied_by_operator`: tell the operator; never loop.
   - `unreachable_text`: the keyboard layout cannot type those characters.
+  - `no_file_manager`, `invalid_path`: `browse` cannot open that folder;
+    tell the operator (doctor's `file_manager` check says which file manager
+    is used).
 - When the batch works in the agent workspace and follow is on, `act` also
   returns `view: {switched, workspace}`; `switched: true` means the operator's
   view was moved there before line 1 (line 1's `detail` says so too).

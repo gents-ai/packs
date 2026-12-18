@@ -6,10 +6,10 @@ cargo workspace so it can later move into its own repo or a generic `linux` pack
 
 | Crate | Purpose |
 |---|---|
-| `crates/desktop-core` | Pure core shared by the daemon and the WASM plugin: versioned protocol types (`/v1/*`, `PROTOCOL_VERSION = 1`), the `act.lines` grammar and per-mode table, the deterministic safety policy, snapshots with TTL and the stop latch, target re-verification, snapshot-image → desktop coordinate mapping, and `AgentWorkspace` (the configurable agent workspace: dispatch form `name:gents` / `9` / `special:gents`, `j/` name, `is_special()`). No OS dependencies; builds for native targets and `wasm32-wasip1`. |
-| `crates/desktop-backend` | The seams the daemon talks to: `Compositor` (windows, binds, version, doctor; from M5 also `launch`, `move_window` (never follows), `close_window`, `toggle_special` and a `WindowEvent` broadcast; from M6 `cursor_pos`, atomic `focus(&[FocusStep])`, `show_driving`/`end_driving` and `mark_window`), `SessionProbe` (lock state, session checks), `WindowCapture`, `Accessibility` (walk; from M5 `identity` (with `focused` since M6), `check_action`, `perform` of an `ElementAction`, all resolved only through the daemon's stored snapshot), `ConfirmPrompt` (the operator prompt; only a click can allow) and, from M6, `PilotInput`/`InputSession` (virtual keyboard and pointer of one pilot lease). Later backends (sway, niri) plug in here. |
+| `crates/desktop-core` | Pure core shared by the daemon and the WASM plugin: versioned protocol types (`/v1/*`, `PROTOCOL_VERSION = 1`), the `act.lines` grammar and per-mode table, the deterministic safety policy, snapshots with TTL and the stop latch, target re-verification, snapshot-image → desktop coordinate mapping, and `AgentWorkspace` (the configurable agent workspace: dispatch form `name:gents` / `9` / `special:gents`, `j/` name, `is_special()`), and `apps::file_manager` (file-manager profiles as data, the generic `Categories=FileManager` fallback, and the `browse` folder rules). No OS dependencies; builds for native targets and `wasm32-wasip1`. |
+| `crates/desktop-backend` | The seams the daemon talks to: `Compositor` (windows, binds, version, doctor; from M5 also `launch`, `move_window` (never follows), `close_window`, `toggle_special` and a `WindowEvent` broadcast; from M6 `cursor_pos`, atomic `focus(&[FocusStep])`, `show_driving`/`end_driving` and `mark_window`), `SessionProbe` (lock state, session checks), `WindowCapture`, `Accessibility` (walk; from M5 `identity` (with `focused` since M6), `check_action`, `perform` of an `ElementAction`, all resolved only through the daemon's stored snapshot; `focused_line` and `selected_names` read prompt context), `ConfirmPrompt` (the operator prompt; only a click can allow) and, from M6, `PilotInput`/`InputSession` (virtual keyboard and pointer of one pilot lease). Later backends (sway, niri) plug in here. |
 | `crates/backend-hyprland` | Own Hyprland IPC client: instance discovery without session env vars, `j/` queries with typed models, Lua dispatch through an injection-safe literal encoder (classic fallback for non-Lua configs), the `.socket2.sock` event stream with reconnect, and the `wN` window model. `exec` turns an argv into a `sh -c` line with every argument single-quoted (Hyprland runs `exec_cmd` through `/bin/sh`), behind `uwsm-app --` when that is on `PATH`; `Hyprland` implements the M5 compositor actions (`exec_cmd` with `{ workspace = "name:gents silent" }`, `window.move` with `follow = false`, `window.close`, `workspace.toggle_special`) and republishes socket2 events as `WindowEvent`s. For pilot (M6) it reads `j/cursorpos`, focuses through one Lua `dispatch function() … end` (`toggle_special` + `focus`, or `focus({ workspace = … })`, which is also the follow-view switch `focus({ workspace = "name:gents" })`), shows and dismisses the red `hl.notification.create` indicator (dismissal matches the exact text through `hl.notification.get()`), and sets/unsets `border_color` with `hl.dsp.window.set_prop`. Tested against recorded fixtures in `tests/fixtures/` and a fake socket. |
-| `crates/gents-desktopd` | The daemon binary: loopback HTTP API with Bearer auth (`/v1/hello`, `doctor`, `windows`, `observe`, `act`, `record`, `screenshot`, `status`, `stop`), and the CLI `run \| attach \| status \| stop \| doctor \| windows`. `act` runs assist and dry-run batches (see below); `view` holds the agent workspace and follow view; `apps` reads `.desktop` entries from the XDG data dirs; `record` runs screen recordings and `screenshot` saves PNGs (see below). `crates/gents-desktopd/contrib/gents-desktopd.service` is the systemd user unit (`KillMode=mixed`, so a stop lets the daemon finalise a recording). |
+| `crates/gents-desktopd` | The daemon binary: loopback HTTP API with Bearer auth (`/v1/hello`, `doctor`, `windows`, `observe`, `act`, `record`, `screenshot`, `status`, `stop`), and the CLI `run \| attach \| status \| stop \| doctor \| windows`. `act` runs assist and dry-run batches (see below); `view` holds the agent workspace and follow view; `apps` reads `.desktop` entries from the XDG data dirs; `files` finds the default file manager (XDG mimeapps), a window's file-manager profile and validates `browse` folders; `record` runs screen recordings and `screenshot` saves PNGs (see below). `crates/gents-desktopd/contrib/gents-desktopd.service` is the systemd user unit (`KillMode=mixed`, so a stop lets the daemon finalise a recording). |
 | `crates/recorder` | Screen recording without an async runtime: a capture thread fills one frame slot every `1/fps` (waits for a frame with new content until the slot is due, else repeats the last one), a bounded channel (frames the encoder cannot take are dropped and counted), and a writer thread that pipes `bgr0` frames into an **`ffmpeg` child** started with an argv in its own process group (`libx264` mp4 `+faststart`, else `libvpx-vp9` webm; encoders parsed from `ffmpeg -encoders`). The size is fixed by the first frame (≤ 1920 wide, even); later frames are scaled or letterboxed. Keeps up to 6 evenly spaced thumbnails for a contact sheet; builds `$XDG_VIDEOS_DIR/gents/` paths (0600 files, 0700 directory). ffmpeg is a separate program; no libav* is linked. |
 | `crates/prompt-notify` | The Hyprland-layer confirmation prompt: an `org.freedesktop.Notifications` notification with Allow/Deny actions (zbus). It talks only to the unique bus name owning the notification service, so another client cannot forge an `ActionInvoked`; no `actions` capability means "no prompt available" (a layer-shell fallback is a TODO). Tested against a fake server on a private `dbus-daemon`. |
 | `crates/backend-wayland` | Session discovery without `WAYLAND_DISPLAY` (`$XDG_RUNTIME_DIR` or `/run/user/<uid>` `wayland-N`), and `Capturer`: a long-lived connection on a dedicated event thread that keeps the `ext_foreign_toplevel_list_v1` and `wl_output` lists current and captures a toplevel (identifier = Hyprland `stableId`) or an output with `ext-image-copy-capture-v1` into a memfd `wl_shm` buffer, then downscales (SIMD, `fast_image_resize`) and JPEG-encodes. `Capturer::stream` keeps one session and one memfd buffer open for recordings (`next_frame(until)`: a frame with new content, or `None` at the deadline). Blocking API: call it from `spawn_blocking`. No `unsafe`: pixels are read back with `pread`, not `mmap`. `input` (M6): `SeatInput`, one connection and thread per pilot lease that reads the seat keymap from `wl_keyboard` (with `pread`), creates a `zwlr_virtual_pointer_v1` and a `zwp_virtual_keyboard_v1` carrying that **same** keymap on first use, tracks everything held down so it is always released, and watches an input-idle notification for operator activity; `KeymapIndex` maps text and chords with `kbvm` (pure-Rust XKB). |
@@ -172,6 +172,95 @@ Papers Main Menu opened and closed by `press`; Chromium web fields answered
 `stop` during a `wait` cancelled the batch and staled the snapshot; `launch
 "pinta"` opened Pinta in `special:gents` through `uwsm-app` (an
 `app-Hyprland-pinta-*.scope`), with the operator's workspace and focus unchanged.
+
+## Files: `browse`, file-manager profiles, terminal commands
+
+Operator decision (2026-12-18), after the Pilot agent deleted files by typing
+`rm …` + Return into a terminal: file work goes through the file manager,
+deletes ask first, and a terminal's Return asks first.
+
+**Profiles** (`desktop_core::apps::file_manager`, data only): `id`,
+`classes` (matched like the terminal classes: whole class or last
+`.`-segment), `desktop_ids`, the `open_folder` argv template (`{path}` is a
+whole argv element), `delete_chords`, `permanent_delete_chords`,
+`trash_place_names` (sidebar places that only navigate) and
+`files_exposed_to_a11y`.
+
+| Profile | Classes | `.desktop` | Opens with | Verified |
+|---|---|---|---|---|
+| `folio` (Omarchy Files 0.8.7) | `folio` | `folio` | `folio {path}` | **yes**: file list not in the a11y tree |
+| `nautilus` | `org.gnome.nautilus`, `nautilus` | `org.gnome.Nautilus` | `nautilus --new-window {path}` | no |
+| `thunar` | `thunar` | `thunar`, `Thunar` | `thunar {path}` | no |
+| `dolphin` | `org.kde.dolphin`, `dolphin` | `org.kde.dolphin` | `dolphin --new-window {path}` | no |
+| `nemo` | `nemo` | `nemo` | `nemo {path}` | no |
+| `pcmanfm`, `pcmanfm-qt` | same | same | `pcmanfm[-qt] {path}` | no |
+| `generic` | any app whose entry has `Categories=…FileManager…` | | its `Exec` + path | no |
+
+All use `Delete`/`KP_Delete` (trash) and `shift+Delete`/`shift+KP_Delete`
+(permanent); `Trash` is the trash place (`Trash Can` too for pcmanfm).
+
+**Default file manager** (`files.rs`): `inode/directory` from the MIME
+application lists in spec order (`$XDG_CONFIG_HOME`, `$XDG_CONFIG_DIRS`,
+`$XDG_DATA_HOME/applications`, `$XDG_DATA_DIRS/applications`; each
+`$desktop-mimeapps.list` before `mimeapps.list`; defaults, then added
+associations minus removed ones), then `mimeinfo.cache`. The first installed
+entry with a profile wins; on this machine the cache lists
+`disktree.desktop;folio.desktop;` and folio is chosen (disktree is
+`Categories=System;Filesystem;`). A window's profile: built-in by class,
+else its `.desktop` entry (`StartupWMClass`, id or program) → known id or
+`StartupWMClass`, else generic. `doctor` reports the `file_manager` check
+(entry, profile, verified, the a11y note; `warn` when none is found).
+
+**`browse "<folder>"`** (assist and pilot): `~` expanded, absolute,
+`canonicalize`d (symlinks resolved), must exist (`failed: not_found`) and be
+a directory (`failed: invalid_path`). Policy: inside `~/.ssh`, `~/.gnupg`,
+`~/.password-store`, `~/.local/share/keyrings`, `~/.config/gents`,
+`~/.gents`, `$XDG_CONFIG_HOME/gents`, `$GNUPGHOME`, `$PASSWORD_STORE_DIR`,
+`$XDG_RUNTIME_DIR/{gents,gents-desktop,keyring,gnupg}` or the daemon's
+runtime dir (also behind a symlink): **hard deny** `sensitive_folder`;
+outside `$HOME`: confirm `browse_outside_home`; else allow. No file manager:
+`failed: no_file_manager` (after the policy). The argv is the profile
+template with the canonical path as one element, then the launch path
+(`exec_cmd` with the workspace rule, the stray-window watcher, follow view).
+A dry run says `would browse <path> with <profile> (<id>.desktop) into
+<workspace> as [argv]`.
+
+**Policy additions** (`policy.rs`):
+
+| Rule | Verdict, reason |
+|---|---|
+| Terminal window: `key` Return / KP_Enter (any modifiers), `ctrl+m` / `ctrl+j` / `ctrl+o` (± shift/alt); `type`/`set`/`insert` text with `\n` or `\r` | confirm `terminal_command` (replaces `multiline_terminal_text`); hard-deny text checks run first |
+| File-manager window: profile `delete_chords` | confirm `file_delete` ("moves the selected file(s) to the trash") |
+| File-manager window: profile `permanent_delete_chords` | confirm `permanent_delete` ("deletes the selected file(s) permanently (no trash)") |
+| press/check/click/activation key on a name with the stems `wipe`, `destroy`, `shred`, `purge`, `permanently` or the phrases `move to (the) trash`, `empty (the) trash`, `delete permanently`, `throw away` | confirm `destructive_action` (back-out first words still win; bare `trash` is not a stem; a profile's `trash_place_names` never ask) |
+| `browse` | see above |
+
+**Prompt context.** The terminal prompt shows the command: the text this
+batch typed into that window since its last submit (keys or clicks after it
+are shown as `⟨Tab⟩`/`⟨click⟩` and marked as edited), else the terminal's
+current line through AT-SPI `Text` (focused element, caret line), else
+"(command typed before this batch: unknown)". The delete prompt shows
+`Folder: <window title>` and the selected items through AT-SPI `Selection`
+on list/table/tree views, else "selection not visible to accessibility"
+(folio). Both come from an unstored 1.5 s walk; the text is never logged.
+
+Live check (2026-12-18, debug daemon on port 18793 with
+`GENTS_DESKTOP_FOLLOW=0` and `view: background`; operator on workspace 3,
+their own folio window on workspace 2): `doctor` reported `file_manager` ok
+with Files (`folio.desktop`, profile folio, verified) although
+`mimeinfo.cache` lists `disktree.desktop` first. `browse "~/Videos/gents"`
+ran `uwsm-app -- folio /home/edjroz/Videos/gents` into `name:gents silent`;
+a new folio process opened its window `gents` there (the operator's folio
+window was untouched); `j/monitors`, `activewindow` and the client list
+were unchanged. Dry runs against that window: `key Delete` / `KP_Delete` →
+`would_confirm: file_delete`, `key shift+Delete` → `would_confirm:
+permanent_delete`, `key F2` → `dry_run`; `press` on the sidebar `Trash` →
+`dry_run`. `Empty Trash` was not in the tree (the trash was empty and
+nothing may be deleted live), so that case rests on the policy tests. Also:
+`browse "~/.ssh"` → `denied: sensitive_folder`, `browse "/tmp"` →
+`would_confirm: browse_outside_home`, `key Return` / `ctrl+j` to a foot
+window → `would_confirm: terminal_command`. The window was then closed with
+`hl.dsp.window.close` on its address.
 
 ## `/v1/record` (screen recording)
 
