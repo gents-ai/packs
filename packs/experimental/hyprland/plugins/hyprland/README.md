@@ -242,6 +242,12 @@ upright RGB PNG (`image` png, fast compression) and saved as
 1280 px wide that the plugin attaches as an image part. Doctor's
 `screenshots` check names the directory.
 
+Live check (2026-12-18, release build; operator on workspace 1, `gents` not
+in view): `{"target":{"window":"w4"}}` on "gents test form - Chromium"
+(781×981 logical) saved a 1250×1570 RGB PNG of 97 358 bytes (0600, directory
+0700) in 43 ms end to end over HTTP; the preview was 1250×1570 (already under
+1280 wide, so not scaled). `j/monitors` and `activewindow` were unchanged.
+
 ## Pilot mode (M6)
 
 `mode: "pilot"` drives the real seat with a virtual keyboard and pointer. The
