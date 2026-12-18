@@ -44,6 +44,11 @@ pub const MAX_FIELD_CHARS: usize = 200;
 const CANCEL_POLL: Duration = Duration::from_millis(100);
 /// Budget for each D-Bus call.
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+/// A close this soon after `Notify` cannot be the operator: the server
+/// silenced the prompt (Do Not Disturb, a fullscreen window) and filed it away.
+pub const SILENCED_WITHIN: Duration = Duration::from_millis(1000);
+/// What [`PromptOutcome::Unavailable`] says when the server silenced the prompt.
+pub const SILENCED: &str = "the desktop silenced the confirmation prompt (Do Not Disturb or a fullscreen window?); nothing was done. Turn Do Not Disturb off and ask again";
 
 #[zbus::proxy(
     interface = "org.freedesktop.Notifications",
@@ -165,6 +170,7 @@ pub fn outcome_for_close(reason: u32) -> PromptOutcome {
 pub struct NotifyPrompt {
     address: Option<String>,
     conn: Mutex<Option<zbus::Connection>>,
+    silenced_within: Duration,
 }
 
 impl Default for NotifyPrompt {
@@ -179,6 +185,7 @@ impl NotifyPrompt {
         Self {
             address: None,
             conn: Mutex::new(None),
+            silenced_within: SILENCED_WITHIN,
         }
     }
 
@@ -187,7 +194,14 @@ impl NotifyPrompt {
         Self {
             address: Some(address.into()),
             conn: Mutex::new(None),
+            silenced_within: SILENCED_WITHIN,
         }
+    }
+
+    /// Overrides [`SILENCED_WITHIN`] (tests use a short window).
+    pub fn with_silenced_within(mut self, d: Duration) -> Self {
+        self.silenced_within = d;
+        self
     }
 
     async fn connection(&self) -> zbus::Result<zbus::Connection> {
@@ -269,6 +283,7 @@ impl NotifyPrompt {
             0,
         ))
         .await?;
+        let shown = tokio::time::Instant::now();
         tracing::info!(id, "confirmation prompt shown");
         let from_server = |m: &zbus::Message| {
             m.header()
@@ -291,7 +306,12 @@ impl NotifyPrompt {
                 Some(sig) = closed.next() => {
                     let Ok(args) = sig.args() else { continue };
                     if args.id == id && from_server(sig.message()) {
-                        // Already gone: nothing to withdraw.
+                        // Already gone: nothing to withdraw. Gone at once
+                        // means the server never showed it to anyone.
+                        if shown.elapsed() < self.silenced_within {
+                            tracing::warn!(id, reason = args.reason, "confirmation prompt silenced by the notification server");
+                            return Ok(PromptOutcome::Unavailable(SILENCED.into()));
+                        }
                         return Ok(outcome_for_close(args.reason));
                     }
                 }

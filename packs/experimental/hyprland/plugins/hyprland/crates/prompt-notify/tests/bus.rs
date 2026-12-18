@@ -61,6 +61,8 @@ enum Reply {
     Action(&'static str),
     /// Dismiss with this reason.
     Close(u32),
+    /// Close at once (a server silencing the prompt).
+    Silence(u32),
     /// Do nothing.
     Ignore,
 }
@@ -111,8 +113,14 @@ impl Server {
         let emitter = emitter.to_owned();
         let reply = self.reply;
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            let delay = if matches!(reply, Reply::Silence(_)) {
+                0
+            } else {
+                50
+            };
+            tokio::time::sleep(Duration::from_millis(delay)).await;
             match reply {
+                Reply::Silence(r) => Self::notification_closed(&emitter, id, r).await.unwrap(),
                 Reply::Action(k) => Self::action_invoked(&emitter, id, k).await.unwrap(),
                 Reply::Close(r) => Self::notification_closed(&emitter, id, r).await.unwrap(),
                 Reply::Ignore => {}
@@ -186,7 +194,8 @@ async fn allow_deny_close_and_markup() {
         (Reply::Close(1), PromptOutcome::Timeout),
     ] {
         let (_srv, log) = serve(&bus, FULL, reply).await;
-        let p = NotifyPrompt::with_address(bus.address.clone());
+        let p = NotifyPrompt::with_address(bus.address.clone())
+            .with_silenced_within(Duration::from_millis(20));
         let got = p.confirm(&req(), Duration::from_secs(5), &never).await;
         assert_eq!(got, want);
         let log = log.lock().unwrap();
@@ -286,4 +295,23 @@ async fn forged_approval_from_another_client_is_ignored() {
         .confirm(&req(), Duration::from_millis(600), &|| false)
         .await;
     assert_eq!(got, PromptOutcome::Timeout);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn immediate_close_means_silenced_not_denied() {
+    let Some(bus) = private_bus() else {
+        return;
+    };
+    let never = || false;
+    for reason in [1, 2, 3] {
+        let (_srv, _log) = serve(&bus, FULL, Reply::Silence(reason)).await;
+        let p = NotifyPrompt::with_address(bus.address.clone());
+        let got = p.confirm(&req(), Duration::from_secs(5), &never).await;
+        assert_eq!(
+            got,
+            PromptOutcome::Unavailable(prompt_notify::SILENCED.into()),
+            "reason {reason}"
+        );
+        drop(_srv);
+    }
 }
