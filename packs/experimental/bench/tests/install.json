@@ -1,0 +1,9 @@
+{
+  "install": {
+    "documents": [
+      "DatastoreToolSurface/bench-baselines",
+      "Page/bench"
+    ],
+    "slots": []
+  }
+}

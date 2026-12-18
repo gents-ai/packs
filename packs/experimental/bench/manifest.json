@@ -1,0 +1,33 @@
+{
+  "manifest_version": 1,
+  "name": "bench",
+  "namespace": "gents",
+  "version": "0.1.0",
+  "description": "Gents Bench desktop UI pack: compare model scorecards against BenchBaseline reference runs, inspect eval cases and grading criteria, launch single-case or batch trials, and watch live runs.",
+  "authors": [
+    "gents-ai contributors"
+  ],
+  "tags": [
+    "eval",
+    "benchmark",
+    "desktop"
+  ],
+  "config": "pack_config.json",
+  "dependencies": [],
+  "schemas": [
+    "schemas/bench_baseline.graphql"
+  ],
+  "assets": [
+    "README.md",
+    "fixtures/reference_baselines.json",
+    "pack_config.json",
+    "pages/bench/page.css",
+    "pages/bench/page.js",
+    "schemas/bench_baseline.graphql",
+    "tests/bench_eval_client_test.mjs",
+    "tests/bench_model_test.mjs",
+    "tests/contract.json",
+    "tests/install.json",
+    "tests/page_logic.mjs"
+  ]
+}
