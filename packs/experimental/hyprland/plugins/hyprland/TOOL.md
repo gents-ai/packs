@@ -4,8 +4,10 @@ Observe and control the operator's Hyprland desktop. Work happens in the
 **agent workspace `gents`**, a normal workspace in the operator's bar, unless
 the operator asks otherwise: launch apps there and act on them. By default the
 operator's view **follows** the agent: an `act` batch that works in `gents`
-first switches their view there and leaves it there, so they watch what you do.
-Do not try to switch it back; they move on when they want.
+first switches their view there and leaves it there, so they can watch and
+step in. Do not try to switch it back; they move on when they want. Only when
+the operator asks for it (e.g. "do this in the background"), pass
+`"view": "background"` on that `act` call.
 
 ## Loop
 
@@ -20,7 +22,8 @@ Do not try to switch it back; they move on when they want.
 
    Pass `"ocr": true` to also get the text read from the image (needs gents/ocr).
 3. `{"op": "act", "snapshot": "<id>", "lines": ["press #7"]}`: run 1 to 32
-   command lines against that observation.
+   command lines against that observation. Optional `"view"`: `"follow"`
+   (default) or `"background"` (see Modes).
 4. Observe again after anything that changes the window. `#N` only means
    something inside its own snapshot, and snapshots expire.
 
@@ -68,9 +71,18 @@ In **assist** and **pilot**:
 - **`dry_run`**: check the lines against the policy; nothing runs and the view
   is never switched.
 
-The operator can turn follow off (`GENTS_DESKTOP_FOLLOW=0` for the daemon):
-then nothing switches their view, and pilot gives their window and workspace
-back afterwards, as before. `observe` and `windows` never switch the view.
+**`view` on `op: "act"`** chooses per call:
+
+- **`follow`** (the default when omitted): as above. With a hidden `special:`
+  agent workspace it is shown and left shown.
+- **`background`**: work in the agent workspace without switching the
+  operator's view; apps launch there silently, and pilot gives the operator
+  their window and workspace back afterwards. Use it only when the operator
+  asks.
+
+Omitting `view` uses the operator's setting: follow, unless they turned it off
+for the daemon (`GENTS_DESKTOP_FOLLOW=0`). `observe` and `windows` never switch
+the view; `show agent` / `hide agent` always do what they say.
 
 ## Safety (enforced by the daemon, not negotiable)
 

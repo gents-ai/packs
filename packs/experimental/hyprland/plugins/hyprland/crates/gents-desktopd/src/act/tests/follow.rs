@@ -1,12 +1,12 @@
 //! Follow view: the visible named agent workspace `gents`, the once-per-batch
 //! switch (never in a dry run, not when already in view, never back), the
-//! special-workspace variant, follow off, `show`/`hide agent`, and the pilot
-//! end state with follow on and off.
+//! special-workspace variant, follow off, `show`/`hide agent`, the pilot
+//! end state with follow on and off, and the per-call `view` override.
 
 use super::*;
 use crate::act::pilot::{DRIVING_TEXT, ENDED_TEXT};
 use desktop_core::AgentWorkspace;
-use desktop_core::protocol::{MonitorInfo, ViewReport};
+use desktop_core::protocol::{MonitorInfo, View as ViewChoice, ViewReport};
 
 const OPERATOR: &str = "0x1";
 const TARGET: &str = "0x2";
@@ -445,4 +445,87 @@ async fn pilot_dry_run_does_not_switch_or_borrow() {
     let r = env.run(&["type \"hi\""], Mode::DryRun).await;
     assert_eq!(r.view, view(false));
     assert!(env.comp.log().is_empty(), "{:?}", env.comp.log());
+}
+
+// ------------------------------------------------------------------ per-call view
+
+async fn run_view(env: &Env, lines: &[&str], mode: Mode, view: ViewChoice) -> ActResponse {
+    let mut req = env.req(lines, mode);
+    req.view = Some(view);
+    act(&env.deps(), &req).await.unwrap()
+}
+
+#[tokio::test]
+async fn background_call_never_switches_and_launches_silently() {
+    let env = named(true);
+    let r = run_view(
+        &env,
+        &["press #1", "launch \"Pinta\"", "window w1 to agent"],
+        Mode::Assist,
+        ViewChoice::Background,
+    )
+    .await;
+    assert_eq!(r.status, ActStatus::Done, "{r:?}");
+    assert_eq!(r.view, None);
+    assert!(!r.results[0].detail.contains("view"), "{r:?}");
+    assert_eq!(
+        env.comp.log(),
+        [
+            "launch [\"pinta\"] name:gents".to_owned(),
+            "move 0x1 name:gents".to_owned()
+        ]
+    );
+    assert_eq!(env.comp.active(), "4");
+    // The next call without `view` follows again (the daemon default).
+    let r = env.run(&["press #1"], Mode::Assist).await;
+    assert_eq!(r.view, view(true));
+}
+
+#[tokio::test]
+async fn follow_call_overrides_a_daemon_default_of_off() {
+    let env = named(false);
+    let r = run_view(&env, &["press #1"], Mode::Assist, ViewChoice::Follow).await;
+    assert_eq!(r.view, view(true));
+    assert_eq!(env.comp.log(), [switch_to("name:gents")]);
+    assert_eq!(env.comp.active(), "gents");
+    // Special agent workspace: follow shows it.
+    let env = special(false);
+    let r = run_view(&env, &["press #1"], Mode::Assist, ViewChoice::Follow).await;
+    assert!(r.view.unwrap().switched);
+    assert_eq!(env.comp.log(), ["toggle gents"]);
+    assert!(env.comp.agent_visible());
+    // And a dry run still never switches.
+    let env = named(false);
+    let r = run_view(&env, &["press #1"], Mode::DryRun, ViewChoice::Follow).await;
+    assert_eq!(r.view, view(false));
+    assert!(env.comp.log().is_empty());
+}
+
+#[tokio::test]
+async fn pilot_background_call_restores_fully_even_with_follow_on() {
+    let env = named(true);
+    let r = run_view(&env, &["type \"hi\""], Mode::Pilot, ViewChoice::Background).await;
+    assert_eq!(r.status, ActStatus::Done, "{r:?}");
+    assert_eq!(r.view, None);
+    let focus: Vec<String> = env
+        .comp
+        .log()
+        .into_iter()
+        .filter(|l| l.starts_with("focus "))
+        .collect();
+    assert_eq!(
+        focus,
+        [
+            format!("focus {:?}", [FocusStep::Window(TARGET.into())]),
+            format!("focus {:?}", [FocusStep::Window(OPERATOR.into())]),
+        ]
+    );
+    assert_eq!(env.comp.active(), "4");
+    assert_eq!(env.comp.focused().as_deref(), Some(OPERATOR));
+    let p = r.pilot.unwrap();
+    assert!(
+        p.borrowed_focus && p.restored && !p.detail.contains("follow view"),
+        "{p:?}"
+    );
+    assert_released(&env);
 }

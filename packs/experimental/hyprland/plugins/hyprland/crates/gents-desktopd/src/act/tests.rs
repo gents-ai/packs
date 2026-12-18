@@ -876,6 +876,7 @@ impl Env {
             lines: lines.iter().map(|s| (*s).to_owned()).collect(),
             mode,
             snapshot: Some(self.snap_id.clone()),
+            view: None,
         }
     }
 

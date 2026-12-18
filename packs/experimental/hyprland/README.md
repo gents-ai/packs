@@ -8,6 +8,8 @@ Lets a gents agent see and use your Hyprland desktop.
 - **You watch by default (follow view):** when the agent works in `gents`, your
   view switches there once and stays there; it never switches you back. Go
   back with your usual workspace keys, `hide agent`, or SUPER+CTRL+ALT+G.
+  Ask the agent to work "in the background" and it passes `view: background`
+  for that call: same workspace, but your view is left alone.
 - **Modes:**
   - **`assist`** (default) acts through accessibility, in the background.
   - **`pilot`** uses a real virtual keyboard and pointer, visibly, and stops as
@@ -63,7 +65,7 @@ Set these for the daemon with `systemctl --user edit gents-desktopd`
 | Variable | Default | Meaning |
 |---|---|---|
 | `GENTS_DESKTOP_AGENT_WORKSPACE` | `gents` | The agent workspace: a name (`gents`), a number (`9`), or `special:<name>` for a hidden special workspace (the old `special:gents` behaviour). Set the same value in the snippet. |
-| `GENTS_DESKTOP_FOLLOW` | `1` | `0`: never switch your view; the agent works there silently and pilot gives your window back afterwards. |
+| `GENTS_DESKTOP_FOLLOW` | `1` | `0`: by default do not switch your view; the agent works there silently and pilot gives your window back afterwards. A call with `view: follow` still switches. |
 | `GENTS_DESKTOP_PORT` | `18776` | Loopback port (the pack must use the same). |
 
 ## Development

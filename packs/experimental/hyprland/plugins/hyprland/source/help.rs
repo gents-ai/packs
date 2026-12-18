@@ -19,7 +19,8 @@ Typical loop:
 
 const COMMANDS: &str = "\
 One command per line, 1 to 32 lines. `#N` = element from the snapshot, `wN` =
-window from op=windows, `@x,y` = pixel in the snapshot image.
+window from op=windows, `@x,y` = pixel in the snapshot image. op=act also takes
+mode=assist|dry_run|pilot and view=follow|background (see topic modes).
 
 assist and pilot:
   press #N | focus #N | select #N | check #N
@@ -53,8 +54,13 @@ mode=pilot: real virtual keyboard and pointer. The daemon focuses the target
   immediately. Use it only when assist cannot do the job.
 mode=dry_run: parse and check the lines against the policy; nothing runs and
   the view is never switched.
-If the operator turned follow off (GENTS_DESKTOP_FOLLOW=0), the agent works
-  without switching their view, and pilot gives their window back.";
+view=follow|background on op=act chooses per call:
+  follow (the default) switches the operator's view to the agent workspace
+  so they can watch and step in (a special: workspace is shown);
+  background works there without switching (silent launch) and pilot gives
+  their window and workspace back. Use background only when the operator
+  asks (e.g. \"do this in the background\"). Without view, the operator's
+  setting applies: follow, unless they set GENTS_DESKTOP_FOLLOW=0.";
 
 const SAFETY: &str = "\
 The daemon checks every line before it runs:

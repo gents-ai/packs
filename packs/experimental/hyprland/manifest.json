@@ -126,6 +126,11 @@
             "minLength": 1,
             "description": "op=act: the snapshot id from the observe whose #N / @x,y the lines use."
           },
+          "view": {
+            "type": "string",
+            "enum": ["follow", "background"],
+            "description": "op=act: follow (default) switches the operator's view to the agent workspace so they can watch and step in; background works there without switching. Use background only when the operator asks."
+          },
           "reason": {
             "type": "string",
             "description": "op=stop: why (shown to the operator)."

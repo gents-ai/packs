@@ -20,7 +20,8 @@
 //! `deadline`, `operator_took_over`, `focus_lost`); a dry run reports every
 //! line.
 //!
-//! **Follow view** ([`crate::view`]): with follow on, a batch that works on
+//! **Follow view** ([`crate::view`]): `ActRequest::view` chooses per call
+//! (`follow` / `background`; none: the daemon default). With follow, a batch that works on
 //! the agent workspace (launch, a line whose target window is there, a move
 //! into it) first switches the operator's view to it, once, before the first
 //! line, unless it is already in view; never in a dry run. It is reported in
@@ -316,9 +317,10 @@ pub async fn act(deps: &ActDeps<'_>, req: &ActRequest) -> Result<ActResponse, Ap
         deadline: Instant::now() + deps.config.deadline,
         binds: None,
         pilot: None,
+        follow: deps.view.follows(req.view),
     };
     if slot.is_some() {
-        run.pilot = Some(pilot::Pilot::start(deps).await);
+        run.pilot = Some(pilot::Pilot::start(deps, run.follow).await);
     }
     let follow = run.follow_view(&cmds).await;
     let outcome = AssertUnwindSafe(run.lines(&cmds)).catch_unwind().await;
@@ -404,7 +406,7 @@ impl Run<'_, '_> {
     async fn follow_view(&mut self, cmds: &[Command]) -> Option<(ViewReport, Option<String>)> {
         let deps = self.deps;
         let view = deps.view;
-        if !view.follow() {
+        if !self.follow {
             return None;
         }
         let d = deps.compositor.desktop().await.ok()?;
@@ -602,6 +604,8 @@ struct Run<'a, 'd> {
     binds: Option<Result<Vec<Chord>, String>>,
     /// The pilot lease state (`mode: pilot` only).
     pilot: Option<pilot::Pilot>,
+    /// This call follows the agent (per-call `view`, else the daemon default).
+    follow: bool,
 }
 
 fn element_action(cmd: &Command) -> Option<ElementAction> {
@@ -1161,7 +1165,7 @@ impl Run<'_, '_> {
             ));
         }
         if want
-            && view.follow()
+            && self.follow
             && let Some(p) = self.pilot.as_mut()
         {
             p.note_operator(&desktop, view);

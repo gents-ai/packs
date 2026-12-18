@@ -41,6 +41,8 @@ fn help_describes_the_visible_agent_workspace_and_follow() {
     assert!(
         modes.contains("view: {switched, workspace}") && modes.contains("GENTS_DESKTOP_FOLLOW=0")
     );
+    assert!(modes.contains("view=follow|background") && modes.contains("only when the operator"));
+    assert!(text("commands").contains("view=follow|background"));
     assert!(text("setup").contains("SUPER+CTRL+ALT+G"));
 }
 
@@ -106,6 +108,31 @@ fn first_round_calls_the_daemon_with_auth() {
     let body: Value = serde_json::from_str(r["body"].as_str().unwrap()).unwrap();
     assert_eq!(body["mode"], "assist");
     assert_eq!(body["lines"][0], "launch \"papers\"");
+    // No `view`: the daemon default, and the field is not sent at all.
+    assert!(body.get("view").is_none(), "{body}");
+}
+
+#[test]
+fn act_view_is_passed_through_and_checked() {
+    for view in ["follow", "background"] {
+        let v = run(&with_host(
+            json!({"op": "act", "lines": ["launch \"papers\""], "view": view}),
+        ));
+        let r = &v["http_calls"]["requests"][0];
+        let body: Value = serde_json::from_str(r["body"].as_str().unwrap()).unwrap();
+        assert_eq!(body["view"], view, "{body}");
+    }
+    for bad in [json!("hidden"), json!(true), json!(null)] {
+        let v = run(&with_host(
+            json!({"op": "act", "lines": ["wait 5"], "view": bad}),
+        ));
+        if bad.is_null() {
+            // null is the same as leaving it out.
+            assert!(v["http_calls"].is_object(), "{v}");
+        } else {
+            assert_eq!(v["code"], "invalid_input", "{bad}: {v}");
+        }
+    }
 }
 
 #[test]

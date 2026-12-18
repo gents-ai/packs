@@ -13,7 +13,7 @@ mod help;
 use std::io::{Read, Write};
 
 use desktop_core::protocol::{
-    self, ActRequest, Mode, ObserveRequest, ObserveResponse, PROTOCOL_VERSION, StopRequest,
+    self, ActRequest, Mode, ObserveRequest, ObserveResponse, PROTOCOL_VERSION, StopRequest, View,
     WindowTarget, WindowsRequest, paths,
 };
 use serde_json::{Map, Value, json};
@@ -34,7 +34,7 @@ const HOST_FIELDS: [&str; 7] = [
     "model_calls",
 ];
 
-const KNOWN_FIELDS: [&str; 13] = [
+const KNOWN_FIELDS: [&str; 14] = [
     "op",
     "topic",
     "workspace",
@@ -47,6 +47,7 @@ const KNOWN_FIELDS: [&str; 13] = [
     "lines",
     "mode",
     "snapshot",
+    "view",
     "reason",
 ];
 
@@ -224,10 +225,18 @@ fn act_request(o: &Map<String, Value>) -> Result<ActRequest, String> {
         Some(m) => serde_json::from_value(json!(m))
             .map_err(|_| format!("unknown mode {m:?}; use assist, dry_run or pilot"))?,
     };
+    let view: Option<View> = match opt_str(o, "view")? {
+        None => None,
+        Some(v) => Some(
+            serde_json::from_value(json!(v))
+                .map_err(|_| format!("unknown view {v:?}; use follow or background"))?,
+        ),
+    };
     let req = ActRequest {
         lines,
         mode,
         snapshot: opt_str(o, "snapshot")?.map(str::to_owned),
+        view,
     };
     // Parse here too, so a typo costs no round trip; the daemon re-checks.
     req.commands().map_err(|e| e.to_string())?;

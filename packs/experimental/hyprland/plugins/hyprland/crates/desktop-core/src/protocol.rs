@@ -578,6 +578,34 @@ pub struct ObserveResponse {
 
 // ---------------------------------------------------------------- act
 
+/// Per-call view choice of an `act` batch (`ActRequest::view`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum View {
+    /// Switch the operator's view to the agent workspace so they can watch
+    /// and step in (a `special:` agent workspace is shown).
+    Follow,
+    /// Work in the agent workspace without switching the operator's view;
+    /// pilot gives their window and workspace back afterwards.
+    Background,
+}
+
+impl View {
+    /// Wire name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Follow => "follow",
+            Self::Background => "background",
+        }
+    }
+}
+
+impl fmt::Display for View {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// `POST /v1/act`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -590,6 +618,11 @@ pub struct ActRequest {
     /// Snapshot id; required when a line uses `#N` or `@x,y`.
     #[serde(default)]
     pub snapshot: Option<String>,
+    /// Follow view for this call; `None` is the daemon default (follow,
+    /// unless the operator set `GENTS_DESKTOP_FOLLOW=0`). Omitted on the wire
+    /// when `None`, so older daemons keep accepting requests without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<View>,
 }
 
 impl ActRequest {
@@ -939,6 +972,7 @@ mod tests {
             lines: vec!["wait 5".into(), "press #3".into()],
             mode: Mode::Assist,
             snapshot: None,
+            view: None,
         };
         assert_eq!(
             req.commands().unwrap_err(),
@@ -950,8 +984,29 @@ mod tests {
             lines: vec!["show agent".into()],
             mode: Mode::Assist,
             snapshot: None,
+            view: None,
         };
         assert!(req.commands().is_ok());
+    }
+
+    #[test]
+    fn act_view_is_optional_and_closed() {
+        let req: ActRequest = serde_json::from_str(r#"{"lines": ["wait 5"]}"#).unwrap();
+        assert_eq!(req.view, None);
+        // Absent on the wire when unset (older daemons deny unknown fields).
+        assert!(!serde_json::to_string(&req).unwrap().contains("view"));
+        for (wire, want) in [("follow", View::Follow), ("background", View::Background)] {
+            let req: ActRequest =
+                serde_json::from_str(&format!(r#"{{"lines": ["wait 5"], "view": "{wire}"}}"#))
+                    .unwrap();
+            assert_eq!(req.view, Some(want));
+            assert_eq!(want.to_string(), wire);
+            assert!(serde_json::to_string(&req).unwrap().contains(wire));
+        }
+        assert!(
+            serde_json::from_str::<ActRequest>(r#"{"lines": ["wait 5"], "view": "hidden"}"#)
+                .is_err()
+        );
     }
 
     #[test]

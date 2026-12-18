@@ -87,7 +87,12 @@ there with `follow = false`, `observe window=agent` and `window wN to agent`
 mean it, the policy's "assist moves only to or from the agent workspace" uses
 it, and `doctor` reports it (`agent_workspace`, `agent_view`).
 
-**Follow view** is on by default (`GENTS_DESKTOP_FOLLOW=0` turns it off):
+**Follow view** is on by default (`GENTS_DESKTOP_FOLLOW=0` turns the default
+off). `ActRequest.view` (`follow` | `background`, optional, plugin field
+`view`) overrides it per call: `background` never switches (silent launch,
+full pilot restore), `follow` switches even when the default is off (a
+`special:` agent workspace is shown). Without it the daemon default applies.
+In the rules below, "follow on" means this call follows:
 
 - An `act` batch that works on the agent workspace (`launch`, `window wN to
   agent`, or any line allowed in the mode whose target window, `wN` or the
@@ -108,7 +113,8 @@ it, and `doctor` reports it (`agent_workspace`, `agent_view`).
 - `show agent` switches to the agent workspace and records the workspace the
   operator was on; `hide agent` goes back to it (else Hyprland's `previous`).
   A special agent workspace is toggled. These two work the same with follow off.
-- With follow off nothing switches the view (the previous silent behaviour).
+- With follow off (or `view: background`) nothing switches the view (the
+  previous silent behaviour).
 
 ## `/v1/act` (M5: assist and dry run)
 

@@ -9,7 +9,8 @@
 //! line, stop, takeover, panic). It releases all keys and buttons, destroys
 //! the devices, removes the window borders, puts the view and focus in their
 //! end state and replaces the notification with a short "stopped driving"
-//! note. The end state depends on follow view ([`crate::view`]):
+//! note. The end state depends on follow view ([`crate::view`]) for this
+//! call (`view: background`, or the daemon default off, is "follow off"):
 //!
 //! - **Follow off:** the operator's focused window, workspace and the agent
 //!   workspace visibility are restored as they were.
@@ -138,6 +139,8 @@ pub struct Pilot {
     focused_by_us: Vec<String>,
     /// Windows with the pilot border.
     marked: Vec<String>,
+    /// This call follows the agent (keep the view at the end).
+    follow: bool,
     notes: Vec<String>,
 }
 
@@ -293,7 +296,7 @@ fn chord_ctrl_a() -> Chord {
 
 impl Pilot {
     /// Starts the lease: cursor baseline, input session, indicator.
-    pub async fn start(deps: &ActDeps<'_>) -> Self {
+    pub async fn start(deps: &ActDeps<'_>, follow: bool) -> Self {
         let expected = deps.compositor.cursor_pos().await.ok();
         let session = match deps.input {
             None => Err("virtual input is not available in this daemon".to_owned()),
@@ -324,6 +327,7 @@ impl Pilot {
             driving: None,
             focused_by_us: Vec::new(),
             marked: Vec::new(),
+            follow,
             notes: Vec::new(),
         }
     }
@@ -961,7 +965,7 @@ impl Pilot {
         let borrowed = self.borrowed;
         let mut restored = true;
         if let Some(saved) = self.saved.take() {
-            match restore(deps, &saved, &self.focused_by_us).await {
+            match restore(deps, &saved, &self.focused_by_us, self.follow).await {
                 Ok(note) => notes.push(note),
                 Err(e) => {
                     restored = false;
@@ -1026,11 +1030,17 @@ fn special_shown(d: &Desktop, name: &str) -> bool {
 /// Follow off: back to `saved` (window, workspace, agent visibility).
 /// Follow on while the agent workspace is in view: the view stays; focus
 /// returns to the saved window only if that window is in view.
-fn restore_steps(saved: &SavedFocus, d: &Desktop, ours: &[String], view: &View) -> Vec<FocusStep> {
+fn restore_steps(
+    saved: &SavedFocus,
+    d: &Desktop,
+    ours: &[String],
+    view: &View,
+    follow: bool,
+) -> Vec<FocusStep> {
     let agent = view.agent();
     let mut steps = Vec::new();
     let shown = view.agent_shown(d);
-    let keep_view = view.follow() && shown;
+    let keep_view = follow && shown;
     if !keep_view
         && shown
         && !saved.agent_shown
@@ -1087,6 +1097,7 @@ async fn restore(
     deps: &ActDeps<'_>,
     saved: &SavedFocus,
     ours: &[String],
+    follow: bool,
 ) -> Result<String, String> {
     let mut last_err = String::new();
     for attempt in 0..=RESTORE_ATTEMPTS {
@@ -1095,10 +1106,10 @@ async fn restore(
             .desktop()
             .await
             .map_err(|e| format!("cannot read windows to restore focus: {e}"))?;
-        let steps = restore_steps(saved, &d, ours, deps.view);
+        let steps = restore_steps(saved, &d, ours, deps.view, follow);
         if steps.is_empty() {
             let agent = deps.view.agent();
-            return Ok(if deps.view.follow() && deps.view.agent_shown(&d) {
+            return Ok(if follow && deps.view.agent_shown(&d) {
                 if attempt == 0 {
                     format!(
                         "follow view: the view stays on the agent workspace {agent}; focus stays on the agent window"

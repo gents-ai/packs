@@ -238,6 +238,7 @@ fn act_req(lines: &[&str], mode: Mode, snapshot: Option<&str>) -> ActRequest {
         lines: lines.iter().map(|s| (*s).to_owned()).collect(),
         mode,
         snapshot: snapshot.map(str::to_owned),
+        view: None,
     }
 }
 
@@ -337,6 +338,20 @@ async fn act_validation_dry_run_and_assist() {
     assert_eq!(v["results"][0]["command"], "key ctrl+a");
     // `key` is not allowed in assist, so the batch does not follow.
     assert!(v.get("view").is_none(), "{v}");
+    // Per-call `view`: background never reports a switch; follow does.
+    for (view, reported) in [("background", false), ("follow", true)] {
+        let v: serde_json::Value = post(
+            &s.url,
+            paths::ACT,
+            TOKEN,
+            &serde_json::json!({"lines": ["press #1"], "snapshot": s.snapshot, "view": view}),
+            T,
+        )
+        .await
+        .unwrap();
+        assert_eq!(v["status"], "done", "{v}");
+        assert_eq!(v.get("view").is_some(), reported, "{view}: {v}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

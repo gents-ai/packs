@@ -108,6 +108,7 @@ async fn already_focused_target_is_not_borrowed() {
             lines: vec!["type \"ls\"".into()],
             mode: Mode::Pilot,
             snapshot: None,
+            view: None,
         },
     )
     .await

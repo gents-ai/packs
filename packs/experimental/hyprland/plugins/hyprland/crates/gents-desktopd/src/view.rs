@@ -13,7 +13,7 @@ use std::sync::Mutex;
 
 use desktop_backend::{BackendError, Compositor, Desktop, FocusStep};
 use desktop_core::AgentWorkspace;
-use desktop_core::protocol::WindowInfo;
+use desktop_core::protocol::{View as ViewChoice, WindowInfo};
 use desktop_core::workspace::selector_for;
 
 /// Environment variable naming the agent workspace.
@@ -75,9 +75,19 @@ impl View {
         &self.agent
     }
 
-    /// Whether the operator's view follows the agent.
+    /// Whether the operator's view follows the agent by default.
     pub fn follow(&self) -> bool {
         self.follow
+    }
+
+    /// Whether this call follows: the per-call choice wins, else the
+    /// daemon default.
+    pub fn follows(&self, choice: Option<ViewChoice>) -> bool {
+        match choice {
+            Some(ViewChoice::Follow) => true,
+            Some(ViewChoice::Background) => false,
+            None => self.follow,
+        }
     }
 
     /// The workspace recorded by the last switch, if any.
@@ -240,6 +250,16 @@ mod tests {
                 .unwrap_err()
                 .contains(ENV_FOLLOW)
         );
+    }
+
+    #[test]
+    fn per_call_choice_overrides_the_default() {
+        let on = View::default();
+        let off = View::new(AgentWorkspace::default(), false);
+        assert!(on.follows(None) && !off.follows(None));
+        assert!(on.follows(Some(ViewChoice::Follow)) && off.follows(Some(ViewChoice::Follow)));
+        assert!(!on.follows(Some(ViewChoice::Background)));
+        assert!(!off.follows(Some(ViewChoice::Background)));
     }
 
     #[test]
