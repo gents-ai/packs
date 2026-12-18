@@ -64,14 +64,18 @@ fn defaults_to_d3_mini_local_and_maps_context_to_state() {
     assert_eq!(request["method"], "POST");
     assert_eq!(request["url"], "http://127.0.0.1:8000/v1/systemone");
     let body: Value = serde_json::from_str(request["body"].as_str().unwrap()).unwrap();
-    assert!(body.get("model").is_none(), "self-hosted defaults omit model so server picks its loaded model");
+    assert!(
+        body.get("model").is_none(),
+        "self-hosted defaults omit model so server picks its loaded model"
+    );
     assert_eq!(body["state"], input()["context"]);
     assert_eq!(body["questions"], input()["questions"]);
 
     let mut with_model = input();
     with_model["model"] = json!("vllm-sr/d3");
     let out2 = run_with_env(&with_model, |_| None).unwrap();
-    let body2: Value = serde_json::from_str(out2["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
+    let body2: Value =
+        serde_json::from_str(out2["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
     assert_eq!(body2["model"], "vllm-sr/d3");
 }
 
@@ -79,8 +83,14 @@ fn defaults_to_d3_mini_local_and_maps_context_to_state() {
 fn routes_named_presets_and_explicit_origins() {
     for (endpoint, expected_url) in [
         ("local", "http://127.0.0.1:8000/v1/systemone"),
-        ("http://127.0.0.1:9123", "http://127.0.0.1:9123/v1/systemone"),
-        ("https://decision.example.com", "https://decision.example.com/v1/systemone"),
+        (
+            "http://127.0.0.1:9123",
+            "http://127.0.0.1:9123/v1/systemone",
+        ),
+        (
+            "https://decision.example.com",
+            "https://decision.example.com/v1/systemone",
+        ),
     ] {
         let mut i = input();
         i["endpoint"] = json!(endpoint);
@@ -112,10 +122,34 @@ fn rejects_unsafe_or_malformed_endpoints() {
 #[test]
 fn hosted_providers_pin_origin_and_require_allow_listed_key() {
     for (provider, expected_url, env_var, header_name, expect_bearer) in [
-        ("typesafe", "https://api.typesafe.ai/v1/systemone", "TYPESAFE_API_KEY", "authorization", true),
-        ("openrouter", "https://openrouter.ai/api/v1/decisions", "OPENROUTER_API_KEY", "authorization", true),
-        ("openai", "https://api.openai.com/v1/decisions", "OPENAI_API_KEY", "authorization", true),
-        ("google", "https://generativelanguage.googleapis.com/v1beta/decisions", "GEMINI_API_KEY", "x-goog-api-key", false),
+        (
+            "typesafe",
+            "https://api.typesafe.ai/v1/systemone",
+            "TYPESAFE_API_KEY",
+            "authorization",
+            true,
+        ),
+        (
+            "openrouter",
+            "https://openrouter.ai/api/v1/decisions",
+            "OPENROUTER_API_KEY",
+            "authorization",
+            true,
+        ),
+        (
+            "openai",
+            "https://api.openai.com/v1/decisions",
+            "OPENAI_API_KEY",
+            "authorization",
+            true,
+        ),
+        (
+            "google",
+            "https://generativelanguage.googleapis.com/v1beta/decisions",
+            "GEMINI_API_KEY",
+            "x-goog-api-key",
+            false,
+        ),
     ] {
         let mut i = input();
         i["provider"] = json!(provider);
@@ -156,7 +190,13 @@ fn openai_wire_codec_encodes_predicate_and_normalizes_array_answers() {
     assert_eq!(body["model"], "gpt-6-luna");
     assert_eq!(body["input"][0]["content"][0]["type"], "input_json");
     assert_eq!(body["input"][0]["content"][1]["type"], "input_image");
-    assert!(body["questions"].as_array().unwrap().iter().any(|q| q["type"] == "predicate"));
+    assert!(
+        body["questions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|q| q["type"] == "predicate")
+    );
 
     let openai_resp = json!({
         "model": "gpt-6-luna",
@@ -187,7 +227,8 @@ fn google_and_typesafe_multimodal_images_and_nemotron_rejection() {
     g["provider"] = json!("google");
     g["images"] = json!([{"mime": "image/png", "data_base64": "BBBB"}]);
     let g_req = run_with_env(&g, |k| (k == "GEMINI_API_KEY").then(|| "gk".into())).unwrap();
-    let g_body: Value = serde_json::from_str(g_req["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
+    let g_body: Value =
+        serde_json::from_str(g_req["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
     assert_eq!(g_body["model"], "gemini-decision-2");
     assert_eq!(g_body["input"][1]["inlineData"]["mimeType"], "image/png");
 
@@ -196,7 +237,12 @@ fn google_and_typesafe_multimodal_images_and_nemotron_rejection() {
     d3["provider"] = json!("d3_mini");
     d3["images"] = json!([{"mime": "image/jpeg", "data_base64": "EEEE"}]);
     let d3_req = run_with_env(&d3, |_| None).unwrap();
-    let d3_body: Value = serde_json::from_str(d3_req["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
+    let d3_body: Value = serde_json::from_str(
+        d3_req["http_calls"]["requests"][0]["body"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(d3_body["state"], d3["context"]);
     assert_eq!(d3_body["images"], json!(["data:image/jpeg;base64,EEEE"]));
 
@@ -245,7 +291,10 @@ fn schema_decodes_typed_record_and_emits_defra_write_without_stamped_or_secret_f
     assert_eq!(write["op"], "insert");
     assert_eq!(write["collection"], "DecisionRecord");
     let fields = write["fields"].as_object().unwrap();
-    assert!(!fields.contains_key("caller_did"), "stamped field must be omitted");
+    assert!(
+        !fields.contains_key("caller_did"),
+        "stamped field must be omitted"
+    );
     assert_eq!(fields["schema_name"], "DarwinActionRisk");
     assert_eq!(fields["schema_hash"], hash1);
     assert_eq!(fields["triggered_by"], "trigger:darwin-safety");
@@ -271,7 +320,10 @@ fn schema_decodes_typed_record_and_emits_defra_write_without_stamped_or_secret_f
     .unwrap();
     assert_ne!(done2["schema_hash"], hash1);
     let fields2 = done2["writes"][0]["fields"].as_object().unwrap();
-    assert!(!fields2.contains_key("tags"), "empty tags must be omitted, never []");
+    assert!(
+        !fields2.contains_key("tags"),
+        "empty tags must be omitted, never []"
+    );
 }
 
 #[test]
@@ -291,9 +343,15 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
     assert_eq!(q["id"], "history");
     assert_eq!(q["query"]["collection"], "DecisionRecord");
     assert_eq!(q["query"]["filter"]["caller_did"]["_eq"], "$caller.did");
-    assert_eq!(q["query"]["filter"]["schema_name"]["_eq"], "DarwinActionRisk");
+    assert_eq!(
+        q["query"]["filter"]["schema_name"]["_eq"],
+        "DarwinActionRisk"
+    );
     assert_eq!(q["query"]["filter"]["schema_hash"]["_eq"], "sha256:abc");
-    assert_eq!(q["query"]["filter"]["triggered_by"]["_eq"], "tool:darwin/act");
+    assert_eq!(
+        q["query"]["filter"]["triggered_by"]["_eq"],
+        "tool:darwin/act"
+    );
     assert_eq!(q["query"]["order"]["recorded_at"], "DESC");
     assert_eq!(q["query"]["limit"], MAX_HISTORY_LIMIT);
 
@@ -371,7 +429,11 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
 
     // `tag` is pushed into the datastore via the list operator `_any`, so a
     // tag-filtered page sees the newest matching rows, not just the newest rows.
-    let tag_req = run_with_env(&json!({"op": "history", "tag": "visual", "limit": 3}), |_| None).unwrap();
+    let tag_req = run_with_env(
+        &json!({"op": "history", "tag": "visual", "limit": 3}),
+        |_| None,
+    )
+    .unwrap();
     let tq = &tag_req["data_calls"]["requests"][0]["query"];
     assert_eq!(tq["filter"]["tags"]["_any"]["_eq"], "visual");
     assert_eq!(tq["limit"], MAX_HISTORY_LIMIT);
@@ -489,7 +551,11 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
 
 #[test]
 fn health_op_hits_health_route_and_decodes_status() {
-    let req = run_with_env(&json!({"op": "health", "endpoint": "local", "http_calls": true}), |_| None).unwrap();
+    let req = run_with_env(
+        &json!({"op": "health", "endpoint": "local", "http_calls": true}),
+        |_| None,
+    )
+    .unwrap();
     assert_eq!(req["http_calls"]["requests"][0]["method"], "GET");
     assert_eq!(
         req["http_calls"]["requests"][0]["url"],

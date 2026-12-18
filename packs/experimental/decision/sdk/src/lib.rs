@@ -392,11 +392,7 @@ impl DecisionReply {
 
     /// Sums probability mass for score indices `>= min_index` (e.g., High + Critical).
     pub fn tail_prob_from(&self, field: &str, min_index: usize) -> Option<f64> {
-        let probs = self
-            .answers
-            .get(field)?
-            .get("probabilities")?
-            .as_object()?;
+        let probs = self.answers.get(field)?.get("probabilities")?.as_object()?;
         let mut sum = 0.0;
         let mut saw_any = false;
         for (k, v) in probs {
@@ -432,10 +428,7 @@ mod tests {
                 .field("irreversible", FieldSpec::boolean("Is this irreversible?"))
                 .field(
                     "risk",
-                    FieldSpec::score(
-                        "Rate risk",
-                        &["Safe", "Low", "Medium", "High", "Critical"],
-                    ),
+                    FieldSpec::score("Rate risk", &["Safe", "Low", "Medium", "High", "Critical"]),
                 )
                 .field(
                     "route",

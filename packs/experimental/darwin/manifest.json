@@ -6,7 +6,18 @@
     "plugins/darwin/TOOL.md",
     "tests/content.json",
     "tests/install.json",
-    "worker/darwin_worker.swift"
+    "worker/darwin_worker.swift",
+    "worker/sources/accessibility.swift",
+    "worker/sources/action_execution.swift",
+    "worker/sources/activity_overlay.swift",
+    "worker/sources/capture.swift",
+    "worker/sources/desktop_engine.swift",
+    "worker/sources/human_input_tap.swift",
+    "worker/sources/inspect_and_label.swift",
+    "worker/sources/main.swift",
+    "worker/sources/ocr_and_keyboard.swift",
+    "worker/sources/spaces_focus.swift",
+    "worker/sources/types.swift"
   ],
   "authors": [
     "gents contributors"

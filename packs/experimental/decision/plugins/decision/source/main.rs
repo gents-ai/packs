@@ -18,9 +18,9 @@ use std::io::{Read, Write};
 use serde_json::{Map, Value, json};
 
 use crate::providers::{
-    ALLOW_ENV_KEYS, DECIDE_ROUTE, DEFAULT_ENDPOINT, Endpoint, HEALTH_ROUTE, MAX_IMAGES,
-    MAX_IMAGE_BASE64_BYTES, PRESETS, Provider, build_decide_request, lookup_api_key,
-    normalize_answers, parse_api_key_env, parse_images, resolve_target,
+    ALLOW_ENV_KEYS, DECIDE_ROUTE, DEFAULT_ENDPOINT, Endpoint, HEALTH_ROUTE, MAX_IMAGE_BASE64_BYTES,
+    MAX_IMAGES, PRESETS, Provider, build_decide_request, lookup_api_key, normalize_answers,
+    parse_api_key_env, parse_images, resolve_target,
 };
 use crate::schema::{
     CompiledSchema, MAX_CRITERIA, MAX_QUESTIONS, MAX_TAGS, build_record_write, compile_schema,
@@ -224,12 +224,12 @@ fn parse_optional_nonempty_str<'a>(
 
 fn parse_triggered_by(input: &Map<String, Value>) -> Result<Option<&str>, Failure> {
     let val = parse_optional_nonempty_str(input, "triggered_by")?;
-    if let Some(s) = val {
-        if s.chars().count() > MAX_TRIGGERED_BY_CHARS {
-            return Err(invalid(format!(
-                "triggered_by exceeds {MAX_TRIGGERED_BY_CHARS} characters"
-            )));
-        }
+    if let Some(s) = val
+        && s.chars().count() > MAX_TRIGGERED_BY_CHARS
+    {
+        return Err(invalid(format!(
+            "triggered_by exceeds {MAX_TRIGGERED_BY_CHARS} characters"
+        )));
     }
     Ok(val)
 }
@@ -305,10 +305,10 @@ fn normalize_rfc3339_millis(raw: &str) -> Option<String> {
     {
         return None;
     }
-    if let Some(frac) = frac {
-        if frac.is_empty() || frac.len() > 9 || !frac.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
+    if let Some(frac) = frac
+        && (frac.is_empty() || frac.len() > 9 || !frac.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
     }
     let millis = match frac {
         Some(frac) => format!("{:0<3}", &frac[..frac.len().min(3)]),
@@ -398,12 +398,12 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
     let tag_filter = parse_optional_nonempty_str(input, "tag")?;
     let since = parse_history_bound(input, "since")?;
     let until = parse_history_bound(input, "until")?;
-    if let (Some(low), Some(high)) = (since.as_deref(), until.as_deref()) {
-        if low > high {
-            return Err(invalid(format!(
-                "since {low:?} is after until {high:?}; swap the bounds for an inclusive window"
-            )));
-        }
+    if let (Some(low), Some(high)) = (since.as_deref(), until.as_deref())
+        && low > high
+    {
+        return Err(invalid(format!(
+            "since {low:?} is after until {high:?}; swap the bounds for an inclusive window"
+        )));
     }
     let limit = parse_history_limit(input)?;
     let offset = parse_history_offset(input)?;
@@ -440,15 +440,15 @@ fn run_history(input: &Map<String, Value>) -> Result<Value, Failure> {
                     .get("recorded_at")
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty());
-                if let Some(lo) = since.as_deref() {
-                    if !ts.is_some_and(|t| t >= lo) {
-                        return false;
-                    }
+                if let Some(lo) = since.as_deref()
+                    && !ts.is_some_and(|t| t >= lo)
+                {
+                    return false;
                 }
-                if let Some(hi) = until.as_deref() {
-                    if !ts.is_some_and(|t| t <= hi) {
-                        return false;
-                    }
+                if let Some(hi) = until.as_deref()
+                    && !ts.is_some_and(|t| t <= hi)
+                {
+                    return false;
                 }
                 true
             })
@@ -792,10 +792,7 @@ fn decide_answer(
         filtered_answers.insert(name.clone(), answered.clone());
     }
 
-    let response_model = body
-        .get("model")
-        .and_then(Value::as_str)
-        .or(fallback_model);
+    let response_model = body.get("model").and_then(Value::as_str).or(fallback_model);
     let typed_record = compiled_schema.map(|s| decode_typed_record(s, &filtered_answers));
     let schema_hash = compute_schema_hash(schema_name, questions, compiled_schema);
 
@@ -822,10 +819,7 @@ fn decide_answer(
     if !image_hashes.is_empty() {
         out.insert("image_hashes".into(), json!(image_hashes));
     }
-    out.insert(
-        "answers".into(),
-        Value::Object(filtered_answers.clone()),
-    );
+    out.insert("answers".into(), Value::Object(filtered_answers.clone()));
     if let Some(ref rec) = typed_record {
         out.insert("record".into(), Value::Object(rec.clone()));
     }

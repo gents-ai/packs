@@ -273,7 +273,11 @@ fn round() {
             Err(err) if err.error.contains("requires environment variable") => {
                 json!("refuse_missing_key")
             }
-            Err(err) if err.error.contains("is text-only and does not accept images") => {
+            Err(err)
+                if err
+                    .error
+                    .contains("is text-only and does not accept images") =>
+            {
                 json!("refuse_images")
             }
             Err(err) if err.error.contains("bytes of work") => json!("refuse_work"),

@@ -10,7 +10,9 @@ fn service() -> Value {
 
 #[test]
 fn help_works_offline_without_service() {
-    for topic in ["overview", "commands", "modes", "safety", "decision", "setup"] {
+    for topic in [
+        "overview", "commands", "modes", "safety", "decision", "setup",
+    ] {
         let out = run(&json!({"op": "help", "topic": topic})).unwrap();
         assert_eq!(out["ok"], true);
         assert_eq!(out["op"], "help");
@@ -81,7 +83,10 @@ fn element_act_inspects_authoritative_worker_first_then_takes_fast_path() {
         }
     }))
     .unwrap();
-    assert_eq!(r2["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
+    assert_eq!(
+        r2["http_calls"]["requests"][0]["url"],
+        "http://127.0.0.1:18775/act"
+    );
     assert_eq!(
         r2["http_calls"]["state"]["safety_report"][0]["fast_path"],
         true
@@ -177,7 +182,12 @@ fn hard_deny_catches_evasions_and_split_lines_and_cannot_be_confirmed() {
 
 #[test]
 fn modifier_order_cannot_bypass_always_confirm_combos() {
-    for combo in ["shift+cmd+q", "cmd+shift+q", "opt+cmd+w", "shift+cmd+backspace"] {
+    for combo in [
+        "shift+cmd+q",
+        "cmd+shift+q",
+        "opt+cmd+w",
+        "shift+cmd+backspace",
+    ] {
         let out = run(&json!({
             "op": "act",
             "mode": "drive",
@@ -189,7 +199,10 @@ fn modifier_order_cannot_bypass_always_confirm_combos() {
         }))
         .unwrap();
         assert_eq!(out["ok"], false, "combo {combo} must confirm");
-        assert_eq!(out["status"], "needs_confirmation", "combo {combo} must confirm");
+        assert_eq!(
+            out["status"], "needs_confirmation",
+            "combo {combo} must confirm"
+        );
     }
 }
 
@@ -224,7 +237,12 @@ fn back_out_word_with_risky_stem_still_requires_confirmation() {
 
 #[test]
 fn open_refuses_flags_and_filesystem_paths() {
-    for bad in ["open \"-n\"", "open \"/tmp/evil.app\"", "open \"~/evil.sh\"", "open \"file:///etc/passwd\""] {
+    for bad in [
+        "open \"-n\"",
+        "open \"/tmp/evil.app\"",
+        "open \"~/evil.sh\"",
+        "open \"file:///etc/passwd\"",
+    ] {
         assert!(
             run(&json!({"op": "act", "mode": "dry_run", "lines": [bad]})).is_err(),
             "{bad} must be rejected"
@@ -255,7 +273,8 @@ fn aborted_worker_execution_never_reports_ok_true() {
 
 #[test]
 fn instant_phrase_preserves_type_punctuation_and_fixes_open_the() {
-    let r1 = run(&json!({"op": "instant", "phrase": "open the Safari", "mode": "dry_run"})).unwrap();
+    let r1 =
+        run(&json!({"op": "instant", "phrase": "open the Safari", "mode": "dry_run"})).unwrap();
     assert_eq!(r1["planned"][0]["args"]["target"], "Safari");
     let r2 = run(&json!({"op": "instant", "phrase": "type What?", "mode": "dry_run"})).unwrap();
     assert_eq!(r2["planned"][0]["args"]["text"], "What?");
@@ -316,7 +335,8 @@ fn act_risk_check_captures_in_memory_frame_and_attaches_it_to_multimodal_decisio
         r1["http_calls"]["requests"][0]["url"],
         "http://127.0.0.1:18775/inspect_elements"
     );
-    let r1_body: Value = serde_json::from_str(r1["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
+    let r1_body: Value =
+        serde_json::from_str(r1["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
     assert_eq!(r1_body["include_image"], true);
     assert_eq!(r1_body["marker_points"], json!([{"x": 520, "y": 310}]));
 
@@ -543,7 +563,12 @@ fn confirmation_requires_exact_action_bound_confirm_digest() {
     }))
     .unwrap();
     assert_eq!(bare["status"], "needs_confirmation");
-    assert!(bare["confirm_error"].as_str().unwrap().contains("confirm_digest"));
+    assert!(
+        bare["confirm_error"]
+            .as_str()
+            .unwrap()
+            .contains("confirm_digest")
+    );
 
     // Reusing the digest on a DIFFERENT action/line is refused!
     let wrong = run(&json!({
@@ -560,7 +585,12 @@ fn confirmation_requires_exact_action_bound_confirm_digest() {
     }))
     .unwrap();
     assert_eq!(wrong["status"], "needs_confirmation");
-    assert!(wrong["confirm_error"].as_str().unwrap().contains("does not match"));
+    assert!(
+        wrong["confirm_error"]
+            .as_str()
+            .unwrap()
+            .contains("does not match")
+    );
 
     // Supplying the EXACT matching confirm_digest dispatches `/act`!
     let ok = run(&json!({
@@ -576,7 +606,10 @@ fn confirmation_requires_exact_action_bound_confirm_digest() {
         "http_results": {"worker": {"status": 200, "body": base_inspect}}
     }))
     .unwrap();
-    assert_eq!(ok["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
+    assert_eq!(
+        ok["http_calls"]["requests"][0]["url"],
+        "http://127.0.0.1:18775/act"
+    );
 }
 
 #[test]
@@ -609,8 +642,7 @@ fn address_bar_and_url_schemes_never_fast_path() {
     }))
     .unwrap();
     assert_eq!(
-        chrome_out["tool_calls"]["requests"][0]["tool_name"],
-        "decision",
+        chrome_out["tool_calls"]["requests"][0]["tool_name"], "decision",
         "Chrome address bar must be scored by decision model, never fast-pathed"
     );
 
@@ -641,8 +673,7 @@ fn address_bar_and_url_schemes_never_fast_path() {
     }))
     .unwrap();
     assert_eq!(
-        url_out["tool_calls"]["requests"][0]["tool_name"],
-        "decision",
+        url_out["tool_calls"]["requests"][0]["tool_name"], "decision",
         "typing a URL scheme must be scored by decision model"
     );
 
@@ -727,7 +758,10 @@ fn new_command_grammar_parses_ocr_select_and_paste() {
         "click_text \"ok\" sideways",
         "select 4",
     ] {
-        assert!(crate::commands::parse_command_line(bad).is_err(), "{bad} should fail");
+        assert!(
+            crate::commands::parse_command_line(bad).is_err(),
+            "{bad} should fail"
+        );
     }
 }
 
@@ -765,7 +799,11 @@ fn ocr_click_is_drive_only_and_inspects_ocr_refs_first() {
 
 #[test]
 fn ambiguous_or_missing_ocr_targets_fail_closed_before_any_decision() {
-    for (status, expected) in [("ambiguous", "ambiguous_target"), ("not_found", "unresolved_target"), ("low_confidence", "unresolved_target")] {
+    for (status, expected) in [
+        ("ambiguous", "ambiguous_target"),
+        ("not_found", "unresolved_target"),
+        ("low_confidence", "unresolved_target"),
+    ] {
         let out = run(&json!({
             "op": "act",
             "mode": "drive",
@@ -818,7 +856,12 @@ fn ocr_click_on_irreversible_text_needs_digest_bound_confirmation() {
     });
     let paused = run(&base).unwrap();
     assert_eq!(paused["status"], "needs_confirmation");
-    assert!(paused["confirm"][0]["reason"].as_str().unwrap().contains("risky"));
+    assert!(
+        paused["confirm"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("risky")
+    );
     let digest = paused["confirm_digest"].as_str().unwrap().to_owned();
 
     // The digest binds the resolved OCR box: a different box needs fresh approval.
@@ -830,7 +873,12 @@ fn ocr_click_on_irreversible_text_needs_digest_bound_confirmation() {
     moved["http_results"]["worker"]["body"] = json!(ocr_inspect(json!([shifted])));
     let refused = run(&moved).unwrap();
     assert_eq!(refused["status"], "needs_confirmation");
-    assert!(refused["confirm_error"].as_str().unwrap().contains("does not match"));
+    assert!(
+        refused["confirm_error"]
+            .as_str()
+            .unwrap()
+            .contains("does not match")
+    );
 
     let mut ok = base.clone();
     ok["confirmed"] = json!(true);
@@ -841,7 +889,10 @@ fn ocr_click_on_irreversible_text_needs_digest_bound_confirmation() {
     let body: Value = serde_json::from_str(req["body"].as_str().unwrap()).unwrap();
     let args = &body["commands"][0]["args"];
     assert_eq!(body["commands"][0]["verb"], "ocr_click");
-    assert_eq!((args["x"].as_i64(), args["y"].as_i64()), (Some(955), Some(620)));
+    assert_eq!(
+        (args["x"].as_i64(), args["y"].as_i64()),
+        (Some(955), Some(620))
+    );
     assert_eq!(args["ocr_id"], 7);
     assert_eq!(args["frame_seq"], 21);
     assert_eq!(args["matched_text"], "Leave Server");
@@ -892,11 +943,19 @@ fn editable_value_is_context_only_and_never_trips_the_name_floor() {
         "http_results": {"worker": {"status": 200, "body": inspect}}
     }))
     .unwrap();
-    assert_eq!(out["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
-    assert_eq!(out["http_calls"]["state"]["safety_report"][0]["fast_path"], true);
+    assert_eq!(
+        out["http_calls"]["requests"][0]["url"],
+        "http://127.0.0.1:18775/act"
+    );
+    assert_eq!(
+        out["http_calls"]["state"]["safety_report"][0]["fast_path"],
+        true
+    );
 
     // Secure fields never carry a value even if a worker sent one.
-    let meta = crate::safety::ElementMeta::from_json(&json!({"role": "AXSecureTextField", "value": "hunter2"}));
+    let meta = crate::safety::ElementMeta::from_json(
+        &json!({"role": "AXSecureTextField", "value": "hunter2"}),
+    );
     assert!(meta.is_password && meta.value.is_empty());
 }
 
@@ -926,7 +985,12 @@ fn paste_keeps_type_hard_deny_and_multiline_confirmation() {
     }))
     .unwrap();
     assert_eq!(multi["status"], "needs_confirmation");
-    assert!(multi["confirm"][0]["reason"].as_str().unwrap().contains("newlines"));
+    assert!(
+        multi["confirm"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("newlines")
+    );
 }
 
 #[test]
@@ -960,11 +1024,23 @@ fn select_and_leave_names_use_the_existing_element_floor() {
 
 #[test]
 fn observe_forwards_bounded_max_elements() {
-    let out = run(&json!({"op": "observe", "max_elements": 350, "service": service(), "http_calls": true})).unwrap();
-    let body: Value = serde_json::from_str(out["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
+    let out = run(
+        &json!({"op": "observe", "max_elements": 350, "service": service(), "http_calls": true}),
+    )
+    .unwrap();
+    let body: Value =
+        serde_json::from_str(out["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
     assert_eq!(body["max_elements"], 350);
-    assert!(run(&json!({"op": "observe", "max_elements": 0, "service": service(), "http_calls": true})).is_err());
-    assert!(run(&json!({"op": "observe", "max_elements": 501, "service": service(), "http_calls": true})).is_err());
+    assert!(
+        run(&json!({"op": "observe", "max_elements": 0, "service": service(), "http_calls": true}))
+            .is_err()
+    );
+    assert!(
+        run(
+            &json!({"op": "observe", "max_elements": 501, "service": service(), "http_calls": true})
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -1108,10 +1184,15 @@ fn act_forwards_observe_after_and_lifts_post_action_image_part() {
     .unwrap();
     assert_eq!(executed["response"]["ok"], true);
     assert_eq!(executed["response"]["status"], "executed");
-    assert_eq!(executed["response"]["worker"]["observation"]["image_part"], 0);
-    assert!(executed["response"]["worker"]["observation"]
-        .get("image_base64")
-        .is_none());
+    assert_eq!(
+        executed["response"]["worker"]["observation"]["image_part"],
+        0
+    );
+    assert!(
+        executed["response"]["worker"]["observation"]
+            .get("image_base64")
+            .is_none()
+    );
     assert_eq!(
         executed["parts"],
         json!([{"type": "image", "mimeType": "image/jpeg", "data": "POST_ACT_JPEG_B64"}])
@@ -1198,8 +1279,14 @@ fn navigation_fast_path_skips_decision_while_buttons_and_risky_tabs_still_gate()
         "http_results": {"worker": {"status": 200, "body": nav_inspect}}
     }))
     .unwrap();
-    assert_eq!(nav_out["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
-    assert_eq!(nav_out["http_calls"]["state"]["safety_report"][0]["fast_path"], true);
+    assert_eq!(
+        nav_out["http_calls"]["requests"][0]["url"],
+        "http://127.0.0.1:18775/act"
+    );
+    assert_eq!(
+        nav_out["http_calls"]["state"]["safety_report"][0]["fast_path"],
+        true
+    );
     assert_eq!(
         nav_out["http_calls"]["state"]["safety_report"][0]["reason"],
         "cleared read-only element navigation fast path"
@@ -1216,8 +1303,14 @@ fn navigation_fast_path_skips_decision_while_buttons_and_risky_tabs_still_gate()
         "tool_calls": false
     }))
     .unwrap();
-    assert_eq!(scroll_out["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
-    assert_eq!(scroll_out["http_calls"]["state"]["safety_report"][0]["fast_path"], true);
+    assert_eq!(
+        scroll_out["http_calls"]["requests"][0]["url"],
+        "http://127.0.0.1:18775/act"
+    );
+    assert_eq!(
+        scroll_out["http_calls"]["state"]["safety_report"][0]["fast_path"],
+        true
+    );
     assert_eq!(
         scroll_out["http_calls"]["state"]["safety_report"][0]["reason"],
         "cleared non-clicking pointer navigation fast path"
@@ -1262,7 +1355,10 @@ fn navigation_fast_path_skips_decision_while_buttons_and_risky_tabs_still_gate()
         "http_results": {"worker": {"status": 200, "body": select_child_inspect}}
     }))
     .unwrap();
-    assert_eq!(select_child["tool_calls"]["requests"][0]["tool_name"], "decision");
+    assert_eq!(
+        select_child["tool_calls"]["requests"][0]["tool_name"],
+        "decision"
+    );
 
     // 3. `AXButton` still requires decision/confirmation (never fast-paths).
     let btn_out = run(&json!({
@@ -1287,7 +1383,9 @@ fn navigation_fast_path_skips_decision_while_buttons_and_risky_tabs_still_gate()
     }))
     .unwrap();
     let obs_body: Value = serde_json::from_str(
-        compact_obs["http_calls"]["requests"][0]["body"].as_str().unwrap(),
+        compact_obs["http_calls"]["requests"][0]["body"]
+            .as_str()
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(obs_body["compact"], true);
@@ -1320,8 +1418,14 @@ fn ax_link_channel_hop_and_terminal_tab_fast_path_while_url_links_still_gate() {
         "http_results": {"worker": {"status": 200, "body": link_inspect}}
     }))
     .unwrap();
-    assert_eq!(chan_out["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
-    assert_eq!(chan_out["http_calls"]["state"]["safety_report"][0]["fast_path"], true);
+    assert_eq!(
+        chan_out["http_calls"]["requests"][0]["url"],
+        "http://127.0.0.1:18775/act"
+    );
+    assert_eq!(
+        chan_out["http_calls"]["state"]["safety_report"][0]["fast_path"],
+        true
+    );
 
     // 2. Raw URL `AXLink` or external-URL `AXLink` ("Continue" -> external site) still consults `gents/decision`.
     for line in ["press #2", "press #4"] {
@@ -1336,7 +1440,10 @@ fn ax_link_channel_hop_and_terminal_tab_fast_path_while_url_links_still_gate() {
             "http_results": {"worker": {"status": 200, "body": link_inspect}}
         }))
         .unwrap();
-        assert_eq!(url_link["tool_calls"]["requests"][0]["tool_name"], "decision", "{line} must consult decision");
+        assert_eq!(
+            url_link["tool_calls"]["requests"][0]["tool_name"], "decision",
+            "{line} must consult decision"
+        );
     }
 
     // 3. A Terminal tab (`AXRadioButton` whose title says "Terminal") fast-paths cleanly.
@@ -1351,8 +1458,14 @@ fn ax_link_channel_hop_and_terminal_tab_fast_path_while_url_links_still_gate() {
         "http_results": {"worker": {"status": 200, "body": link_inspect}}
     }))
     .unwrap();
-    assert_eq!(term_tab["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
-    assert_eq!(term_tab["http_calls"]["state"]["safety_report"][0]["fast_path"], true);
+    assert_eq!(
+        term_tab["http_calls"]["requests"][0]["url"],
+        "http://127.0.0.1:18775/act"
+    );
+    assert_eq!(
+        term_tab["http_calls"]["state"]["safety_report"][0]["fast_path"],
+        true
+    );
 }
 
 #[test]
@@ -1368,8 +1481,12 @@ fn press_by_label_resolves_live_fast_paths_or_fails_closed_on_ambiguity() {
         "tool_calls": false
     }))
     .unwrap();
-    assert_eq!(r1["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/inspect_elements");
-    let r1_body: Value = serde_json::from_str(r1["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        r1["http_calls"]["requests"][0]["url"],
+        "http://127.0.0.1:18775/inspect_elements"
+    );
+    let r1_body: Value =
+        serde_json::from_str(r1["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
     assert_eq!(
         r1_body["label_refs"],
         json!([{"line_index": 0, "query": "#general", "verb": "el_press", "role": "AXLink"}])
@@ -1405,8 +1522,12 @@ fn press_by_label_resolves_live_fast_paths_or_fails_closed_on_ambiguity() {
         }
     }))
     .unwrap();
-    assert_eq!(r2["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
-    let act_body: Value = serde_json::from_str(r2["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        r2["http_calls"]["requests"][0]["url"],
+        "http://127.0.0.1:18775/act"
+    );
+    let act_body: Value =
+        serde_json::from_str(r2["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
     assert_eq!(act_body["commands"][0]["element_id"], 19);
     assert_eq!(act_body["commands"][0]["args"]["element_id"], 19);
 

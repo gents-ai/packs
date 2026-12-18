@@ -29,34 +29,86 @@ pub const MAX_OCR_QUERY_CHARS: usize = 120;
 pub const MAX_OCR_ID: u32 = 10_000;
 
 const ALLOWED_KEYS: &[&str] = &[
-    "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r",
-    "s", "t", "u", "v", "w", "x", "y", "z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
-    "-", "=", "[", "]", "\\", ";", "'", ",", ".", "/", "`", "return", "escape", "space", "tab",
-    "backspace", "forwarddelete", "left", "right", "up", "down", "home", "end", "pageup",
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+    "g",
+    "h",
+    "i",
+    "j",
+    "k",
+    "l",
+    "m",
+    "n",
+    "o",
+    "p",
+    "q",
+    "r",
+    "s",
+    "t",
+    "u",
+    "v",
+    "w",
+    "x",
+    "y",
+    "z",
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "-",
+    "=",
+    "[",
+    "]",
+    "\\",
+    ";",
+    "'",
+    ",",
+    ".",
+    "/",
+    "`",
+    "return",
+    "escape",
+    "space",
+    "tab",
+    "backspace",
+    "forwarddelete",
+    "left",
+    "right",
+    "up",
+    "down",
+    "home",
+    "end",
+    "pageup",
     "pagedown",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerbClass {
-    Observe,
     ElementAct,
     PointerAct,
     KeyboardAct,
     OpenApp,
     Wait,
-    Stop,
 }
 
 impl VerbClass {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Observe => "observe",
             Self::ElementAct => "element_act",
             Self::PointerAct => "pointer_act",
             Self::KeyboardAct => "keyboard_act",
             Self::OpenApp => "open_app",
             Self::Wait => "wait",
-            Self::Stop => "stop",
         }
     }
 
@@ -108,9 +160,9 @@ fn parse_quoted_or_rest(rest: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err("missing text argument".to_owned());
     }
-    if trimmed.starts_with('"') {
+    if let Some(rest_quoted) = trimmed.strip_prefix('"') {
         let mut out = String::new();
-        let mut chars = trimmed[1..].chars();
+        let mut chars = rest_quoted.chars();
         let mut closed = false;
         while let Some(c) = chars.next() {
             match c {
@@ -326,10 +378,14 @@ fn parse_quoted_prefix(rest: &str) -> Result<(String, &str), String> {
 
 /// Parses `#oN` OCR target references from `op=observe include_ocr=true`.
 pub fn parse_ocr_ref(token: &str) -> Option<Result<u32, String>> {
-    let digits = token.strip_prefix("#o").or_else(|| token.strip_prefix("#O"))?;
+    let digits = token
+        .strip_prefix("#o")
+        .or_else(|| token.strip_prefix("#O"))?;
     Some(match digits.parse::<u32>() {
         Ok(id) if (1..=MAX_OCR_ID).contains(&id) => Ok(id),
-        _ => Err(format!("invalid OCR reference {token:?}; expected #o1..#o{MAX_OCR_ID}")),
+        _ => Err(format!(
+            "invalid OCR reference {token:?}; expected #o1..#o{MAX_OCR_ID}"
+        )),
     })
 }
 
@@ -463,7 +519,12 @@ pub fn parse_command_line(line: &str) -> Result<ParsedCommand, String> {
             if let Some(ocr) = toks.first().and_then(|t| parse_ocr_ref(t)) {
                 let id = ocr?;
                 let (button, count) = parse_click_options(&toks[1..])?;
-                return Ok(ocr_click_command(cleaned, json!({"ocr_id": id}), button, count));
+                return Ok(ocr_click_command(
+                    cleaned,
+                    json!({"ocr_id": id}),
+                    button,
+                    count,
+                ));
             }
             if toks.first().is_some_and(|t| t.starts_with('#')) {
                 if toks.len() != 1 {
@@ -636,14 +697,21 @@ pub fn parse_command_line(line: &str) -> Result<ParsedCommand, String> {
                 .map_err(|e| format!("click_text needs a quoted target text: {e}"))?;
             let query = query.trim().to_owned();
             if query.is_empty() || query.chars().count() > MAX_OCR_QUERY_CHARS {
-                return Err(format!("click_text target must be 1..={MAX_OCR_QUERY_CHARS} characters"));
+                return Err(format!(
+                    "click_text target must be 1..={MAX_OCR_QUERY_CHARS} characters"
+                ));
             }
             if query.chars().any(char::is_control) {
                 return Err("click_text target cannot contain control characters".to_owned());
             }
             let toks: Vec<&str> = remainder.split_whitespace().collect();
             let (button, count) = parse_click_options(&toks)?;
-            Ok(ocr_click_command(cleaned, json!({"query": query}), button, count))
+            Ok(ocr_click_command(
+                cleaned,
+                json!({"query": query}),
+                button,
+                count,
+            ))
         }
         "select" => {
             if rest.starts_with('"') {
@@ -841,25 +909,24 @@ pub fn parse_instant(phrase: &str, center_x: i32, center_y: i32) -> Option<Vec<S
         "right click" => return Some(vec![format!("click {center_x} {center_y} right")]),
         _ => {}
     }
-    if let Some(rest) = lower.strip_prefix("scroll down ") {
-        if let Ok(n) = rest.trim().parse::<i32>() {
-            let amount = n.clamp(1, 50);
-            return Some(vec![format!("scroll {center_x} {center_y} 0 -{}", amount)]);
-        }
+    if let Some(rest) = lower.strip_prefix("scroll down ")
+        && let Ok(n) = rest.trim().parse::<i32>()
+    {
+        let amount = n.clamp(1, 50);
+        return Some(vec![format!("scroll {center_x} {center_y} 0 -{}", amount)]);
     }
-    if let Some(rest) = lower.strip_prefix("scroll up ") {
-        if let Ok(n) = rest.trim().parse::<i32>() {
-            let amount = n.clamp(1, 50);
-            return Some(vec![format!("scroll {center_x} {center_y} 0 {}", amount)]);
-        }
+    if let Some(rest) = lower.strip_prefix("scroll up ")
+        && let Ok(n) = rest.trim().parse::<i32>()
+    {
+        let amount = n.clamp(1, 50);
+        return Some(vec![format!("scroll {center_x} {center_y} 0 {}", amount)]);
     }
     if let Some(rest) = trimmed
         .strip_prefix("press ")
         .or_else(|| trimmed.strip_prefix("Press "))
+        && let Ok(combo) = normalize_key_combo(rest)
     {
-        if let Ok(combo) = normalize_key_combo(rest) {
-            return Some(vec![format!("press {combo}")]);
-        }
+        return Some(vec![format!("press {combo}")]);
     }
     None
 }

@@ -1,0 +1,3 @@
+---- MODULE MCDarwinDriveInterruptTapUnmonitored ----
+EXTENDS DarwinDriveInterrupt
+====

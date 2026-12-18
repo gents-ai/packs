@@ -1,0 +1,3 @@
+---- MODULE MCDarwinDriveInterruptHoldLeaked ----
+EXTENDS DarwinDriveInterrupt
+====

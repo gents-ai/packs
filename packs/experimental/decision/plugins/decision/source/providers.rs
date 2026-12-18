@@ -186,20 +186,19 @@ pub fn is_valid_bare_origin(text: &str) -> bool {
         || host.ends_with('.')
         || host.contains("..")
         || (!is_ipv6 && host.contains(':'))
-        || !host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.') || (is_ipv6 && b == b':'))
+        || !host.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.') || (is_ipv6 && b == b':')
+        })
     {
         return false;
     }
-    if let Some(port) = port_opt {
-        if port.is_empty()
+    if let Some(port) = port_opt
+        && (port.is_empty()
             || port.starts_with('0')
             || !port.bytes().all(|b| b.is_ascii_digit())
-            || port.parse::<u16>().ok().filter(|p| *p > 0).is_none()
-        {
-            return false;
-        }
+            || port.parse::<u16>().ok().filter(|p| *p > 0).is_none())
+    {
+        return false;
     }
     true
 }
@@ -236,7 +235,10 @@ pub fn resolve_endpoint(value: Option<&Value>) -> Result<Endpoint, Failure> {
 
 /// Resolves the target endpoint for `provider`. Hosted providers always use
 /// their pinned HTTPS origin so allow-listed API keys can never be redirected.
-pub fn resolve_target(provider: Provider, endpoint_arg: Option<&Value>) -> Result<Endpoint, Failure> {
+pub fn resolve_target(
+    provider: Provider,
+    endpoint_arg: Option<&Value>,
+) -> Result<Endpoint, Failure> {
     if let Some(pinned) = provider.pinned_origin() {
         if matches!(endpoint_arg, Some(v) if !v.is_null()) {
             return Err(invalid(format!(
@@ -253,7 +255,10 @@ pub fn resolve_target(provider: Provider, endpoint_arg: Option<&Value>) -> Resul
     resolve_endpoint(endpoint_arg)
 }
 
-pub fn parse_api_key_env(provider: Provider, value: Option<&Value>) -> Result<Option<&'static str>, Failure> {
+pub fn parse_api_key_env(
+    provider: Provider,
+    value: Option<&Value>,
+) -> Result<Option<&'static str>, Failure> {
     match value {
         None | Some(Value::Null) => Ok(provider.default_env_key()),
         Some(Value::String(s)) => {
@@ -487,7 +492,11 @@ pub fn build_decide_request(
                 let mut assets = Map::new();
                 let mut frame_ids = Vec::with_capacity(images.len());
                 for (i, img) in images.iter().enumerate() {
-                    let format = if img.mime == "image/png" { "png" } else { "jpg" };
+                    let format = if img.mime == "image/png" {
+                        "png"
+                    } else {
+                        "jpg"
+                    };
                     let id = format!("image_{i}");
                     frame_ids.push(json!(id));
                     assets.insert(
@@ -628,19 +637,20 @@ fn normalize_single_answer(ans: &Value) -> Value {
     out.remove("name");
     if raw_type == "predicate" {
         out.insert("type".into(), json!("noul"));
-        if !out.contains_key("noul") {
-            if let Some(prob) = obj.get("probability").or_else(|| obj.get("value")) {
-                out.insert("noul".into(), prob.clone());
-            }
+        if !out.contains_key("noul")
+            && let Some(prob) = obj.get("probability").or_else(|| obj.get("value"))
+        {
+            out.insert("noul".into(), prob.clone());
         }
     } else if canonical_type == "choice" && !out.contains_key("choice") {
         if let Some(val) = obj.get("value") {
             out.insert("choice".into(), val.clone());
         }
-    } else if canonical_type == "score" && !out.contains_key("score") {
-        if let Some(val) = obj.get("value").or_else(|| obj.get("expected_value")) {
-            out.insert("score".into(), val.clone());
-        }
+    } else if canonical_type == "score"
+        && !out.contains_key("score")
+        && let Some(val) = obj.get("value").or_else(|| obj.get("expected_value"))
+    {
+        out.insert("score".into(), val.clone());
     }
     Value::Object(out)
 }
