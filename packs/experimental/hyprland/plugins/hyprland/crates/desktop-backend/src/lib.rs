@@ -185,6 +185,20 @@ pub trait Compositor: Send + Sync + 'static {
         unsupported("the driving indicator")
     }
 
+    /// Shows the persistent "gents is recording" notice for at most `timeout`
+    /// (a different colour from the driving notice).
+    async fn show_recording(&self, text: &str, timeout: Duration) -> Result<(), BackendError> {
+        let _ = (text, timeout);
+        unsupported("the recording indicator")
+    }
+
+    /// Dismisses the recording notice shown with exactly `text` and briefly
+    /// shows `ended`.
+    async fn end_recording(&self, text: &str, ended: &str) -> Result<(), BackendError> {
+        let _ = (text, ended);
+        unsupported("the recording indicator")
+    }
+
     /// Marks (or unmarks) the border of window `address` while it is driven.
     async fn mark_window(&self, address: &str, on: bool) -> Result<(), BackendError> {
         let _ = (address, on);

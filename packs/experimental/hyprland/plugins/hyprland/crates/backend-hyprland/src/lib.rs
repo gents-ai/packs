@@ -51,6 +51,8 @@ impl From<IpcError> for BackendError {
 
 /// Colour of the pilot "driving" notification and window border.
 pub const DRIVING_COLOR: &str = "rgb(ff0000)";
+/// Colour of the "gents is recording" notification (orange).
+pub const RECORDING_COLOR: &str = "rgb(ff8800)";
 /// Colour of the short "stopped driving" notification.
 pub const ENDED_COLOR: &str = "rgb(33ccff)";
 /// Lifetime of the "stopped driving" notification.
@@ -318,6 +320,20 @@ impl Compositor for Hyprland {
         dismissed.and(shown)
     }
 
+    async fn show_recording(&self, text: &str, timeout: Duration) -> Result<(), BackendError> {
+        self.dispatch(&Dispatch::Notify {
+            text: text.to_owned(),
+            timeout_ms: u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX),
+            color: RECORDING_COLOR.to_owned(),
+        })
+        .await
+    }
+
+    /// Same dispatches as [`Compositor::end_driving`].
+    async fn end_recording(&self, text: &str, ended: &str) -> Result<(), BackendError> {
+        self.end_driving(text, ended).await
+    }
+
     async fn mark_window(&self, address: &str, on: bool) -> Result<(), BackendError> {
         self.dispatch(&Dispatch::SetProp {
             window: Self::address(address)?,
@@ -503,6 +519,10 @@ mod tests {
         h.end_driving("driving", "stopped").await.unwrap();
         h.mark_window("0xabc", true).await.unwrap();
         h.mark_window("0xabc", false).await.unwrap();
+        h.show_recording("rec \"w3\"", Duration::from_secs(70))
+            .await
+            .unwrap();
+        h.end_recording("rec \"w3\"", "saved").await.unwrap();
         assert!(matches!(
             h.focus(&[FocusStep::Window("0xabc\")".into())]).await,
             Err(BackendError::Invalid(_))
@@ -526,6 +546,9 @@ mod tests {
                 r#"dispatch function() hl.notification.create({ text = "stopped", timeout = 4000, color = "rgb(33ccff)" }) end"#,
                 r#"dispatch hl.dsp.window.set_prop({ prop = "border_color", value = "rgb(ff0000)", window = "address:0xabc" })"#,
                 r#"dispatch hl.dsp.window.set_prop({ prop = "border_color", value = "unset", window = "address:0xabc" })"#,
+                r#"dispatch function() hl.notification.create({ text = "rec \"w3\"", timeout = 70000, color = "rgb(ff8800)" }) end"#,
+                r#"dispatch function() for _, n in ipairs(hl.notification.get()) do if n:get_text() == "rec \"w3\"" then n:dismiss() end end end"#,
+                r#"dispatch function() hl.notification.create({ text = "saved", timeout = 4000, color = "rgb(33ccff)" }) end"#,
             ]
         );
     }

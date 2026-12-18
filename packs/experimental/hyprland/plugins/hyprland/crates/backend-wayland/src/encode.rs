@@ -210,7 +210,8 @@ pub fn untransform(img: RgbImage, t: Transform) -> RgbImage {
     }
 }
 
-fn packed(raw: &RawImage) -> Result<std::borrow::Cow<'_, [u8]>, EncodeError> {
+/// The pixels of `raw` without row padding (borrowed when there is none).
+pub fn packed(raw: &RawImage) -> Result<std::borrow::Cow<'_, [u8]>, EncodeError> {
     let row = raw.width as usize * 4;
     let stride = raw.stride as usize;
     let need = stride * raw.height as usize;

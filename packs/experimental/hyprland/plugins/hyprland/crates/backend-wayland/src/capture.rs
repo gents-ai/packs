@@ -22,6 +22,18 @@
 //! The thread exits when the last `Capturer` clone is dropped, or when the
 //! connection breaks; later calls then fail with [`CaptureError::Disconnected`]
 //! and the owner should reconnect.
+//!
+//! # Streams (recording)
+//!
+//! [`Capturer::stream`] keeps **one** capture session open and reuses one
+//! memfd buffer: every [`CaptureStream::next_frame`] asks for one frame and
+//! waits for it until a deadline. After the first frame the compositor only
+//! answers once the source has new content (damage), so `Ok(None)` at the
+//! deadline means "nothing changed" and the caller repeats its last frame.
+//! The buffer is only reused after the caller has read the previous frame
+//! (the next request is sent from `next_frame`), and it is reallocated when
+//! the compositor changes the constraints (the window was resized). A closed
+//! window ends the stream with [`CaptureError::Stopped`].
 
 use std::collections::HashMap;
 use std::os::unix::net::UnixStream;
@@ -110,6 +122,9 @@ pub enum CaptureError {
     /// The buffer size advertised by the compositor is unusable.
     #[error("unusable buffer size {0}x{1}")]
     BadSize(u32, u32),
+    /// A capture stream failed.
+    #[error("capture stream failed: {0}")]
+    Stream(String),
     /// The session stopped: the window closed or capture was revoked.
     #[error("capture session stopped (window closed or capture not allowed)")]
     Stopped,
@@ -204,7 +219,126 @@ enum Cmd {
         timeout: Duration,
         reply: mpsc::Sender<Result<RawFrame, CaptureError>>,
     },
+    StreamStart {
+        target: CaptureTarget,
+        paint_cursors: bool,
+        events: mpsc::Sender<StreamMsg>,
+        reply: mpsc::Sender<Result<u64, CaptureError>>,
+    },
+    StreamNext {
+        id: u64,
+    },
+    StreamEnd {
+        id: u64,
+    },
     Shutdown,
+}
+
+/// Event thread → [`CaptureStream`].
+enum StreamMsg {
+    Frame {
+        shm: Arc<ShmFile>,
+        width: u32,
+        height: u32,
+        format: PixelFormat,
+        transform: Transform,
+        elapsed: Duration,
+    },
+    Stopped,
+    Failed(String),
+}
+
+/// One frame of a [`CaptureStream`].
+#[derive(Debug, Clone)]
+pub struct StreamFrame {
+    /// Full-resolution pixels.
+    pub image: RawImage,
+    /// Frame request → `ready` (includes waiting for the source to change).
+    pub capture: Duration,
+    /// Reading the pixels out of the memfd.
+    pub read: Duration,
+}
+
+/// A long-lived capture session of one toplevel or output (see the module
+/// docs). Dropping it ends the session.
+pub struct CaptureStream {
+    inner: Arc<Inner>,
+    id: u64,
+    rx: mpsc::Receiver<StreamMsg>,
+    requested: bool,
+    ended: bool,
+}
+
+impl std::fmt::Debug for CaptureStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CaptureStream")
+            .field("id", &self.id)
+            .field("requested", &self.requested)
+            .field("ended", &self.ended)
+            .finish_non_exhaustive()
+    }
+}
+
+impl CaptureStream {
+    /// Requests the next frame (unless one is already requested) and waits
+    /// for it until `until`. `Ok(None)`: the source did not change in time
+    /// (the request stays pending). `Err(Stopped)`: the window closed or
+    /// capture was revoked; the stream is over.
+    pub fn next_frame(&mut self, until: Instant) -> Result<Option<StreamFrame>, CaptureError> {
+        if self.ended {
+            return Err(CaptureError::Stopped);
+        }
+        if !self.requested {
+            self.inner.send(Cmd::StreamNext { id: self.id })?;
+            self.requested = true;
+        }
+        let wait = until.saturating_duration_since(Instant::now());
+        match self.rx.recv_timeout(wait) {
+            Ok(StreamMsg::Frame {
+                shm,
+                width,
+                height,
+                format,
+                transform,
+                elapsed,
+            }) => {
+                self.requested = false;
+                let t = Instant::now();
+                let data = shm.read_all()?;
+                Ok(Some(StreamFrame {
+                    image: RawImage {
+                        width,
+                        height,
+                        stride: width * 4,
+                        format,
+                        transform,
+                        data,
+                    },
+                    capture: elapsed,
+                    read: t.elapsed(),
+                }))
+            }
+            Ok(StreamMsg::Stopped) => {
+                self.ended = true;
+                Err(CaptureError::Stopped)
+            }
+            Ok(StreamMsg::Failed(m)) => {
+                self.ended = true;
+                Err(CaptureError::Stream(m))
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.ended = true;
+                Err(CaptureError::Disconnected(self.inner.shared.last_error()))
+            }
+        }
+    }
+}
+
+impl Drop for CaptureStream {
+    fn drop(&mut self) {
+        let _ = self.inner.send(Cmd::StreamEnd { id: self.id });
+    }
 }
 
 struct RawFrame {
@@ -341,6 +475,35 @@ impl Capturer {
         Ok(img)
     }
 
+    /// Opens a capture stream of `target` (one session, one reused buffer;
+    /// see the module docs). `paint_cursors` asks the compositor to draw the
+    /// pointer into the frames.
+    pub fn stream(
+        &self,
+        target: CaptureTarget,
+        paint_cursors: bool,
+    ) -> Result<CaptureStream, CaptureError> {
+        let (events, rx) = mpsc::channel();
+        let (reply, reply_rx) = mpsc::channel();
+        self.inner.send(Cmd::StreamStart {
+            target,
+            paint_cursors,
+            events,
+            reply,
+        })?;
+        let id = match reply_rx.recv_timeout(self.timeout) {
+            Ok(r) => r?,
+            Err(_) => return Err(CaptureError::Disconnected(self.inner.shared.last_error())),
+        };
+        Ok(CaptureStream {
+            inner: self.inner.clone(),
+            id,
+            rx,
+            requested: false,
+            ended: false,
+        })
+    }
+
     /// Captures `target` without encoding (full-resolution pixels).
     pub fn capture_raw(&self, target: CaptureTarget) -> Result<RawImage, CaptureError> {
         self.capture_raw_timed(target).map(|(raw, _, _)| raw)
@@ -407,6 +570,79 @@ struct Alloc {
     format: PixelFormat,
 }
 
+/// The reusable buffer of a stream.
+struct StreamBuf {
+    pool: wl_shm_pool::WlShmPool,
+    buffer: wl_buffer::WlBuffer,
+    shm: Arc<ShmFile>,
+    width: u32,
+    height: u32,
+    format: PixelFormat,
+}
+
+struct Stream {
+    source: src::ExtImageCaptureSourceV1,
+    session: sess::ExtImageCopyCaptureSessionV1,
+    events: mpsc::Sender<StreamMsg>,
+    size: Option<(u32, u32)>,
+    formats: Vec<WEnum<wl_shm::Format>>,
+    batch_done: bool,
+    /// A full constraint batch arrived.
+    constrained: bool,
+    /// Constraints changed since the buffer was made.
+    stale: bool,
+    buf: Option<StreamBuf>,
+    frame: Option<frame::ExtImageCopyCaptureFrameV1>,
+    requested_at: Instant,
+    /// The consumer asked for a frame that has not been delivered yet.
+    wanted: bool,
+    transform: Transform,
+    retries: u8,
+}
+
+/// Allocates a memfd-backed `wl_buffer` for `size` in the best offered format.
+fn alloc_buffer(
+    shm: &wl_shm::WlShm,
+    size: (u32, u32),
+    formats: &[WEnum<wl_shm::Format>],
+    qh: &QueueHandle<State>,
+) -> Result<
+    (
+        wl_shm_pool::WlShmPool,
+        wl_buffer::WlBuffer,
+        ShmFile,
+        PixelFormat,
+    ),
+    CaptureError,
+> {
+    const PREFERENCE: [(wl_shm::Format, PixelFormat); 4] = [
+        (wl_shm::Format::Xrgb8888, PixelFormat::Xrgb8888),
+        (wl_shm::Format::Argb8888, PixelFormat::Argb8888),
+        (wl_shm::Format::Xbgr8888, PixelFormat::Xbgr8888),
+        (wl_shm::Format::Abgr8888, PixelFormat::Abgr8888),
+    ];
+    let (w, h) = size;
+    let Some((wl_fmt, fmt)) = PREFERENCE
+        .into_iter()
+        .find(|(f, _)| formats.contains(&WEnum::Value(*f)))
+    else {
+        let offered = formats.iter().map(|f| u32::from(*f)).collect();
+        return Err(CaptureError::UnsupportedFormat(offered));
+    };
+    let stride = w.checked_mul(4);
+    let len = stride
+        .and_then(|s| s.checked_mul(h))
+        .filter(|&l| l > 0 && i32::try_from(l).is_ok());
+    let (Some(stride), Some(len)) = (stride, len) else {
+        return Err(CaptureError::BadSize(w, h));
+    };
+    let shm_file = ShmFile::new(len as usize)?;
+    // Casts are in range: `len` fits i32 (checked above) and w, h, stride ≤ len.
+    let pool = shm.create_pool(shm_file.fd(), len as i32, qh, ());
+    let buffer = pool.create_buffer(0, w as i32, h as i32, stride as i32, wl_fmt, qh, ());
+    Ok((pool, buffer, shm_file, fmt))
+}
+
 struct Pending {
     started: Instant,
     deadline: Instant,
@@ -435,6 +671,7 @@ struct State {
     tops: Vec<Top>,
     outs: Vec<Out>,
     pending: HashMap<u64, Pending>,
+    streams: HashMap<u64, Stream>,
     next_id: u64,
     shared: Arc<Shared>,
 }
@@ -509,6 +746,19 @@ fn run_loop(
                     timeout,
                     reply,
                 }) => state.start(target, timeout, reply, qh),
+                Ok(Cmd::StreamStart {
+                    target,
+                    paint_cursors,
+                    events,
+                    reply,
+                }) => state.stream_start(target, paint_cursors, events, reply, qh),
+                Ok(Cmd::StreamNext { id }) => {
+                    if let Some(st) = state.streams.get_mut(&id) {
+                        st.wanted = true;
+                    }
+                    state.stream_capture(id, qh);
+                }
+                Ok(Cmd::StreamEnd { id }) => state.stream_end(id),
                 Ok(Cmd::Shutdown) | Err(mpsc::TryRecvError::Disconnected) => {
                     return "capturer dropped".into();
                 }
@@ -684,38 +934,13 @@ impl State {
             self.finish(id, Err(CaptureError::Failed("no buffer size before done")));
             return;
         };
-        const PREFERENCE: [(wl_shm::Format, PixelFormat); 4] = [
-            (wl_shm::Format::Xrgb8888, PixelFormat::Xrgb8888),
-            (wl_shm::Format::Argb8888, PixelFormat::Argb8888),
-            (wl_shm::Format::Xbgr8888, PixelFormat::Xbgr8888),
-            (wl_shm::Format::Abgr8888, PixelFormat::Abgr8888),
-        ];
-        let Some((wl_fmt, fmt)) = PREFERENCE
-            .into_iter()
-            .find(|(f, _)| p.formats.contains(&WEnum::Value(*f)))
-        else {
-            let offered = p.formats.iter().map(|f| u32::from(*f)).collect();
-            self.finish(id, Err(CaptureError::UnsupportedFormat(offered)));
-            return;
-        };
-        let stride = w.checked_mul(4);
-        let len = stride
-            .and_then(|s| s.checked_mul(h))
-            .filter(|&l| l > 0 && i32::try_from(l).is_ok());
-        let (Some(stride), Some(len)) = (stride, len) else {
-            self.finish(id, Err(CaptureError::BadSize(w, h)));
-            return;
-        };
-        let shm_file = match ShmFile::new(len as usize) {
-            Ok(f) => f,
+        let (pool, buffer, shm_file, fmt) = match alloc_buffer(&shm, (w, h), &p.formats, qh) {
+            Ok(a) => a,
             Err(e) => {
-                self.finish(id, Err(CaptureError::Io(e)));
+                self.finish(id, Err(e));
                 return;
             }
         };
-        // Casts are in range: `len` fits i32 (checked above) and w, h, stride ≤ len.
-        let pool = shm.create_pool(shm_file.fd(), len as i32, qh, ());
-        let buffer = pool.create_buffer(0, w as i32, h as i32, stride as i32, wl_fmt, qh, ());
         let fr = p.session.create_frame(qh, id);
         fr.attach_buffer(&buffer);
         fr.damage_buffer(0, 0, w as i32, h as i32);
@@ -761,6 +986,209 @@ impl State {
             (Err(e), _) => Err(e),
         };
         let _ = p.reply.send(msg);
+    }
+}
+
+impl State {
+    fn stream_start(
+        &mut self,
+        target: CaptureTarget,
+        paint_cursors: bool,
+        events: mpsc::Sender<StreamMsg>,
+        reply: mpsc::Sender<Result<u64, CaptureError>>,
+        qh: &QueueHandle<State>,
+    ) {
+        let source = match self.make_source(&target, qh) {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = reply.send(Err(e));
+                return;
+            }
+        };
+        let Some(ccm) = &self.ccm else {
+            source.destroy();
+            let _ = reply.send(Err(CaptureError::MissingGlobal(
+                "ext_image_copy_capture_manager_v1",
+            )));
+            return;
+        };
+        self.next_id += 1;
+        let id = self.next_id;
+        let opts = if paint_cursors {
+            ccm::Options::PaintCursors
+        } else {
+            ccm::Options::empty()
+        };
+        let session = ccm.create_session(&source, opts, qh, id);
+        self.streams.insert(
+            id,
+            Stream {
+                source,
+                session,
+                events,
+                size: None,
+                formats: Vec::new(),
+                batch_done: false,
+                constrained: false,
+                stale: false,
+                buf: None,
+                frame: None,
+                requested_at: Instant::now(),
+                wanted: false,
+                transform: Transform::Normal,
+                retries: 0,
+            },
+        );
+        let _ = reply.send(Ok(id));
+    }
+
+    /// Requests a frame when one is wanted, none is in flight and the
+    /// constraints are known; (re)allocates the buffer first if needed.
+    fn stream_capture(&mut self, id: u64, qh: &QueueHandle<State>) {
+        let Some(shm) = self.shm.clone() else { return };
+        let Some(st) = self.streams.get_mut(&id) else {
+            return;
+        };
+        if !st.wanted || st.frame.is_some() || !st.constrained {
+            return;
+        }
+        if st.stale || st.buf.is_none() {
+            st.stale = false;
+            if let Some(b) = st.buf.take() {
+                b.buffer.destroy();
+                b.pool.destroy();
+            }
+            let Some(size) = st.size else {
+                self.stream_fail(id, "no buffer size before done".into());
+                return;
+            };
+            match alloc_buffer(&shm, size, &st.formats, qh) {
+                Ok((pool, buffer, file, format)) => {
+                    st.buf = Some(StreamBuf {
+                        pool,
+                        buffer,
+                        shm: Arc::new(file),
+                        width: size.0,
+                        height: size.1,
+                        format,
+                    });
+                }
+                Err(e) => {
+                    self.stream_fail(id, e.to_string());
+                    return;
+                }
+            }
+        }
+        let Some(b) = &st.buf else { return };
+        let fr = st.session.create_frame(qh, id);
+        fr.attach_buffer(&b.buffer);
+        fr.damage_buffer(0, 0, b.width as i32, b.height as i32);
+        fr.capture();
+        st.frame = Some(fr);
+        st.requested_at = Instant::now();
+    }
+
+    fn stream_end(&mut self, id: u64) {
+        let Some(st) = self.streams.remove(&id) else {
+            return;
+        };
+        if let Some(f) = st.frame {
+            f.destroy();
+        }
+        if let Some(b) = st.buf {
+            b.buffer.destroy();
+            b.pool.destroy();
+        }
+        st.session.destroy();
+        st.source.destroy();
+    }
+
+    fn stream_fail(&mut self, id: u64, msg: String) {
+        if let Some(st) = self.streams.get(&id) {
+            let _ = st.events.send(StreamMsg::Failed(msg));
+        }
+        self.stream_end(id);
+    }
+
+    fn stream_stopped(&mut self, id: u64) {
+        if let Some(st) = self.streams.get(&id) {
+            let _ = st.events.send(StreamMsg::Stopped);
+        }
+        self.stream_end(id);
+    }
+
+    fn stream_session_event(&mut self, id: u64, e: sess::Event, qh: &QueueHandle<State>) {
+        let Some(st) = self.streams.get_mut(&id) else {
+            return;
+        };
+        let new_batch = |st: &mut Stream| {
+            if st.batch_done {
+                st.batch_done = false;
+                st.formats.clear();
+            }
+        };
+        match e {
+            sess::Event::BufferSize { width, height } => {
+                new_batch(st);
+                st.size = Some((width, height));
+            }
+            sess::Event::ShmFormat { format } => {
+                new_batch(st);
+                st.formats.push(format);
+            }
+            sess::Event::Done => {
+                st.batch_done = true;
+                st.constrained = true;
+                st.stale = true;
+                self.stream_capture(id, qh);
+            }
+            sess::Event::Stopped => self.stream_stopped(id),
+            _ => {}
+        }
+    }
+
+    fn stream_frame_event(&mut self, id: u64, e: frame::Event, qh: &QueueHandle<State>) {
+        let Some(st) = self.streams.get_mut(&id) else {
+            return;
+        };
+        match e {
+            frame::Event::Transform { transform } => st.transform = transform_from(transform),
+            frame::Event::Ready => {
+                if let Some(f) = st.frame.take() {
+                    f.destroy();
+                }
+                st.wanted = false;
+                st.retries = 0;
+                if let Some(b) = &st.buf {
+                    let _ = st.events.send(StreamMsg::Frame {
+                        shm: b.shm.clone(),
+                        width: b.width,
+                        height: b.height,
+                        format: b.format,
+                        transform: st.transform,
+                        elapsed: st.requested_at.elapsed(),
+                    });
+                }
+            }
+            frame::Event::Failed { reason } => {
+                if let Some(f) = st.frame.take() {
+                    f.destroy();
+                }
+                match reason {
+                    WEnum::Value(frame::FailureReason::BufferConstraints) if st.retries < 3 => {
+                        st.retries += 1;
+                        st.stale = true;
+                        self.stream_capture(id, qh);
+                    }
+                    WEnum::Value(frame::FailureReason::Stopped) => self.stream_stopped(id),
+                    WEnum::Value(frame::FailureReason::BufferConstraints) => {
+                        self.stream_fail(id, "buffer constraints keep changing".into())
+                    }
+                    _ => self.stream_fail(id, "unknown compositor error".into()),
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -908,6 +1336,7 @@ impl Dispatch<sess::ExtImageCopyCaptureSessionV1, u64> for State {
     ) {
         let id = *id;
         let Some(p) = s.pending.get_mut(&id) else {
+            s.stream_session_event(id, e, qh);
             return;
         };
         let new_batch = |p: &mut Pending| {
@@ -950,6 +1379,7 @@ impl Dispatch<frame::ExtImageCopyCaptureFrameV1, u64> for State {
     ) {
         let id = *id;
         let Some(p) = s.pending.get_mut(&id) else {
+            s.stream_frame_event(id, e, qh);
             return;
         };
         match e {

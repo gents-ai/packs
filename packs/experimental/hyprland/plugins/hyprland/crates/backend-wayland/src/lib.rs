@@ -5,6 +5,7 @@
 //!   foreign-toplevel list current and captures toplevels or outputs with
 //!   `ext-image-copy-capture-v1` into a memfd-backed `wl_shm` buffer. Blocking
 //!   API backed by a dedicated event thread; call it from `spawn_blocking`.
+//!   [`CaptureStream`] keeps one session open for recordings.
 //! - [`encode`]: the pure downscale + JPEG pipeline.
 //! - [`shm`]: the memfd buffer (no `unsafe`: pixels are read back with `pread`).
 //! - [`input`]: pilot input: [`SeatInput`] (one connection + thread per pilot
@@ -18,7 +19,9 @@ pub mod encode;
 pub mod input;
 pub mod shm;
 
-pub use capture::{CaptureError, CaptureTarget, Capturer, OutputInfo, ToplevelInfo};
+pub use capture::{
+    CaptureError, CaptureStream, CaptureTarget, Capturer, OutputInfo, StreamFrame, ToplevelInfo,
+};
 pub use discovery::{DiscoveryError, find_socket};
 pub use encode::{CaptureOpts, CaptureTimings, CapturedImage, PixelFormat, RawImage, Transform};
 pub use input::{
