@@ -100,14 +100,12 @@ theorem unknown_type_is_refused (criteria : Criteria) :
 
 /-! ## Endpoint routing -/
 
-/-- The call's `endpoint` field: a named preset, a bare `http(s)://host[:port]`
+/-- The call's `endpoint` field: the `local` preset, a bare `http(s)://host[:port]`
 origin, or an invalid value. -/
 inductive EndpointArg where
   | absent
   | null
   | localPreset
-  | spark1
-  | spark2
   | explicitOrigin
   | originWithPath
   | originWithUserinfo
@@ -118,8 +116,6 @@ inductive EndpointArg where
 /-- Where the one request goes for self-hosted/systemone providers. -/
 inductive Route where
   | localPreset
-  | spark1
-  | spark2
   | explicitOrigin
   | rejected
   deriving DecidableEq, Repr, Lean.ToJson
@@ -128,15 +124,11 @@ inductive Route where
 def route (endpoint : EndpointArg) : Route :=
   match endpoint with
   | .absent | .null | .localPreset => .localPreset
-  | .spark1 => .spark1
-  | .spark2 => .spark2
   | .explicitOrigin => .explicitOrigin
   | .originWithPath | .originWithUserinfo | .unknownName | .notText => .rejected
 
 theorem named_presets_are_kept :
-    route .localPreset = .localPreset ∧
-    route .spark1 = .spark1 ∧
-    route .spark2 = .spark2 := ⟨rfl, rfl, rfl⟩
+    route .localPreset = .localPreset := rfl
 
 theorem unsafe_origins_are_rejected :
     route .originWithPath = .rejected ∧

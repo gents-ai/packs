@@ -7,11 +7,7 @@ use crate::{Failure, invalid};
 
 /// Built-in named presets and the origin each resolves to for self-hosted
 /// providers. Aligned with the manifest's `OutboundHttp` grant.
-pub const PRESETS: [(&str, &str); 3] = [
-    ("local", "http://127.0.0.1:8000"),
-    ("spark-1", "http://100.74.68.88:8000"),
-    ("spark-2", "http://100.86.62.91:8000"),
-];
+pub const PRESETS: [(&str, &str); 1] = [("local", "http://127.0.0.1:8000")];
 pub const DEFAULT_ENDPOINT: &str = "local";
 pub const DECIDE_ROUTE: &str = "/v1/systemone";
 pub const HEALTH_ROUTE: &str = "/health";
@@ -104,7 +100,7 @@ impl Provider {
 
     pub fn default_model(self) -> Option<&'static str> {
         match self {
-            // Self-hosted /v1/systemone servers (spark-1/spark-2 vllm-sr/d3,
+            // Self-hosted /v1/systemone servers (vllm-sr/d3, d3-mini, nemotron)
             // local vllm-sr/d3-mini, local Nemotron) resolve their loaded model
             // when `model` is omitted, avoiding 404 alias mismatches.
             Self::D3Mini | Self::SystemOne | Self::Nemotron => None,
@@ -215,7 +211,7 @@ pub fn resolve_endpoint(value: Option<&Value>) -> Result<Endpoint, Failure> {
         Some(Value::String(s)) => s.as_str(),
         Some(_) => {
             return Err(invalid(
-                "endpoint must be a preset (local, spark-1, spark-2) or a bare http(s)://host[:port] origin",
+                "endpoint must be \"local\" or a bare http(s)://host[:port] origin",
             ));
         }
     };
@@ -234,7 +230,7 @@ pub fn resolve_endpoint(value: Option<&Value>) -> Result<Endpoint, Failure> {
         });
     }
     Err(invalid(
-        "endpoint must be local, spark-1, spark-2, or a bare http(s)://host[:port] origin without path or credentials",
+        "endpoint must be \"local\" or a bare http(s)://host[:port] origin without path or credentials",
     ))
 }
 

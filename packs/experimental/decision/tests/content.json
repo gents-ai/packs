@@ -1,5 +1,5 @@
 {
-  "defs": "def plug: .manifest.plugins[0]; def schema: plug.input_schema; def tool: .assets[\"plugins/decision/TOOL.md\"]; def readme: .assets[\"README.md\"]; def origins: [\"http://127.0.0.1:${GENTS_DECISION_PORT:-8000}\", \"http://100.74.68.88:8000\", \"http://100.86.62.91:8000\", \"https://api.typesafe.ai\", \"https://openrouter.ai\", \"https://api.openai.com\", \"https://generativelanguage.googleapis.com\"]; def envs: [\"TYPESAFE_API_KEY\", \"OPENROUTER_API_KEY\", \"OPENAI_API_KEY\", \"GEMINI_API_KEY\"];",
+  "defs": "def plug: .manifest.plugins[0]; def schema: plug.input_schema; def tool: .assets[\"plugins/decision/TOOL.md\"]; def readme: .assets[\"README.md\"]; def origins: [\"http://127.0.0.1:${GENTS_DECISION_PORT:-8000}\", \"https://api.typesafe.ai\", \"https://openrouter.ai\", \"https://api.openai.com\", \"https://generativelanguage.googleapis.com\"]; def envs: [\"TYPESAFE_API_KEY\", \"OPENROUTER_API_KEY\", \"OPENAI_API_KEY\", \"GEMINI_API_KEY\"];",
   "jq": [
     {
       "name": "the pack ships the decision rust plugin, DecisionRecord schema, and empty document config",

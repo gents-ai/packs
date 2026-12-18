@@ -386,7 +386,7 @@ fn help_response(topic: &str) -> Result<Value, String> {
             "default_model": "vllm-sr/d3-mini",
             "wiring": "Grant BOTH `{\"plugin\": \"gents/darwin\", \"tool_calls\": true}` AND `{\"plugin\": \"gents/decision\"}` in the calling agent's Tools document.",
             "provider_field": "decision_provider (`d3_mini` default, `systemone`, `nemotron`, `typesafe`, `openrouter`, `openai`, `google`)",
-            "endpoint_field": "decision_endpoint (for self-hosted providers: `local`, `spark-1`, `spark-2`, or explicit `http://127.0.0.1:<GENTS_DECISION_PORT>`)",
+            "endpoint_field": "decision_endpoint (for self-hosted providers: `local` or explicit `http://127.0.0.1:<GENTS_DECISION_PORT>`)",
             "persistence": "All op=act risk checks use the typed DarwinActionRisk schema with record=true, triggered_by=tool:darwin/act, and tags=[darwin, safety, <mode>]."
         }),
         "setup" => json!({

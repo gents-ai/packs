@@ -79,8 +79,6 @@ fn defaults_to_d3_mini_local_and_maps_context_to_state() {
 fn routes_named_presets_and_explicit_origins() {
     for (endpoint, expected_url) in [
         ("local", "http://127.0.0.1:8000/v1/systemone"),
-        ("spark-1", "http://100.74.68.88:8000/v1/systemone"),
-        ("spark-2", "http://100.86.62.91:8000/v1/systemone"),
         ("http://127.0.0.1:9123", "http://127.0.0.1:9123/v1/systemone"),
         ("https://decision.example.com", "https://decision.example.com/v1/systemone"),
     ] {
@@ -491,16 +489,16 @@ fn history_op_requests_caller_scoped_defra_query_and_enriches_rows() {
 
 #[test]
 fn health_op_hits_health_route_and_decodes_status() {
-    let req = run_with_env(&json!({"op": "health", "endpoint": "spark-1", "http_calls": true}), |_| None).unwrap();
+    let req = run_with_env(&json!({"op": "health", "endpoint": "local", "http_calls": true}), |_| None).unwrap();
     assert_eq!(req["http_calls"]["requests"][0]["method"], "GET");
     assert_eq!(
         req["http_calls"]["requests"][0]["url"],
-        "http://100.74.68.88:8000/health"
+        "http://127.0.0.1:8000/health"
     );
     let done = run_with_env(
         &json!({
             "op": "health",
-            "endpoint": "spark-1",
+            "endpoint": "local",
             "http_calls": true,
             "http_results": {"decision": {"status": 200, "body": "{\"status\":\"ready\",\"authentication\":false}"}}
         }),
@@ -531,8 +529,6 @@ fn manifest_origins_and_env_allowlist_match_production_constants() {
         .collect();
     for expected in [
         "http://127.0.0.1:${GENTS_DECISION_PORT:-8000}",
-        "http://100.74.68.88:8000",
-        "http://100.86.62.91:8000",
         "https://api.typesafe.ai",
         "https://openrouter.ai",
         "https://api.openai.com",

@@ -61,7 +61,7 @@
           },
           "decision_endpoint": {
             "default": "local",
-            "description": "Self-hosted endpoint passed to gents/decision (`local`, `spark-1`, `spark-2`, or an allowed bare origin) when decision_provider is d3_mini, systemone or nemotron.",
+            "description": "Self-hosted endpoint passed to gents/decision (`local` or an allowed bare origin) when decision_provider is d3_mini, systemone or nemotron.",
             "type": "string"
           },
           "decision_model": {

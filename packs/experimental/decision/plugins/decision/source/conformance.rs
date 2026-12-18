@@ -192,20 +192,16 @@ fn route() {
             "absent" => None,
             "null" => Some(Value::Null),
             "local_preset" => Some(json!("local")),
-            "spark1" => Some(json!("spark-1")),
-            "spark2" => Some(json!("spark-2")),
             "explicit_origin" => Some(json!("http://127.0.0.1:8080")),
             "origin_with_path" => Some(json!("http://127.0.0.1:8080/v1/systemone")),
             "origin_with_userinfo" => Some(json!("http://user:pass@127.0.0.1:8080")),
-            "unknown_name" => Some(json!("spark-3")),
+            "unknown_name" => Some(json!("unknown-preset")),
             "not_text" => Some(json!(1)),
             other => panic!("unknown endpoint {other}"),
         };
         match resolve_endpoint(value.as_ref()) {
             Ok(ep) => match ep.name.as_str() {
                 "local" => json!("local_preset"),
-                "spark-1" => json!("spark1"),
-                "spark-2" => json!("spark2"),
                 _ => json!("explicit_origin"),
             },
             Err(_) => json!("rejected"),

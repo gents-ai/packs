@@ -53,7 +53,7 @@
           },
           "endpoint": {
             "default": "local",
-            "description": "For self-hosted providers (`d3_mini`, `systemone`, `nemotron`): preset (`local` -> http://127.0.0.1:8000, `spark-1`, `spark-2`) or bare `http(s)://host[:port]` origin allowed by OutboundHttp.",
+            "description": "For self-hosted providers (`d3_mini`, `systemone`, `nemotron`): `local` (-> http://127.0.0.1:8000, configurable via GENTS_DECISION_PORT) or a bare `http(s)://host[:port]` origin allowed by OutboundHttp.",
             "type": "string"
           },
           "images": {
@@ -268,8 +268,6 @@
         "net": {
           "OutboundHttp": [
             "http://127.0.0.1:${GENTS_DECISION_PORT:-8000}",
-            "http://100.74.68.88:8000",
-            "http://100.86.62.91:8000",
             "https://api.typesafe.ai",
             "https://openrouter.ai",
             "https://api.openai.com",

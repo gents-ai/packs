@@ -21,7 +21,7 @@ Multi-backend decision-model wrapper with typed `schema` decoding, deterministic
 | `openai` | `gpt-6-luna` | `https://api.openai.com/v1/decisions` | `OPENAI_API_KEY` | Yes |
 | `google` | `gemini-decision-2` | `https://generativelanguage.googleapis.com/v1beta/decisions` | `GEMINI_API_KEY` | Yes |
 
-- Self-hosted `endpoint`: preset (`local` -> `http://127.0.0.1:8000`, `spark-1`, `spark-2`) or a bare `http(s)://host[:port]` origin allowed by `OutboundHttp`.
+- Self-hosted `endpoint`: `local` (-> `http://127.0.0.1:8000`, configurable via `GENTS_DECISION_PORT`; forward a remote server over SSH/loopback if hosted on another machine) or a bare `http(s)://host[:port]` origin allowed by `OutboundHttp`.
 - Hosted providers pin their HTTPS origin and refuse custom `endpoint` so allow-listed keys are never redirected.
 
 ## Schema vs Questions
