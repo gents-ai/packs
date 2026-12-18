@@ -9,7 +9,10 @@ third-party packages.
 ## Recommended loop
 
 1. Call `{"op": "doctor"}` once to check Screen Recording and Accessibility
-   permissions and displays.
+   permissions and displays. If either is `false`, call
+   `{"op": "doctor", "request_permissions": true}` to trigger macOS's native
+   prompt one permission at a time (Accessibility first; once trusted, call it
+   again for Screen & System Audio Recording, then restart the runtime service).
 2. Call `{"op": "observe", "target_app": "Safari", "private_mode": true}` to
    capture a downscaled JPEG frame and the app's Accessibility elements
    (`#1..#N`). Password and secure text fields are never read.
@@ -27,7 +30,7 @@ third-party packages.
 
 - `help`: offline documentation (`topic`: `overview`, `commands`, `modes`,
   `safety`, `decision`, `setup`).
-- `doctor`: check macOS TCC permissions (`request_permissions: true` triggers native OS prompts), displays, and frontmost app.
+- `doctor`: check macOS TCC permissions (`request_permissions: true` prompts one missing permission at a time — Accessibility first, then Screen & System Audio Recording once Accessibility is trusted — and returns `prompted_permission` + `next_step`), displays, and frontmost app.
 - `apps`: list running GUI apps (`pid`, `name`, `bundle_id`, `active`).
 - `observe`: capture frame JPEG + sanitized AX element table (`#N`, scoped to the requested `window_id` or single focused window) + `windows` list (`include_ocr: true` runs on-device Vision OCR in memory). Password managers (`1Password`, `Passwords`, `Keychain Access`, `Bitwarden`, `KeePassXC`, `Dashlane`, `LastPass`) are refused and excluded from full-display captures.
 - `act`: parse, safety-gate, and execute `lines` in `mode` (`dry_run` default,

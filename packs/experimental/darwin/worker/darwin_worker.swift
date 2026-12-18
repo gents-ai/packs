@@ -185,15 +185,20 @@ final class DesktopEngine: @unchecked Sendable {
                 "displays": [["index": 0, "width": 1440, "height": 900, "scale": 2.0]],
             ]
         }
-        let axTrusted: Bool
-        let screenGranted: Bool
+        var axTrusted = AXIsProcessTrusted()
+        var screenGranted = CGPreflightScreenCaptureAccess()
+        var promptedPermission: String? = nil
         if requestPerms {
-            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            axTrusted = AXIsProcessTrustedWithOptions(opts)
-            screenGranted = CGRequestScreenCaptureAccess()
-        } else {
-            axTrusted = AXIsProcessTrusted()
-            screenGranted = CGPreflightScreenCaptureAccess()
+            // macOS suppresses a second TCC modal when two prompts fire back-to-back,
+            // so request Accessibility first and Screen Recording once Accessibility is trusted.
+            if !axTrusted {
+                let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+                axTrusted = AXIsProcessTrustedWithOptions(opts)
+                promptedPermission = "accessibility"
+            } else if !screenGranted {
+                screenGranted = CGRequestScreenCaptureAccess()
+                promptedPermission = "screen_recording"
+            }
         }
         var frontInfo: Any = NSNull()
         var displays: [[String: Any]] = []
@@ -223,8 +228,24 @@ final class DesktopEngine: @unchecked Sendable {
             "frontmost_app": frontInfo,
             "displays": displays,
         ]
-        if !axTrusted || !screenGranted {
-            resp["setup_hint"] = "Grant Accessibility and Screen & System Audio Recording to `/Applications/Gents.app/Contents/MacOS/gents` (and Gents.app) in System Settings > Privacy & Security, then run `gents runtime service restart --home ~/.gents`."
+        if let prompted = promptedPermission {
+            resp["prompted_permission"] = prompted
+        }
+        if !axTrusted && !screenGranted {
+            resp["next_step"] = requestPerms
+                ? "Approve the macOS Accessibility prompt, then call op=doctor with request_permissions=true again to request Screen & System Audio Recording."
+                : "Call op=doctor with request_permissions=true to prompt for Accessibility first."
+            resp["setup_hint"] = "Grant Accessibility first (prompted now when request_permissions=true), then re-run op=doctor with request_permissions=true for Screen & System Audio Recording, then run `gents runtime service restart --home ~/.gents`."
+        } else if !axTrusted {
+            resp["next_step"] = requestPerms
+                ? "Approve the macOS Accessibility prompt, then re-run op=doctor to confirm."
+                : "Call op=doctor with request_permissions=true to prompt for Accessibility."
+            resp["setup_hint"] = "Grant Accessibility in System Settings > Privacy & Security, then re-run op=doctor."
+        } else if !screenGranted {
+            resp["next_step"] = requestPerms
+                ? "Approve the macOS Screen & System Audio Recording prompt, then run `gents runtime service restart --home ~/.gents` so the worker picks up the new grant."
+                : "Call op=doctor with request_permissions=true to prompt for Screen & System Audio Recording."
+            resp["setup_hint"] = "Grant Screen & System Audio Recording in System Settings > Privacy & Security, then run `gents runtime service restart --home ~/.gents`."
         }
         return resp
     }
