@@ -54,6 +54,11 @@
             "description": "Optional Y coordinate used by op=instant pointer phrases.",
             "type": "integer"
           },
+          "compact": {
+            "default": false,
+            "description": "Shrink op=observe (and post-action op=act observations) by omitting element frames/actions and unnamed decorative nodes while keeping full #N ids and element text (up to 500 chars).",
+            "type": "boolean"
+          },
           "confirm_digest": {
             "description": "Action-bound sha256:... digest returned by a prior status=needs_confirmation response. Required together with confirmed=true so operator approval can never be reused for a different command, mode, or target element.",
             "minLength": 1,

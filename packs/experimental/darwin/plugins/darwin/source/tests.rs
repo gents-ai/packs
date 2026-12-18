@@ -1171,3 +1171,124 @@ fn act_forwards_observe_after_and_lifts_post_action_image_part() {
     assert_eq!(monitor_refused["status"], "worker_error");
     assert_eq!(monitor_refused["error_code"], "input_monitor_unavailable");
 }
+
+#[test]
+fn navigation_fast_path_skips_decision_while_buttons_and_risky_tabs_still_gate() {
+    // 1. Benign sidebar/channel row (`AXTreeItem` / `AXRow` / `AXTab` / `AXRadioButton`)
+    //    and `focus #N` / `select #N` fast-path directly to `/act` even without `tool_calls`
+    //    (so they also work inside `gents/script`!).
+    let nav_inspect = json!({
+        "frame_seq": 31,
+        "target_pid": 5555,
+        "target_app": "ChatApp",
+        "elements": [
+            {"id": 10, "role": "AXTreeItem", "title": "#general"},
+            {"id": 11, "role": "AXButton", "title": "Submit Form"}
+        ]
+    })
+    .to_string();
+    let nav_out = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "lines": ["press #10"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": false,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": nav_inspect}}
+    }))
+    .unwrap();
+    assert_eq!(nav_out["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
+    assert_eq!(nav_out["http_calls"]["state"]["safety_report"][0]["fast_path"], true);
+    assert_eq!(
+        nav_out["http_calls"]["state"]["safety_report"][0]["reason"],
+        "cleared read-only element navigation fast path"
+    );
+
+    // 2. `scroll` and `move` in drive mode fast-path directly to `/act` without inspecting or calling decision.
+    let scroll_out = run(&json!({
+        "op": "act",
+        "mode": "drive",
+        "allow_drive": true,
+        "lines": ["scroll 500 400 0 -5"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": false
+    }))
+    .unwrap();
+    assert_eq!(scroll_out["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
+    assert_eq!(scroll_out["http_calls"]["state"]["safety_report"][0]["fast_path"], true);
+    assert_eq!(
+        scroll_out["http_calls"]["state"]["safety_report"][0]["reason"],
+        "cleared non-clicking pointer navigation fast path"
+    );
+
+    // 2b. Mixed batch (`scroll` then `click`) keeps full `batch_lines` in decision context
+    //     so the decision model knows the viewport changes before the click.
+    let mixed_out = run(&json!({
+        "op": "act",
+        "mode": "drive",
+        "allow_drive": true,
+        "lines": ["scroll 500 400 0 -5", "click 500 400"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": json!({"frame_seq": 32, "elements": []}).to_string()}}
+    }))
+    .unwrap();
+    let mixed_ctx = &mixed_out["tool_calls"]["requests"][0]["arguments"]["context"];
+    assert_eq!(
+        mixed_ctx["batch_lines"],
+        json!(["scroll 500 400 0 -5", "click 500 400"])
+    );
+
+    // 2c. `select #N` on a non-navigation child element still consults decision (never fast-paths).
+    let select_child_inspect = json!({
+        "frame_seq": 33,
+        "target_pid": 5555,
+        "target_app": "ChatApp",
+        "elements": [{"id": 12, "role": "AXStaticText", "title": "Details"}]
+    })
+    .to_string();
+    let select_child = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "lines": ["select #12"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": select_child_inspect}}
+    }))
+    .unwrap();
+    assert_eq!(select_child["tool_calls"]["requests"][0]["tool_name"], "decision");
+
+    // 3. `AXButton` still requires decision/confirmation (never fast-paths).
+    let btn_out = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "lines": ["press #11"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": nav_inspect}}
+    }))
+    .unwrap();
+    assert_eq!(btn_out["status"], "needs_confirmation");
+
+    // 4. `observe` forwards `compact: true` to the worker.
+    let compact_obs = run(&json!({
+        "op": "observe",
+        "compact": true,
+        "service": service(),
+        "http_calls": true
+    }))
+    .unwrap();
+    let obs_body: Value = serde_json::from_str(
+        compact_obs["http_calls"]["requests"][0]["body"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(obs_body["compact"], true);
+}

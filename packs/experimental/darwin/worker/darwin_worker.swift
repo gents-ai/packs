@@ -262,6 +262,7 @@ struct CachedFrame {
     let appName: String
     let windowId: UInt32?
     let elements: [Int: CachedElement]
+    let captureRect: CGRect?
 }
 
 /// Password managers and credential vaults excluded from desktop observation,
@@ -550,6 +551,7 @@ final class DesktopEngine: @unchecked Sendable {
         let targetPidParam = parsePositivePid(params["target_pid"])
         let windowIdParam = (params["window_id"] as? Int).flatMap { $0 > 0 ? UInt32($0) : nil }
         let privateMode = (params["private_mode"] as? Bool) ?? false
+        let compact = (params["compact"] as? Bool) ?? false
         let maxWidth = max(320, min(2560, (params["max_width"] as? Int) ?? 1280))
         let includeImage = (params["include_image"] as? Bool) ?? true
         let includeOcr = (params["include_ocr"] as? Bool) ?? false
@@ -590,25 +592,31 @@ final class DesktopEngine: @unchecked Sendable {
                     frame: ["x": 40, "y": 130, "w": 240, "h": 32], axElement: nil
                 ),
             ]
+            let serialized = serializeElements(elems, compact: compact)
             lock.lock()
             latestFrame = CachedFrame(
                 frameSeq: seq,
                 pid: pid,
                 appName: appName,
                 windowId: windowIdParam,
-                elements: Dictionary(uniqueKeysWithValues: elems.map { ($0.id, $0) })
+                elements: Dictionary(uniqueKeysWithValues: elems.map { ($0.id, $0) }),
+                captureRect: CGRect(x: 0, y: 0, width: 640, height: 400)
             )
             lock.unlock()
             var out: [String: Any] = [
                 "frame_seq": seq,
                 "private_mode": privateMode,
                 "frontmost_app": appName,
+                "target_is_frontmost": true,
                 "target_app": appName,
                 "target_pid": Int(pid),
                 "width": 640,
                 "height": 400,
-                "elements": elems.map(serializeElement),
+                "elements": serialized.items,
             ]
+            if serialized.truncatedByBytes {
+                out["elements_truncated_by_bytes"] = true
+            }
             if includeImage {
                 out["image_base64"] = tinyFakeJpegBase64()
                 out["image_mime"] = "image/jpeg"
@@ -668,35 +676,47 @@ final class DesktopEngine: @unchecked Sendable {
         let elements = AXIsProcessTrusted()
             ? collectAxElements(pid: pid, targetWindowTitle: targetWinTitle, targetWindowFrame: targetWinFrame, strictSingleWindow: windowIdParam != nil, maxElements: (params["max_elements"] as? Int) ?? 200)
             : []
+        let preferredRect: CGRect? = rectFromFrameDict(targetWinFrame)
+            ?? focusedAxWindowFrame(pid: pid)
+            ?? elements.compactMap { rectFromFrameDict($0.frame) }.first
+            ?? windows
+                .first(where: { ($0["on_current_space"] as? Bool) == true })
+                .flatMap { rectFromFrameDict($0["frame"] as? [String: Int]) }
         lock.lock()
         latestFrame = CachedFrame(
             frameSeq: seq,
             pid: pid,
             appName: appName,
             windowId: windowIdParam,
-            elements: Dictionary(uniqueKeysWithValues: elements.map { ($0.id, $0) })
+            elements: Dictionary(uniqueKeysWithValues: elements.map { ($0.id, $0) }),
+            captureRect: preferredRect
         )
         lock.unlock()
 
-        var frontName = appName
-        if !privateMode {
-            DispatchQueue.main.sync {
-                frontName = NSWorkspace.shared.frontmostApplication?.localizedName ?? appName
-            }
-        }
+        let frontApp = frontmostInfo()
+        let targetIsFrontmost = (frontApp?.pid == pid)
+        let serialized = serializeElements(elements, compact: compact)
 
         var out: [String: Any] = [
             "frame_seq": seq,
             "private_mode": privateMode,
-            "frontmost_app": frontName,
+            "target_is_frontmost": targetIsFrontmost,
             "target_app": appName,
             "target_pid": Int(pid),
             "accessibility_trusted": AXIsProcessTrusted(),
             "windows": windows,
             "target_on_current_space": windows.contains { ($0["on_current_space"] as? Bool) == true },
-            "elements": elements.map(serializeElement),
+            "elements": serialized.items,
             "ax_walk": A11yFallbackState.shared.getWalkStats(),
         ]
+        if serialized.truncatedByBytes {
+            out["elements_truncated_by_bytes"] = true
+        }
+        if !privateMode {
+            out["frontmost_app"] = frontApp?.name ?? ""
+        } else if targetIsFrontmost {
+            out["frontmost_app"] = appName
+        }
         if let w = windowIdParam {
             out["window_id"] = Int(w)
         }
@@ -705,14 +725,36 @@ final class DesktopEngine: @unchecked Sendable {
             let capturePid: pid_t? = (privateMode || windowIdParam != nil) ? pid : nil
             let captureWidth = includeOcr ? max(maxWidth, 1600) : maxWidth
             lastCaptureError.set(nil)
-            var captured = captureImageWithOrigin(privatePid: capturePid, windowId: windowIdParam, maxWidth: captureWidth)
+            var captured = captureImageWithOrigin(
+                privatePid: capturePid, windowId: windowIdParam, maxWidth: captureWidth, preferredRect: preferredRect
+            )
             if captured == nil, wantFront, capturePid != nil, hasOnScreenWindow(pid: pid, windowId: windowIdParam) {
                 // ScreenCaptureKit's shareable content can lag a Space switch.
                 sleepMs(250)
-                captured = captureImageWithOrigin(privatePid: capturePid, windowId: windowIdParam, maxWidth: captureWidth)
+                captured = captureImageWithOrigin(
+                    privatePid: capturePid, windowId: windowIdParam, maxWidth: captureWidth, preferredRect: preferredRect
+                )
             }
             if let captured = captured {
                 let cgImage = captured.image
+                lock.lock()
+                if let cur = latestFrame, cur.frameSeq == seq {
+                    latestFrame = CachedFrame(
+                        frameSeq: cur.frameSeq,
+                        pid: cur.pid,
+                        appName: cur.appName,
+                        windowId: cur.windowId,
+                        elements: cur.elements,
+                        captureRect: captured.sourceRect
+                    )
+                }
+                lock.unlock()
+                out["capture_rect"] = [
+                    "x": Int(captured.sourceRect.origin.x),
+                    "y": Int(captured.sourceRect.origin.y),
+                    "w": Int(captured.sourceRect.width),
+                    "h": Int(captured.sourceRect.height),
+                ]
                 if includeOcr {
                     let items = recognizeTextItems(cgImage, sourceRect: captured.sourceRect)
                     A11yFallbackState.shared.setOcr(CachedOcr(frameSeq: seq, pid: pid, items: items))
@@ -841,8 +883,17 @@ final class DesktopEngine: @unchecked Sendable {
                 out["image_mime"] = "image/jpeg"
             } else {
                 let capturePid: pid_t? = (privateMode || windowIdParam != nil) ? respPid : nil
+                let inspectPreferredRect: CGRect? = targetBoxes.first.flatMap(rectFromFrameDict)
+                    ?? pointerPoints.first.map { CGRect(x: CGFloat($0.x), y: CGFloat($0.y), width: 1, height: 1) }
+                    ?? frame?.captureRect
+                    ?? respPid.flatMap { focusedAxWindowFrame(pid: $0) }
                 lastCaptureError.set(nil)
-                if let captured = captureImageWithOrigin(privatePid: capturePid, windowId: windowIdParam, maxWidth: maxWidth) {
+                if let captured = captureImageWithOrigin(
+                    privatePid: capturePid,
+                    windowId: windowIdParam,
+                    maxWidth: maxWidth,
+                    preferredRect: inspectPreferredRect
+                ) {
                     let annotated = annotateSafetyTargets(
                         captured.image,
                         sourceRect: captured.sourceRect,
@@ -932,25 +983,95 @@ final class DesktopEngine: @unchecked Sendable {
         return ctx.makeImage()
     }
 
-    private func serializeElement(_ el: CachedElement) -> [String: Any] {
+    private func serializeElement(_ el: CachedElement, compact: Bool = false) -> [String: Any] {
+        if !compact {
+            var dict: [String: Any] = [
+                "id": el.id,
+                "role": el.role,
+                "title": el.title,
+                "label": el.label,
+                "in_dialog": el.inDialog,
+                "is_password": el.isPassword,
+            ]
+            if let f = el.frame {
+                dict["frame"] = f
+            }
+            if !el.value.isEmpty && !el.isPassword {
+                dict["value"] = el.value
+            }
+            if !el.actions.isEmpty {
+                dict["actions"] = el.actions
+            }
+            return dict
+        }
         var dict: [String: Any] = [
             "id": el.id,
             "role": el.role,
-            "title": el.title,
-            "label": el.label,
-            "in_dialog": el.inDialog,
-            "is_password": el.isPassword,
         ]
-        if let f = el.frame {
-            dict["frame"] = f
+        if !el.title.isEmpty {
+            dict["title"] = el.title
+        }
+        if !el.label.isEmpty && el.label != el.title {
+            dict["label"] = el.label
+        }
+        if el.inDialog {
+            dict["in_dialog"] = true
+        }
+        if el.isPassword {
+            dict["is_password"] = true
         }
         if !el.value.isEmpty && !el.isPassword {
             dict["value"] = el.value
         }
-        if !el.actions.isEmpty {
-            dict["actions"] = el.actions
-        }
         return dict
+    }
+
+    private func serializeElements(_ elements: [CachedElement], compact: Bool, byteBudget: Int = 260_000) -> (items: [[String: Any]], truncatedByBytes: Bool) {
+        var out: [[String: Any]] = []
+        var usedBytes = 2
+        var truncated = false
+        for el in elements {
+            if compact,
+               el.title.isEmpty,
+               el.label.isEmpty,
+               el.value.isEmpty,
+               !el.isPassword,
+               !AX_EDITABLE_TEXT_ROLES.contains(el.role) {
+                continue
+            }
+            let item = serializeElement(el, compact: compact)
+            let est = (try? JSONSerialization.data(withJSONObject: item, options: []).count) ?? 128
+            if !out.isEmpty && (usedBytes + est + 1) > byteBudget {
+                truncated = true
+                break
+            }
+            out.append(item)
+            usedBytes += est + 1
+        }
+        return (out, truncated)
+    }
+
+    private func rectFromFrameDict(_ frame: [String: Int]?) -> CGRect? {
+        guard let f = frame, let x = f["x"], let y = f["y"], let w = f["w"], let h = f["h"], w > 0, h > 0 else {
+            return nil
+        }
+        return CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(w), height: CGFloat(h))
+    }
+
+    private func focusedAxWindowFrame(pid: pid_t) -> CGRect? {
+        guard AXIsProcessTrusted() else { return nil }
+        let appEl = AXUIElementCreateApplication(pid)
+        for attr in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            var winRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(appEl, attr as CFString, &winRef) == .success,
+               let winRef, CFGetTypeID(winRef) == AXUIElementGetTypeID() {
+                let winEl = unsafeBitCast(winRef, to: AXUIElement.self)
+                if let r = rectFromFrameDict(axFrame(winEl)) {
+                    return r
+                }
+            }
+        }
+        return nil
     }
 
     private func tinyFakeJpegBase64() -> String {
@@ -1484,7 +1605,12 @@ final class DesktopEngine: @unchecked Sendable {
         return captureImageWithOrigin(privatePid: privatePid, windowId: windowId, maxWidth: maxWidth)?.image
     }
 
-    private func captureImageWithOrigin(privatePid: pid_t?, windowId: UInt32?, maxWidth: Int) -> (image: CGImage, sourceRect: CGRect)? {
+    private func captureImageWithOrigin(
+        privatePid: pid_t?,
+        windowId: UInt32?,
+        maxWidth: Int,
+        preferredRect: CGRect? = nil
+    ) -> (image: CGImage, sourceRect: CGRect)? {
         guard CGPreflightScreenCaptureAccess() else { return nil }
         let sem = DispatchSemaphore(value: 0)
         let box = LockedBox<(CGImage, CGRect)?>(nil)
@@ -1521,7 +1647,28 @@ final class DesktopEngine: @unchecked Sendable {
                     filter = SCContentFilter(desktopIndependentWindow: win)
                     sourceRect = win.frame
                 } else {
-                    guard let display = content.displays.first else { return }
+                    let chosenDisplay: SCDisplay? = {
+                        if let target = preferredRect {
+                            let center = CGPoint(x: target.midX, y: target.midY)
+                            if let byArea = content.displays.max(by: { a, b in
+                                let ia = a.frame.intersection(target)
+                                let ib = b.frame.intersection(target)
+                                let areaA = ia.isNull ? 0 : ia.width * ia.height
+                                let areaB = ib.isNull ? 0 : ib.width * ib.height
+                                return areaA < areaB
+                            }) {
+                                let inter = byArea.frame.intersection(target)
+                                if !inter.isNull && inter.width * inter.height > 0 {
+                                    return byArea
+                                }
+                            }
+                            if let byCenter = content.displays.first(where: { $0.frame.contains(center) }) {
+                                return byCenter
+                            }
+                        }
+                        return content.displays.first
+                    }()
+                    guard let display = chosenDisplay else { return }
                     let excludedVaults = content.windows.filter { win in
                         isProtectedCredentialApp(
                             name: win.owningApplication?.applicationName,
@@ -1670,6 +1817,7 @@ final class DesktopEngine: @unchecked Sendable {
         let wantFront = (params["bring_to_front"] as? Bool) ?? false
         let restoreFocus = (params["restore_focus"] as? Bool) ?? false
         let observePrivateMode = (params["private_mode"] as? Bool) ?? false
+        let observeCompact = (params["compact"] as? Bool) ?? false
         let observeAfter = (params["observe_after"] as? Bool) ?? false
         let observeIncludeImage = (params["include_image"] as? Bool) ?? true
         let observeIncludeOcr = (params["include_ocr"] as? Bool) ?? false
@@ -1786,6 +1934,7 @@ final class DesktopEngine: @unchecked Sendable {
                     }
                     var obsParams: [String: Any] = [
                         "private_mode": observePrivateMode,
+                        "compact": observeCompact,
                         "include_image": observeIncludeImage,
                         "include_ocr": observeIncludeOcr,
                         "max_width": observeMaxWidth,
@@ -2492,11 +2641,11 @@ final class AxTreeWalker {
                         el: AXUIElement, value: String, actions: [String]) {
         results.append(CachedElement(
             id: nextId, pid: pid, role: role,
-            title: String(title.prefix(120)),
-            label: String(label.prefix(120)),
+            title: String(title.prefix(500)),
+            label: String(label.prefix(500)),
             inDialog: inDialog, isPassword: isPassword,
             frame: axFrameOf(el), axElement: el,
-            value: String(value.prefix(240)),
+            value: String(value.prefix(500)),
             actions: actions
         ))
         nextId += 1
@@ -2523,7 +2672,7 @@ final class AxTreeWalker {
                     text = axDisplayValue(cur)
                 }
                 if text.isEmpty && n.role != "AXImage" { text = n.desc }
-                if !text.isEmpty && !texts.contains(text) { texts.append(String(text.prefix(80))) }
+                if !text.isEmpty && !texts.contains(text) { texts.append(String(text.prefix(160))) }
             }
             if depth < 3 {
                 for c in n.children.prefix(8) { queue.append((c, depth + 1)) }

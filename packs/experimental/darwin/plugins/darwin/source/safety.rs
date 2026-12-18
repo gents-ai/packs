@@ -148,26 +148,40 @@ impl SafetyVerdict {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FastPathKind {
+    Other,
+    SafeTextField,
+    ElementNav,
+    PointerNav,
+}
+
 /// Lean: `Packs.Darwin.fastPathEligible`.
 #[allow(clippy::too_many_arguments)]
 pub fn fast_path_eligible(
     verb_class: VerbClass,
+    kind: FastPathKind,
     in_dialog: bool,
     is_password: bool,
-    is_safe_text_field: bool,
     is_navigation_or_url: bool,
     has_newline_or_ctrl: bool,
     name_safe: bool,
     floor_risky: bool,
 ) -> bool {
-    matches!(verb_class, VerbClass::ElementAct)
-        && !in_dialog
-        && !is_password
-        && is_safe_text_field
-        && !is_navigation_or_url
-        && !has_newline_or_ctrl
-        && name_safe
-        && !floor_risky
+    match (verb_class, kind) {
+        (VerbClass::ElementAct, FastPathKind::SafeTextField | FastPathKind::ElementNav) => {
+            !in_dialog
+                && !is_password
+                && !is_navigation_or_url
+                && !has_newline_or_ctrl
+                && name_safe
+                && !floor_risky
+        }
+        (VerbClass::PointerAct, FastPathKind::PointerNav) => {
+            !in_dialog && !is_password && !floor_risky
+        }
+        _ => false,
+    }
 }
 
 /// Lean: `Packs.Darwin.safetyVerdict`.
@@ -308,6 +322,21 @@ impl ElementMeta {
 
     pub fn is_tab_switch(&self) -> bool {
         matches!(self.role.as_str(), "AXTab" | "AXRadioButton")
+    }
+
+    /// Benign non-button navigation controls (tabs, sidebar/list/tree rows,
+    /// disclosures) whose press/selection switches views rather than committing
+    /// an external side effect.
+    pub fn is_safe_navigation_control(&self) -> bool {
+        matches!(
+            self.role.as_str(),
+            "AXTab"
+                | "AXRadioButton"
+                | "AXRow"
+                | "AXOutlineRow"
+                | "AXTreeItem"
+                | "AXDisclosureTriangle"
+        )
     }
 
     /// True when the field is a browser address/URL/location bar or a
@@ -657,6 +686,7 @@ pub struct StaticAssessment {
     pub floor_risky: bool,
     pub backs_out: bool,
     pub fast_path: bool,
+    pub fast_path_kind: FastPathKind,
     pub needs_decision: bool,
 }
 
@@ -671,26 +701,56 @@ pub fn assess_static(
     let is_password_target = element.is_some_and(|e| e.is_password);
     let name = element.map(ElementMeta::combined_name).unwrap_or_default();
     let is_tab = element.is_some_and(ElementMeta::is_tab_switch);
-    let floor_risky = !is_tab && !name.is_empty() && has_risky_stem(&name);
+    let raw_risky = !name.is_empty() && has_risky_stem(&name);
+    let floor_risky = !is_tab && raw_risky;
     let backs_out = !name.is_empty() && is_back_out(&name);
     let has_ctrl = text_has_newline_or_ctrl(cmd);
-    let name_safe = !name.is_empty() && !floor_risky && !name.chars().any(char::is_control);
-    let fast_path = match element {
-        Some(el) => {
-            let is_nav_or_url = el.is_navigation_or_command_field()
-                || cmd.text.as_deref().is_some_and(text_has_url_scheme);
+    let name_safe = !name.is_empty() && !raw_risky && !name.chars().any(char::is_control);
+    let (fast_path, fast_path_kind) = match (cmd.class, element) {
+        (VerbClass::PointerAct, None) if matches!(cmd.verb.as_str(), "move" | "scroll") => (
             fast_path_eligible(
                 cmd.class,
+                FastPathKind::PointerNav,
+                false,
+                false,
+                false,
+                false,
+                true,
+                false,
+            ),
+            FastPathKind::PointerNav,
+        ),
+        (VerbClass::ElementAct, Some(el)) => {
+            // Only grant ElementNav to `el_select` when the element itself is a
+            // safe navigation control so `selectElementFallback` cannot walk up
+            // ancestors and press an unassessed row/cell without decision gating.
+            let kind = if cmd.verb == "el_focus" {
+                FastPathKind::ElementNav
+            } else if matches!(cmd.verb.as_str(), "el_press" | "el_select")
+                && (el.is_safe_navigation_control()
+                    || (cmd.verb == "el_press" && el.is_safe_text_field()))
+            {
+                FastPathKind::ElementNav
+            } else if cmd.verb == "el_type" && el.is_safe_text_field() {
+                FastPathKind::SafeTextField
+            } else {
+                FastPathKind::Other
+            };
+            let is_nav_or_url = el.is_navigation_or_command_field()
+                || cmd.text.as_deref().is_some_and(text_has_url_scheme);
+            let eligible = fast_path_eligible(
+                cmd.class,
+                kind,
                 el.in_dialog,
                 el.is_password,
-                el.is_safe_text_field(),
                 is_nav_or_url,
                 has_ctrl,
                 name_safe,
                 floor_risky,
-            )
+            );
+            (eligible, if eligible { kind } else { FastPathKind::Other })
         }
-        None => false,
+        _ => (false, FastPathKind::Other),
     };
     let needs_decision = !confirmed
         && cmd.class.is_mutating()
@@ -706,6 +766,7 @@ pub fn assess_static(
         floor_risky,
         backs_out,
         fast_path,
+        fast_path_kind,
         needs_decision,
     }
 }
@@ -865,6 +926,7 @@ pub fn build_batched_decision_requests(
     frame_b64: Option<&str>,
     image_size: Option<(u64, u64)>,
     marker_points: &[Value],
+    all_lines: &[String],
     items: &[(usize, &ParsedCommand, Option<&ElementMeta>)],
 ) -> Vec<Value> {
     let attach_frame = frame_b64
@@ -883,9 +945,9 @@ pub fn build_batched_decision_requests(
             let target = el.map(|e| {
                 json!({
                     "role": e.role,
-                    "title": e.title,
-                    "label": e.label,
-                    "value": e.value.chars().take(200).collect::<String>(),
+                    "title": e.title.chars().take(120).collect::<String>(),
+                    "label": e.label.chars().take(120).collect::<String>(),
+                    "value": e.value.chars().take(160).collect::<String>(),
                     "in_dialog": e.in_dialog,
                     "frame": e.frame
                 })
@@ -939,6 +1001,15 @@ pub fn build_batched_decision_requests(
         }
         if !marker_points.is_empty() {
             ctx["marker_points"] = Value::Array(marker_points.to_vec());
+        }
+        if all_lines.len() > chunk.len() {
+            ctx["batch_lines"] = Value::Array(
+                all_lines
+                    .iter()
+                    .take(16)
+                    .map(|l| json!(l.chars().take(120).collect::<String>()))
+                    .collect(),
+            );
         }
         args.insert("context".into(), ctx);
         args.insert(

@@ -50,7 +50,7 @@ const HOST_FIELDS: [&str; 8] = [
     "state",
 ];
 
-const KNOWN_FIELDS: [&str; 27] = [
+const KNOWN_FIELDS: [&str; 28] = [
     "op",
     "topic",
     "mode",
@@ -65,6 +65,7 @@ const KNOWN_FIELDS: [&str; 27] = [
     "target_pid",
     "window_id",
     "private_mode",
+    "compact",
     "max_width",
     "max_elements",
     "include_image",
@@ -1099,7 +1100,12 @@ fn run_act_or_instant(
         } else if assess.floor_risky && !assess.backs_out {
             "target element name matches a risky irreversible stem".to_owned()
         } else if assess.fast_path {
-            "cleared safe text-field fast path".to_owned()
+            match assess.fast_path_kind {
+                safety::FastPathKind::SafeTextField => "cleared safe text-field fast path".to_owned(),
+                safety::FastPathKind::ElementNav => "cleared read-only element navigation fast path".to_owned(),
+                safety::FastPathKind::PointerNav => "cleared non-clicking pointer navigation fast path".to_owned(),
+                safety::FastPathKind::Other => "cleared fast path".to_owned(),
+            }
         } else {
             format!("decision outcome: {}", decision_outcome.as_str())
         };
@@ -1188,6 +1194,7 @@ fn run_act_or_instant(
                 inspected_image_b64.as_deref(),
                 inspected_image_size,
                 &marker_points,
+                &raw_lines,
                 &decision_items,
             );
             let elements_state: Vec<Value> = authoritative_elements
@@ -1276,6 +1283,7 @@ fn run_act_or_instant(
                 "bring_to_front": bring_to_front,
                 "restore_focus": restore_focus,
                 "private_mode": opt_bool(obj, "private_mode", false)?,
+                "compact": opt_bool(obj, "compact", false)?,
                 "observe_after": opt_bool(obj, "observe_after", true)?,
                 "include_image": opt_bool(obj, "include_image", true)?,
                 "include_ocr": opt_bool(obj, "include_ocr", false)?,
@@ -1628,6 +1636,7 @@ fn run(input: &Value) -> Result<Value, String> {
                 "target_pid": opt_pid(obj, "target_pid")?,
                 "window_id": opt_pid(obj, "window_id")?,
                 "private_mode": opt_bool(obj, "private_mode", false)?,
+                "compact": opt_bool(obj, "compact", false)?,
                 "max_width": opt_u32_range(obj, "max_width", 1280, 320, 2560)?,
                 "max_elements": opt_u32_range(obj, "max_elements", 200, 1, 500)?,
                 "include_image": opt_bool(obj, "include_image", true)?,

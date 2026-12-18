@@ -3,8 +3,8 @@
 use super::*;
 use crate::commands::VerbClass;
 use crate::safety::{
-    DecisionOutcome, Mode, RiskBucket, fast_path_eligible, mode_allows, risk_score_class,
-    safety_verdict,
+    DecisionOutcome, FastPathKind, Mode, RiskBucket, fast_path_eligible, mode_allows,
+    risk_score_class, safety_verdict,
 };
 
 const SCHEMA: &str = concat!(
@@ -144,11 +144,18 @@ fn mode_allows_conforms() {
 fn fast_path_eligible_conforms() {
     replay("packs_darwin_fast_path_eligible", |input| {
         let vc = parse_verb_class(word(input, "verb_class"));
+        let kind = match word(input, "kind") {
+            "other" => FastPathKind::Other,
+            "safe_text_field" => FastPathKind::SafeTextField,
+            "element_nav" => FastPathKind::ElementNav,
+            "pointer_nav" => FastPathKind::PointerNav,
+            other => panic!("unknown fast_path kind {other}"),
+        };
         json!(fast_path_eligible(
             vc,
+            kind,
             flag(input, "in_dialog"),
             flag(input, "is_password"),
-            flag(input, "is_safe_text_field"),
             flag(input, "is_navigation_or_url"),
             flag(input, "has_newline_or_ctrl"),
             flag(input, "name_safe"),

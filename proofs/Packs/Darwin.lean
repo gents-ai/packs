@@ -73,49 +73,85 @@ theorem drive_requires_opt_in (verbClass : VerbClass) (hmut : isMutating verbCla
 
 /-! ## Fast path -/
 
-/-- Whether an accessibility-element command qualifies for the zero-latency safe
-text-field fast path (skipping the `gents/decision` risk check). Browser
-address/URL bars, terminal/command inputs, and typed URL schemes
-(`isNavigationOrUrl`) are excluded so navigation and command entry always go
-through the decision model. -/
+/-- Non-destructive interaction class used by `fastPathEligible` to decide
+whether a command may skip the `gents/decision` round-trip.
+- `other`: buttons, raw clicks, drags, key combos, app launches, or text entry
+  in non-search/URL/terminal fields — always consults `gents/decision`.
+- `safeTextField`: single-line plain-text typing into a benign non-URL/terminal
+  search/filter field outside a dialog.
+- `elementNav`: non-mutating accessibility navigation (`focus #N`, `select #N`,
+  or `press #N` on a benign tab, sidebar row, tree item, or disclosure triangle
+  outside a dialog).
+- `pointerNav`: non-clicking pointer movement or viewport scrolling (`move`,
+  `scroll`). -/
+inductive FastPathKind where
+  | other
+  | safeTextField
+  | elementNav
+  | pointerNav
+  deriving DecidableEq, Repr, Lean.ToJson
+
+/-- Whether a command qualifies for the zero-latency fast path (skipping the
+`gents/decision` risk check). Browser address/URL bars, terminal/command inputs,
+typed URL schemes (`isNavigationOrUrl`), dialogs, password targets, multiline
+text, risky element names, and all `.other` targets (buttons, links, raw clicks,
+drags, shortcuts, app launches) always go through the decision model. -/
 @[conformance_function]
 def fastPathEligible
     (verbClass : VerbClass)
+    (kind : FastPathKind)
     (inDialog : Bool)
     (isPassword : Bool)
-    (isSafeTextField : Bool)
     (isNavigationOrUrl : Bool)
     (hasNewlineOrCtrl : Bool)
     (nameSafe : Bool)
     (floorRisky : Bool) : Bool :=
-  match verbClass with
-  | .elementAct =>
-      !inDialog && !isPassword && isSafeTextField && !isNavigationOrUrl
+  match verbClass, kind with
+  | .elementAct, .safeTextField | .elementAct, .elementNav =>
+      !inDialog && !isPassword && !isNavigationOrUrl
         && !hasNewlineOrCtrl && nameSafe && !floorRisky
-  | _ => false
+  | .pointerAct, .pointerNav =>
+      !inDialog && !isPassword && !floorRisky
+  | _, _ => false
 
-/-- Raw pointer, keyboard, open, and wait commands never take the fast path. -/
-theorem non_element_verbs_never_fast_path
-    (verbClass : VerbClass) (h : verbClass ≠ .elementAct)
-    (inDialog isPassword isSafeTextField isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky : Bool) :
-    fastPathEligible verbClass inDialog isPassword isSafeTextField isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky = false := by
-  cases verbClass
-  · exact absurd rfl h
-  · rfl
-  · rfl
-  · rfl
-  · rfl
+/-- Keyboard, app-open, and wait commands never take the fast path. -/
+theorem keyboard_open_wait_never_fast_path
+    (verbClass : VerbClass)
+    (h : verbClass = .keyboardAct ∨ verbClass = .openApp ∨ verbClass = .wait)
+    (kind : FastPathKind)
+    (inDialog isPassword isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky : Bool) :
+    fastPathEligible verbClass kind inDialog isPassword isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky = false := by
+  rcases h with rfl | rfl | rfl <;> cases kind <;> rfl
 
-/-- Password fields, dialogs, navigation/URL inputs, multiline/control text,
-and risky element names never take the fast path. -/
+/-- General `.other` commands (buttons, links, raw clicks, drags) never take the fast path. -/
+theorem other_kind_never_fast_path
+    (verbClass : VerbClass)
+    (inDialog isPassword isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky : Bool) :
+    fastPathEligible verbClass .other inDialog isPassword isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky = false := by
+  cases verbClass <;> rfl
+
+/-- Password fields, dialogs, and risky element names never take the fast path. -/
 theorem unsafe_targets_never_fast_path
     (verbClass : VerbClass)
-    (inDialog isPassword isSafeTextField isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky : Bool)
-    (h : inDialog = true ∨ isPassword = true ∨ isNavigationOrUrl = true ∨ hasNewlineOrCtrl = true ∨ floorRisky = true) :
-    fastPathEligible verbClass inDialog isPassword isSafeTextField isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky = false := by
+    (kind : FastPathKind)
+    (inDialog isPassword isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky : Bool)
+    (h : inDialog = true ∨ isPassword = true ∨ floorRisky = true) :
+    fastPathEligible verbClass kind inDialog isPassword isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky = false := by
   revert h
-  cases verbClass <;> cases inDialog <;> cases isPassword <;>
-    cases isSafeTextField <;> cases isNavigationOrUrl <;> cases hasNewlineOrCtrl <;>
+  cases verbClass <;> cases kind <;> cases inDialog <;> cases isPassword <;>
+    cases isNavigationOrUrl <;> cases hasNewlineOrCtrl <;>
+    cases nameSafe <;> cases floorRisky <;> decide
+
+/-- Element commands targeting URL/command inputs, multiline/control text, or
+unsafe names never take the fast path. -/
+theorem unsafe_element_inputs_never_fast_path
+    (kind : FastPathKind)
+    (inDialog isPassword isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky : Bool)
+    (h : isNavigationOrUrl = true ∨ hasNewlineOrCtrl = true ∨ nameSafe = false) :
+    fastPathEligible .elementAct kind inDialog isPassword isNavigationOrUrl hasNewlineOrCtrl nameSafe floorRisky = false := by
+  revert h
+  cases kind <;> cases inDialog <;> cases isPassword <;>
+    cases isNavigationOrUrl <;> cases hasNewlineOrCtrl <;>
     cases nameSafe <;> cases floorRisky <;> decide
 
 /-! ## Risk scoring from `gents/decision` -/
