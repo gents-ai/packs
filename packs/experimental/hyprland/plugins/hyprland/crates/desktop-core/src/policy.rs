@@ -503,7 +503,9 @@ pub fn record_verdict(subject: RecordSubject<'_>, agent_workspace: &str) -> Verd
         RecordSubject::Window(w) if is_denied_class(w.class) => Verdict::Deny {
             reason: Reason::DeniedWindowClass,
         },
-        RecordSubject::Window(w) if !agent_workspace.is_empty() && w.workspace == agent_workspace => {
+        RecordSubject::Window(w)
+            if !agent_workspace.is_empty() && w.workspace == agent_workspace =>
+        {
             Verdict::Allow
         }
         RecordSubject::Window(_) => confirm,
@@ -1145,9 +1147,16 @@ mod tests {
         let confirm = Verdict::Confirm {
             reason: Reason::RecordOutsideAgentWorkspace,
         };
-        assert_eq!(record_verdict(w("chromium", "gents"), "gents"), Verdict::Allow);
+        assert_eq!(
+            record_verdict(w("chromium", "gents"), "gents"),
+            Verdict::Allow
+        );
         assert_eq!(record_verdict(w("chromium", "4"), "gents"), confirm);
-        assert_eq!(record_verdict(w("chromium", "gents"), ""), confirm, "unknown agent workspace");
+        assert_eq!(
+            record_verdict(w("chromium", "gents"), ""),
+            confirm,
+            "unknown agent workspace"
+        );
         assert_eq!(
             record_verdict(w("org.keepassxc.KeePassXC", "gents"), "gents"),
             Verdict::Deny {

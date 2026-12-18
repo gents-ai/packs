@@ -1321,7 +1321,12 @@ mod tests {
             recording: None,
         };
         // Additive: the field is absent when nothing records.
-        assert!(serde_json::to_value(&status).unwrap().get("recording").is_none());
+        assert!(
+            serde_json::to_value(&status)
+                .unwrap()
+                .get("recording")
+                .is_none()
+        );
         let v = serde_json::to_value(&status).unwrap();
         assert_eq!(v["state"], json!("prompt_pending"));
         assert_eq!(serde_json::from_value::<StatusResponse>(v).unwrap(), status);
@@ -1371,7 +1376,10 @@ mod tests {
             json!({"action": "start", "target": {"output": ""}}),
             json!({"action": "start", "extra": 1}),
         ] {
-            assert!(serde_json::from_value::<RecordRequest>(bad.clone()).is_err(), "{bad}");
+            assert!(
+                serde_json::from_value::<RecordRequest>(bad.clone()).is_err(),
+                "{bad}"
+            );
         }
         for (bad, why) in [
             (json!({"action": "start", "fps": 0}), "fps"),
