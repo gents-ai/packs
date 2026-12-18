@@ -24,6 +24,7 @@ pub mod policy;
 pub mod post;
 pub mod prepare;
 pub mod prompts;
+mod receipt;
 pub mod record;
 pub mod run;
 pub mod slices;

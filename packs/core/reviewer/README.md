@@ -5,8 +5,8 @@ and, if you turn it on, open pull requests in the GitHub repositories you
 allowlist. Each change is read in stages, every
 point is verified against the code, and the result is a draft. A draft is posted
 only when you press Post, or when automatic posting is on and every guardrail
-allows it. A local review also keeps a verifiable record: anyone with the same
-files can recompute every hash it cites and re-check every excerpt.
+allows it. A local review stores a private record. After pushing, the owner can
+share a receipt that others can check against the submitted revision.
 
 Everything runs inside the Gents node:
 
@@ -28,7 +28,7 @@ formatted and what is posted.
 
 ```sh
 gents config pack build packs/core/reviewer
-gents config pack install ./packs/core/gents.reviewer-1.0.0.pack \
+gents config pack install ./packs/core/gents.reviewer-1.1.0.pack \
   --grant-authority \
   --inference-slot find=<strong profile> \
   --inference-slot verify=<careful profile> \
@@ -71,6 +71,8 @@ and effort. An unbound slot skips its stage, and the draft says so. `find` and
 
 ## Local reviews
 
+Checks run periodically. They do not install a Git hook or prevent pushes.
+
 Add the working-tree folders of a repository to its `local_paths` setting, and
 allow that folder for plugins with `gents config pack plugin dirs add`. While
 the reviewer is on, each check hashes every configured working tree and reviews
@@ -110,16 +112,55 @@ forces a review.
    **Check PR** re-reads every excerpt at a pull request's head. Either one also
    re-checks the record hash. The record is verified only when every excerpt
    matches.
-6. **Post.** GitHub is used only to share a finished review. Once the change is pushed, name its pull request and press
-   **Post**. Only the owner posts a local review, and only a verified one.
-   - When the pull request's head is the reviewed commit, or its changed files
-     have exactly the blobs the review read, the review is posted on the pull
-     request's head with comments on their lines.
-   - When the head differs, the review is posted only as `COMMENT` commentary in
-     the body, saying that its lines may not match.
-   - `APPROVE` is never sent.
-7. **Share.** The record's hashed Markdown summary can be copied from the page
-   and checked by anyone with the same files.
+6. **Post.** After pushing, enter the PR number. Only the owner can post a
+   verified local review. The pack reads the base and head before and after
+   listing the files. It stops if either revision moves or a page is missing.
+   - **Post** places comments inline only when the changed paths, statuses and
+     Git blobs match. The same commit can have different uncommitted edits.
+     If the file sets differ, the pack posts commentary with a warning.
+   - **Post with receipt** requires a matching change and merge base. It puts
+     the findings in one review body so they can be checked together. It
+     refuses mismatches instead of falling back to commentary.
+   - Neither action approves the PR.
+7. **Share.** Copy the review link from the local review page. The recipient
+   needs access to the repository. Sharing the link grants no new access.
+
+## Verify a posted receipt
+
+Run the verifier from a trusted checkout of the packs repository, with your
+working directory set to the project under review. You need Node, Git with
+`--no-lazy-fetch`, authenticated GitHub CLI access, and local history for
+both the PR head and the current base branch. The verifier never checks out
+the change, downloads Git objects or runs code from the project.
+
+```sh
+node /path/to/packs/packs/core/reviewer/scripts/verify-review.mjs \
+  'https://github.com/OWNER/REPO/pull/123#pullrequestreview-456' \
+  EXPECTED_GITHUB_LOGIN FULL_HEAD_SHA
+```
+
+Choose the author and commit you expect independently. If you have the local
+record, pass its full SHA-256 as a fourth argument. **Check tree** and **Check
+PR** recompute the local record hash before checking excerpts. A digest copied
+from the same GitHub post adds no independent evidence.
+
+The verifier checks the GitHub author and submission time, rejects edits or
+a moved head, and recomputes the review body hash and changed-file digest.
+It reads the unique merge base and file objects from Git history. Each entry
+contains status, path, old blob ID and new blob ID in that order, each followed
+by a zero byte. Missing IDs are empty. Paths sort by UTF-8 bytes. The digest
+is SHA-256 over the concatenated entries. The receipt supports up to 300
+regular-file additions, changes and deletions. Renames, submodules, symlinks
+and mode-only changes are outside this format.
+
+The posted review includes the text you choose to share. Its receipt adds only
+revision IDs and hashes. The pack does not attach the local record, workspace
+path or stored excerpts. Check the draft itself for sensitive details before
+posting. Anyone with repository access can read the submitted text.
+
+GitHub supplies the identity and time. A receipt cannot establish that a
+particular process ran, that the reviewer found every issue, or that the
+private record is authentic. This format carries no DefraDB signature.
 
 ## Pull-request reviews (optional)
 

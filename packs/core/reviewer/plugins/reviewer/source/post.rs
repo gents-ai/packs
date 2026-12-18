@@ -37,6 +37,8 @@ pub fn run(call: &Call) -> Value {
             )
         }
         "load" => load(call),
+        "snapshot" => snapshot(call),
+        "files" => files(call),
         "head" => head(call),
         "posted" => posted(call),
         other => call.fail(&format!("post has no step {other:?}"), Vec::new()),
@@ -96,6 +98,11 @@ fn load(call: &Call) -> Value {
         let Some(record) = wire::rows(call.input, "record").ok().and_then(|r| r.into_iter().next()) else {
             return call.fail("this draft has no local review record", Vec::new());
         };
+        if wire::text(&record, "repo") != repo || wire::text(&record, "draft_id") != call.draft_id
+            || wire::text(&record, "target_id") != wire::text(&draft, "target_id")
+        {
+            return call.fail("the local record belongs to a different draft or repository", Vec::new());
+        }
         if !wire::flag(&record, "verified") {
             return call.fail("the local review is not verified; check it again before posting", Vec::new());
         }
@@ -106,13 +113,10 @@ fn load(call: &Call) -> Value {
         if number <= 0 {
             return call.fail("name the pull request to post this local review on", Vec::new());
         }
-        let mut requests = vec![wire::github_get("pull", &format!("/repos/{repo}/pulls/{number}"), token), wire::github_get("user", "/user", token)];
-        for page in 1..=3 {
-            requests.push(wire::github_get(&format!("files{page}"), &format!("/repos/{repo}/pulls/{number}/files?per_page=100&page={page}"), token));
-        }
+        let requests = vec![wire::github_get("pull", &format!("/repos/{repo}/pulls/{number}"), token)];
         let mut draft = draft;
         draft.insert("number".into(), json!(number));
-        return wire::http_round(requests, json!({ "step": "head", "draft": draft, "record": record, "auto_request_changes": false }));
+        return wire::http_round(requests, json!({ "step": "snapshot", "draft": draft, "record": record, "receipt_requested": call.payload_json()["receipt"] == true, "auto_request_changes": false }));
     }
     wire::http_round(
         vec![wire::github_get("pull", &format!("/repos/{repo}/pulls/{number}"), token), wire::github_get("user", "/user", token)],
@@ -155,6 +159,72 @@ pub fn review_request(draft: &serde_json::Map<String, Value>, own_pull: bool, ma
     })
 }
 
+// Bracket the paginated file list with reads of both ends of the PR.
+// GitHub serves these pages by PR number, not by immutable revision.
+fn snapshot(call: &Call) -> Value {
+    let Some(token) = call.token.as_deref() else { return call.fail(NO_TOKEN, Vec::new()) };
+    let Some(pull) = wire::http(call.input, "pull").ok().filter(|r| r.ok()).and_then(|r| r.json()) else {
+        return call.fail("could not read the pull request before checking its files", Vec::new());
+    };
+    let Some(count @ 1..=300) = pull["changed_files"].as_u64() else {
+        return call.fail("local posting requires a complete list of 1 to 300 changed files", Vec::new());
+    };
+    let draft = &call.state["draft"];
+    let repo = draft["repo"].as_str().unwrap_or_default();
+    let number = &draft["number"];
+    let mut requests: Vec<_> = (1..=count.div_ceil(100)).map(|page| {
+        wire::github_get(&format!("files{page}"), &format!("/repos/{repo}/pulls/{number}/files?per_page=100&page={page}"), token)
+    }).collect();
+    if call.state["receipt_requested"] == true {
+        let base = pull["base"]["sha"].as_str().unwrap_or_default();
+        let head = pull["head"]["sha"].as_str().unwrap_or_default();
+        if !crate::local::is_sha(base) || !crate::local::is_sha(head) {
+            return call.fail("the pull request has no valid base or head", Vec::new());
+        }
+        requests.push(wire::github_get("compare", &format!("/repos/{repo}/compare/{base}...{head}?per_page=1"), token));
+    }
+    let mut state = call.state.clone();
+    state["step"] = json!("files");
+    state["snapshot"] = json!([pull["head"]["sha"], pull["base"]["sha"], count]);
+    wire::http_round(requests, state)
+}
+
+fn files(call: &Call) -> Value {
+    let Some(token) = call.token.as_deref() else { return call.fail(NO_TOKEN, Vec::new()) };
+    if call.state["receipt_requested"] == true {
+        let comparison = wire::http(call.input, "compare").ok().filter(|r| r.ok()).and_then(|r| r.json());
+        let base = comparison.as_ref().and_then(|c| c["merge_base_commit"]["sha"].as_str());
+        if base.is_none() || base != call.state["record"]["base_sha"].as_str() {
+            return call.fail("could not confirm the reviewed merge base; update local history and review again", Vec::new());
+        }
+    }
+    let count = call.state["snapshot"][2].as_u64().unwrap_or_default();
+    let mut files = Vec::new();
+    for page in 1..=count.div_ceil(100) {
+        let rows = wire::http(call.input, &format!("files{page}")).ok().filter(|r| r.ok()).and_then(|r| r.json());
+        let Some(rows) = rows.as_ref().and_then(Value::as_array) else {
+            return call.fail("could not read the complete pull request file list", Vec::new());
+        };
+        if rows.len() as u64 != (count - (page - 1) * 100).min(100) {
+            return call.fail("the pull request file count changed during verification", Vec::new());
+        }
+        for row in rows {
+            let mut file = json!({"filename": row["filename"], "status": row["status"], "sha": row["sha"]});
+            if let Some(previous) = row.get("previous_filename") {
+                file["previous_filename"] = previous.clone();
+            }
+            files.push(file);
+        }
+    }
+    let draft = &call.state["draft"];
+    let repo = draft["repo"].as_str().unwrap_or_default();
+    let number = &draft["number"];
+    let mut state = call.state.clone();
+    state["step"] = json!("head");
+    state["files"] = Value::Array(files);
+    wire::http_round(vec![wire::github_get("pull", &format!("/repos/{repo}/pulls/{number}"), token), wire::github_get("user", "/user", token)], state)
+}
+
 fn head(call: &Call) -> Value {
     let draft = call.state["draft"].as_object().cloned().unwrap_or_default();
     let doc = wire::text(&draft, "_docID").to_owned();
@@ -170,9 +240,25 @@ fn head(call: &Call) -> Value {
     let mut draft = draft;
     let mut inline = true;
     let mut record_writes = Vec::new();
+    let mut receipt = None;
     if let Some(record) = call.state["record"].as_object() {
-        let files: Vec<Value> = (1..=3).filter_map(|p| wire::http(call.input, &format!("files{p}")).ok().filter(|a| a.ok()).and_then(|a| a.json())).flat_map(|v| v.as_array().cloned().unwrap_or_default()).collect();
-        let found = crate::local::pull_match(&crate::record::state_of(record), head_now, &files);
+        if !crate::local::is_sha(head_now) || pull["number"] != draft["number"]
+            || call.state["snapshot"] != json!([head_now, pull["base"]["sha"], pull["changed_files"]])
+        {
+            return call.fail("the pull request moved during verification; check it again", Vec::new());
+        }
+        let files = call.state["files"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let local = crate::record::state_of(record);
+        let found = crate::local::pull_match(&local, head_now, files);
+        if call.state["receipt_requested"] == true {
+            if found == "differs" {
+                return call.fail("the changed files differ from the local review; review again before sharing a receipt", Vec::new());
+            }
+            // Inline comments are independently editable. Keep the findings
+            // in the review body so one digest covers all submitted text.
+            inline = false;
+            receipt = Some((local, wire::text(record, "record_hash")));
+        }
         record_writes.push(wire::update("LocalReview", wire::text(record, "_docID"), json!({ "pr_number": wire::int(&draft, "number"), "pr_head_sha": head_now, "pr_match": found, "updated_at": call.now })));
         if found == "differs" {
             // The pull request is not what was read: the notes go as
@@ -202,10 +288,16 @@ fn head(call: &Call) -> Value {
     let repo = wire::text(&draft, "repo");
     let number = wire::int(&draft, "number");
     let may = call.origin == "page" || (call.origin == "auto" && call.state["auto_request_changes"].as_bool() == Some(true));
-    let body = review_request(&draft, own, may, inline);
+    let mut body = review_request(&draft, own, may, inline);
+    if let Some((local, digest)) = &receipt {
+        if let Err(error) = crate::receipt::attach(&mut body, local, digest) {
+            return call.fail(error, Vec::new());
+        }
+    }
     let path = format!("/repos/{repo}/pulls/{number}/reviews");
     let mut state = call.state.clone();
     state["step"] = json!("posted");
+    state["with_receipt"] = json!(receipt.is_some());
     state["own"] = json!(own);
     state["inline"] = json!(inline);
     state["draft"] = Value::Object(draft.clone());
@@ -223,7 +315,7 @@ fn posted(call: &Call) -> Value {
     };
     if answer.ok() {
         let url = answer.json().and_then(|v| v["html_url"].as_str().map(str::to_owned)).unwrap_or_default();
-        let note = if inline { "posted" } else { "posted with the comments in the body (GitHub refused their lines)" };
+        let note = if call.state["with_receipt"] == true { "posted with a review receipt" } else if inline { "posted" } else { "posted with the comments in the body (GitHub refused their lines)" };
         let mut writes = vec![set_draft(&doc, "posted", call, json!({ "number": wire::int(&draft, "number"), "posted_url": url, "posted_at": call.now, "posted_by": if call.origin == "auto" { "auto" } else { "owner" }, "error": "" }))];
         writes.extend(call.state["record_writes"].as_array().cloned().unwrap_or_default());
         return call.finish(Vec::new(), "info", &format!("{note}: {url}"), writes);

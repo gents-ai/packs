@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "name": "reviewer",
   "namespace": "gents",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A pull-request reviewer: reviews local changes before they are pushed and pull requests in allowlisted GitHub repositories, reads them in stages with read-only access, verifies every point, keeps a verifiable record of local reviews, and posts only when you or your automatic-posting rules allow.",
   "authors": [
     "gents contributors"

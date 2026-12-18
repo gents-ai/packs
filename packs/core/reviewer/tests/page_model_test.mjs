@@ -282,3 +282,20 @@ test('local folders must be absolute and plain', () => {
   const refused = validateLocal({ repos: [{ name: 'o/r', local_paths: ['x/y'] }] })
   assert.ok(refused && (refused.ok === false || typeof refused === 'string' || refused.error), JSON.stringify(refused))
 })
+
+test('review receipts are an explicit action on verified local drafts', () => {
+  const request = page.recordCommand('post_receipt', localTarget, localDraft, verified, '12')
+  assert.equal(request.action, 'post')
+  assert.deepEqual(JSON.parse(request.payload), { number: 12, receipt: true })
+  assert.equal(page.recordCommand('post_receipt', localTarget, localDraft, { verified: false }, '12'), null)
+})
+
+test('review links stay on the posted repository and pull request', () => {
+  const url = 'https://github.com/o/r/pull/12#pullrequestreview-34'
+  const draft = { status: 'posted', repo: 'o/r', number: 12, posted_url: url }
+  assert.equal(page.reviewLink(draft), url)
+  assert.equal(page.reviewLink({ ...draft, number: 13 }), '')
+  assert.equal(page.reviewLink({ ...draft, repo: 'o/other' }), '')
+  assert.equal(page.reviewLink({ ...draft, status: 'draft' }), '')
+  assert.equal(page.reviewLink({ ...draft, posted_url: url.replace('github.com', 'example.org') }), '')
+})
