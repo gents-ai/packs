@@ -28,6 +28,7 @@ enum Script {
     Unlikely,
     /// Every answer is malformed.
     Garbage,
+    RevokeAfterModel,
 }
 
 struct World {
@@ -230,7 +231,13 @@ impl World {
             input.as_object_mut().unwrap().remove("model_calls");
         }
         for _ in 0..256 {
-            let out = run(&input, env, stage);
+            let revoked = Env { token: None, clock: None };
+            let current = if self.script == Script::RevokeAfterModel && input["state"]["step"] == "converse" {
+                &revoked
+            } else {
+                env
+            };
+            let out = run(&input, current, stage);
             let mut next = base.clone();
             if !bound_model {
                 next.as_object_mut().unwrap().remove("model_calls");
@@ -386,6 +393,13 @@ fn a_rejected_point_is_dropped_and_an_unlikely_one_goes_to_the_body() {
     let export: Value = serde_json::from_str(draft["export"].as_str().unwrap()).unwrap();
     assert_eq!(export["findings"][0]["severity"], "observation");
     assert!(draft["body"].as_str().unwrap().contains("Last item skipped"), "it is listed as also noticed");
+}
+
+#[test]
+fn remote_review_stops_when_access_disappears_between_rounds() {
+    let w = review(Script::RevokeAfterModel, json!({}));
+    assert!(w.rows("ReviewPass").iter().any(|p| p["status"] == "failed" && serde_json::to_string(p).unwrap().contains(reviewer::NO_TOKEN)));
+    assert!(w.posted.is_empty());
 }
 
 #[test]

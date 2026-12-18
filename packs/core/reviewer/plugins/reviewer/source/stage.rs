@@ -324,8 +324,7 @@ fn load(call: &Call) -> Value {
         let why = format!("the {stage} inference slot is not bound, so this step was not run");
         return complete(call, &l, stage, &unit, "skipped", Output::None { why }, Usage::default());
     }
-    // A local run reads only its working tree and needs no token.
-    let Some(token) = call.token.clone().or_else(|| l.run.plan.local.as_ref().map(|_| String::new())) else {
+    let Some(token) = review_token(call, &l) else {
         return complete(call, &l, stage, &unit, "failed", Output::None { why: crate::NO_TOKEN.into() }, Usage::default());
     };
     let (mut conv, prefetch) = match conversation(call, &l, stage, &unit) {
@@ -342,11 +341,15 @@ fn load(call: &Call) -> Value {
             Err(why) => return complete(call, &l, stage, &unit, "failed", Output::None { why }, conv.usage.clone()),
         }
     } else if !prefetch.is_empty() {
-        let requests: Vec<Value> = prefetch.iter().enumerate().map(|(i, p)| wire::github_raw(&format!("p{i}"), &conv.ws.repo, p, &conv.ws.head, &token)).collect();
+        let requests: Vec<Value> = prefetch.iter().enumerate().map(|(i, p)| wire::github_raw(&format!("p{i}"), &conv.ws.repo, p, &conv.ws.head, token)).collect();
         return wire::http_round(requests, json!({ "step": "prefetch", "conv": conv, "prefetch": prefetch, "target_doc": l.target_doc, "rows": call.input.get("data_results").cloned().unwrap_or(Value::Null) }));
     }
     let step = conv.start(call.now_ms);
     respond(call, &l, stage, &unit, conv, step)
+}
+
+fn review_token<'a>(call: &'a Call, l: &Loaded) -> Option<&'a str> {
+    if l.run.plan.local.is_some() { Some("") } else { call.token.as_deref() }
 }
 
 fn prefetched(call: &Call) -> Value {
@@ -366,6 +369,9 @@ fn prefetched(call: &Call) -> Value {
         Err(out) => return out,
     };
     let unit = call.payload_field("unit");
+    if review_token(call, &l).is_none() {
+        return complete(call, &l, &call.action, &unit, "failed", Output::None { why: crate::NO_TOKEN.into() }, conv.usage);
+    }
     match verify_head(&l.run.plan, &l.settings, &l.passes, &unit, &conv.ws) {
         Ok(head) => conv.head = head,
         Err(why) => return complete(call, &l, &call.action, &unit, "failed", Output::None { why }, conv.usage.clone()),
@@ -415,12 +421,14 @@ fn converse(call: &Call) -> Value {
     };
     let stage = call.action.clone();
     let unit = call.payload_field("unit");
-    let token = call.token.clone().unwrap_or_default();
+    let Some(token) = review_token(call, &l) else {
+        return complete(call, &l, &stage, &unit, "failed", Output::None { why: crate::NO_TOKEN.into() }, conv.usage);
+    };
     let plan = l.run.plan.clone();
     let settings = l.settings.clone();
     let passes = l.passes.clone();
     let validate = |text: &str, ws: &Workspace| validate(&stage, &unit, text, ws, &plan, &passes, &settings).map(|_| ());
-    let step = conv.step(call.input, &token, call.now_ms, &validate);
+    let step = conv.step(call.input, token, call.now_ms, &validate);
     respond(call, &l, &stage, &unit, conv, step)
 }
 
