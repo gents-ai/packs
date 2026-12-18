@@ -14,6 +14,10 @@
       "expr": "schema.additionalProperties == false and schema.properties.mode.default == \"assist\" and schema.properties.mode.enum == [\"assist\", \"dry_run\", \"pilot\"] and schema.properties.op.default == \"help\""
     },
     {
+      "name": "op=record starts, stops and reports recordings with bounded fps and max_secs",
+      "expr": "(schema.properties.op.enum | index(\"record\")) != null and schema.properties.action.enum == [\"start\", \"stop\", \"status\"] and schema.properties.fps.maximum == 30 and schema.properties.max_secs.maximum == 600 and (tool | contains(\"contact sheet\")) and (readme | contains(\"GENTS_DESKTOP_RECORD_PILOT\"))"
+    },
+    {
       "name": "documentation explains the agent workspace, modes, pilot-only input and the desktop prompt",
       "expr": "tool as $t | readme as $r | ($t | contains(\"agent workspace `gents`\")) and ($t | contains(\"GENTS_DESKTOP_FOLLOW\")) and ($t | contains(\"needs_pilot\")) and ($t | contains(\"Allow/Deny\")) and ($r | contains(\"gents-desktopd\")) and ($r | contains(\"--force-renderer-accessibility\"))"
     }

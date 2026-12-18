@@ -44,6 +44,10 @@ fn help_describes_the_visible_agent_workspace_and_follow() {
     assert!(modes.contains("view=follow|background") && modes.contains("only when the operator"));
     assert!(text("commands").contains("view=follow|background"));
     assert!(text("setup").contains("SUPER+CTRL+ALT+G"));
+    let commands = text("commands");
+    assert!(commands.contains("op=record action=start") && commands.contains("contact sheet"));
+    assert!(commands.contains("Never switches the view"));
+    assert!(text("safety").contains("record_outside_agent_workspace"));
 }
 
 #[test]
@@ -210,4 +214,127 @@ fn observe_with_ocr_takes_a_tool_round() {
     let mut i = with_host(json!({"op": "observe", "ocr": true}));
     i["http_results"] = reply(200, observe_reply());
     assert_eq!(run(&i)["response"]["ocr"]["status"], "unavailable");
+}
+
+fn record_body(input: Value) -> Value {
+    let v = run(&with_host(input));
+    let req = &v["http_calls"]["requests"][0];
+    assert_eq!(req["url"], "http://127.0.0.1:18776/v1/record", "{v}");
+    serde_json::from_str(req["body"].as_str().unwrap()).unwrap()
+}
+
+#[test]
+fn record_builds_typed_requests() {
+    assert_eq!(
+        record_body(json!({"op": "record"})),
+        json!({"action": "status"})
+    );
+    assert_eq!(
+        record_body(json!({"op": "record", "action": "start"})),
+        json!({"action": "start"}),
+        "the daemon defaults to the agent window, 10 fps, 60 s"
+    );
+    assert_eq!(
+        record_body(
+            json!({"op": "record", "action": "start", "window": "w3", "fps": 5, "max_secs": 20})
+        ),
+        json!({"action": "start", "target": {"window": "w3"}, "fps": 5, "max_secs": 20})
+    );
+    // An explicit output wins over the schema's window default.
+    assert_eq!(
+        record_body(
+            json!({"op": "record", "action": "start", "window": "agent", "output": "eDP-1"})
+        ),
+        json!({"action": "start", "target": {"output": "eDP-1"}})
+    );
+    assert_eq!(
+        record_body(json!({"op": "record", "action": "start", "output": "agent"})),
+        json!({"action": "start", "target": {"output": "agent"}})
+    );
+    // Target fields are ignored by stop and status (hosts may fill defaults).
+    assert_eq!(
+        record_body(json!({"op": "record", "action": "stop", "window": "agent"})),
+        json!({"action": "stop"})
+    );
+    for bad in [
+        json!({"op": "record", "action": "pause"}),
+        json!({"op": "record", "action": "start", "fps": 0}),
+        json!({"op": "record", "action": "start", "fps": 31}),
+        json!({"op": "record", "action": "start", "max_secs": 601}),
+        json!({"op": "record", "action": "start", "window": "w3", "output": "eDP-1"}),
+        json!({"op": "record", "action": "start", "window": "front"}),
+        json!({"op": "record", "action": "start", "output": ""}),
+    ] {
+        let v = run(&with_host(bad.clone()));
+        assert_eq!(v["code"], "invalid_input", "{bad} → {v}");
+    }
+}
+
+#[test]
+fn record_replies_start_status_and_stop_with_the_sheet() {
+    let status = json!({"target": "w2 (chromium)", "since_ms": 1, "path": "/home/op/Videos/gents/gents-20261218-031500-w2-chromium.mp4", "fps": 10, "max_secs": 60, "pilot": false});
+    let mut input = with_host(json!({"op": "record", "action": "start", "window": "w2"}));
+    input["http_results"] = reply(200, json!({"recording": status}));
+    let v = run(&input);
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["recording"], true);
+    assert_eq!(v["target"], "w2 (chromium)");
+    assert!(v["path"].as_str().unwrap().ends_with(".mp4"));
+    assert_eq!(v["max_secs"], 60);
+    assert!(v["note"].as_str().unwrap().contains("not switched"));
+
+    let result = json!({
+        "target": "w2 (chromium)", "path": "/v/x.mp4", "duration_ms": 5000, "frames": 50,
+        "dropped": 0, "width": 1400, "height": 960, "codec": "h264", "ended_by": "stop_requested",
+        "size_bytes": 12345, "fps": 10, "sheet_ms": [0, 1000, 2000, 3000, 4000, 4900]
+    });
+    let sheet = json!({"mime": "image/jpeg", "width": 1280, "height": 584, "data_base64": "AQID"});
+    let mut input = with_host(json!({"op": "record", "action": "stop"}));
+    input["http_results"] = reply(200, json!({"result": result, "sheet": sheet}));
+    let v = run(&input);
+    let r = &v["response"];
+    assert_eq!(r["ok"], true);
+    assert_eq!(r["op"], "record");
+    assert_eq!(r["recording"], false);
+    for k in [
+        "path",
+        "duration_ms",
+        "frames",
+        "dropped",
+        "width",
+        "height",
+        "codec",
+        "ended_by",
+    ] {
+        assert!(!r[k].is_null(), "{k} missing: {r}");
+    }
+    assert_eq!(r["frames"], 50);
+    assert_eq!(
+        r["sheet"],
+        json!({"mime": "image/jpeg", "width": 1280, "height": 584})
+    );
+    assert_eq!(
+        v["parts"],
+        json!([{"type": "image", "data": "AQID", "mimeType": "image/jpeg"}])
+    );
+
+    let mut input = with_host(json!({"op": "record"}));
+    input["http_results"] = reply(200, json!({"result": result}));
+    let v = run(&input);
+    assert_eq!(
+        (v["recording"].clone(), v["last"]["frames"].clone()),
+        (json!(false), json!(50))
+    );
+
+    // Daemon refusals keep their code.
+    let mut input = with_host(json!({"op": "record", "action": "start", "window": "w1"}));
+    input["http_results"] = reply(
+        403,
+        json!({"code": "denied", "message": "denied_by_operator: the operator denied this recording"}),
+    );
+    let v = run(&input);
+    assert_eq!(
+        (v["ok"].clone(), v["code"].clone()),
+        (json!(false), json!("denied"))
+    );
 }

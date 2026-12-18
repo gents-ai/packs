@@ -3,6 +3,8 @@
 //! The plugin validates the caller's request, then reaches the native daemon
 //! `gents-desktopd` over loopback HTTP: one `http_calls` round per op, plus an
 //! optional `tool_calls` round into `gents/ocr` for `observe` with `ocr: true`.
+//! `record` starts, stops or reports a screen recording; on stop the contact
+//! sheet comes back as an image part (the video stays on disk).
 //! The daemon is authoritative for everything that touches the desktop,
 //! including the safety policy and the desktop confirmation prompt; the plugin
 //! never approves anything itself. Request and response bodies are the shared
@@ -13,8 +15,9 @@ mod help;
 use std::io::{Read, Write};
 
 use desktop_core::protocol::{
-    self, ActRequest, Mode, ObserveRequest, ObserveResponse, PROTOCOL_VERSION, StopRequest, View,
-    WindowTarget, WindowsRequest, paths,
+    self, ActRequest, MAX_RECORD_FPS, MAX_RECORD_SECS, Mode, ObserveRequest, ObserveResponse,
+    OutputTarget, PROTOCOL_VERSION, RecordAction, RecordRequest, RecordResponse, RecordTarget,
+    StopRequest, View, WindowTarget, WindowsRequest, paths,
 };
 use serde_json::{Map, Value, json};
 
@@ -34,7 +37,7 @@ const HOST_FIELDS: [&str; 7] = [
     "model_calls",
 ];
 
-const KNOWN_FIELDS: [&str; 14] = [
+const KNOWN_FIELDS: [&str; 18] = [
     "op",
     "topic",
     "workspace",
@@ -49,6 +52,10 @@ const KNOWN_FIELDS: [&str; 14] = [
     "snapshot",
     "view",
     "reason",
+    "action",
+    "output",
+    "fps",
+    "max_secs",
 ];
 
 /// Connection details printed by `gents-desktopd attach`.
@@ -243,6 +250,95 @@ fn act_request(o: &Map<String, Value>) -> Result<ActRequest, String> {
     Ok(req)
 }
 
+fn record_request(o: &Map<String, Value>) -> Result<RecordRequest, String> {
+    let action: RecordAction = match opt_str(o, "action")? {
+        None => RecordAction::Status,
+        Some(a) => serde_json::from_value(json!(a))
+            .map_err(|_| format!("unknown action {a:?}; use start, stop or status"))?,
+    };
+    let window = opt_str(o, "window")?;
+    let output = opt_str(o, "output")?;
+    let fps = opt_u32(o, "fps", 1, MAX_RECORD_FPS)?;
+    let max_secs = opt_u32(o, "max_secs", 1, MAX_RECORD_SECS)?;
+    if action != RecordAction::Start {
+        // Target fields only mean something for start; a host that fills
+        // schema defaults (window: agent) must not break stop or status.
+        return Ok(RecordRequest {
+            action,
+            ..RecordRequest::default()
+        });
+    }
+    let target = match (window, output) {
+        // `window` defaults to agent in the schema; an explicit output wins.
+        (Some("agent") | None, Some(out)) => Some(RecordTarget::Output(
+            serde_json::from_value::<OutputTarget>(json!(out))
+                .map_err(|e| format!("output: {e}"))?,
+        )),
+        (Some(_), Some(_)) => return Err("record either a window or an output, not both".into()),
+        (Some(w), None) => Some(RecordTarget::Window(w.parse().map_err(|e| {
+            format!("window: {e}; use \"agent\", \"focused\" or a wN from op=windows")
+        })?)),
+        (None, None) => None,
+    };
+    let req = RecordRequest {
+        action,
+        target,
+        fps,
+        max_secs,
+    };
+    req.validate()?;
+    Ok(req)
+}
+
+/// The record reply: start → where it goes; stop → metadata plus the
+/// contact sheet as an image part; status → what runs and the last result.
+fn record_result(action: RecordAction, r: RecordResponse) -> Value {
+    match action {
+        RecordAction::Start => {
+            let st = r.recording;
+            json!({
+                "ok": true,
+                "op": "record",
+                "recording": st.is_some(),
+                "target": st.as_ref().map(|s| s.target.clone()),
+                "path": st.as_ref().map(|s| s.path.clone()),
+                "max_secs": st.as_ref().map(|s| s.max_secs),
+                "fps": st.as_ref().map(|s| s.fps),
+                "note": "recording; the operator's view was not switched. Call op=record action=stop to finish and get a contact sheet (you never get the video itself)."
+            })
+        }
+        RecordAction::Stop => {
+            let mut response = json!({"ok": true, "op": "record", "recording": false});
+            if let Some(res) = r.result
+                && let (Some(m), Value::Object(fields)) = (
+                    response.as_object_mut(),
+                    serde_json::to_value(res).unwrap_or_default(),
+                )
+            {
+                m.extend(fields);
+            }
+            match r.sheet {
+                Some(img) => {
+                    response["sheet"] =
+                        json!({"mime": img.mime, "width": img.width, "height": img.height});
+                    json!({
+                        "response": response,
+                        "parts": [{"type": "image", "data": img.data_base64, "mimeType": img.mime}]
+                    })
+                }
+                None => response,
+            }
+        }
+        RecordAction::Status => json!({
+            "ok": true,
+            "op": "record",
+            "recording": r.recording.is_some(),
+            "current": r.recording,
+            "last": r.result,
+        }),
+    }
+}
+
 /// Builds the final observe result: text for the model, the frame as a part.
 fn observe_result(mut obs: ObserveResponse, ocr: Option<Value>) -> Value {
     let image = obs.image.take();
@@ -332,13 +428,14 @@ fn step(input: &Value, o: &Map<String, Value>) -> Result<Value, Value> {
         .expect("serializable"),
         "observe" => serde_json::to_value(observe_request(o).map_err(bad)?).expect("serializable"),
         "act" => serde_json::to_value(act_request(o).map_err(bad)?).expect("serializable"),
+        "record" => serde_json::to_value(record_request(o).map_err(bad)?).expect("serializable"),
         "stop" => serde_json::to_value(StopRequest {
             reason: opt_str(o, "reason").map_err(bad)?.map(str::to_owned),
         })
         .expect("serializable"),
         other => {
             return Err(bad(format!(
-                "unknown op {other:?}; use help, doctor, windows, observe, act, stop or status"
+                "unknown op {other:?}; use help, doctor, windows, observe, act, record, stop or status"
             )));
         }
     };
@@ -354,6 +451,12 @@ fn step(input: &Value, o: &Map<String, Value>) -> Result<Value, Value> {
     // Round 2: the daemon answered.
     if input.get("http_results").is_some() {
         let reply = daemon_reply(input)?;
+        if op == "record" {
+            let action = record_request(o).map_err(bad)?.action;
+            let r: RecordResponse = serde_json::from_value(reply)
+                .map_err(|e| fail("transport", &format!("unexpected record reply: {e}")))?;
+            return Ok(record_result(action, r));
+        }
         if op != "observe" {
             return Ok(with_op(reply, op));
         }
@@ -395,6 +498,7 @@ fn step(input: &Value, o: &Map<String, Value>) -> Result<Value, Value> {
         "windows" => paths::WINDOWS,
         "observe" => paths::OBSERVE,
         "act" => paths::ACT,
+        "record" => paths::RECORD,
         _ => paths::STOP,
     };
     Ok(http_round(&d, path, body, json!({"phase": "daemon"})))

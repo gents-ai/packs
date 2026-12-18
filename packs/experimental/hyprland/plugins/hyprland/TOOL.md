@@ -27,7 +27,8 @@ the operator asks for it (e.g. "do this in the background"), pass
 4. Observe again after anything that changes the window. `#N` only means
    something inside its own snapshot, and snapshots expire.
 
-`{"op": "stop"}` cancels everything in flight and invalidates older snapshots.
+`{"op": "stop"}` cancels everything in flight (including a recording) and
+invalidates older snapshots.
 `{"op": "doctor"}` explains setup problems. `{"op": "help", "topic": ...}`
 (`overview`, `commands`, `modes`, `safety`, `setup`) works offline.
 
@@ -84,6 +85,38 @@ Omitting `view` uses the operator's setting: follow, unless they turned it off
 for the daemon (`GENTS_DESKTOP_FOLLOW=0`). `observe` and `windows` never switch
 the view; `show agent` / `hide agent` always do what they say.
 
+## Recording (`op: "record"`)
+
+Record only when the operator asks for a video (e.g. "record this while you
+test it"), or to show them a result they asked to see. Never record on your
+own initiative, and never to read the screen (use `observe`).
+
+1. `{"op": "record", "action": "start", "window": "agent"}` (or `"focused"`,
+   a `wN`, or `"output": "agent"` / `"eDP-1"` for a whole monitor). Optional
+   `"fps"` (1–30, default 10) and `"max_secs"` (1–600, default 60). Returns
+   `{recording: true, target, path, max_secs}`. One recording at a time.
+2. Do the work (`act`, also `pilot`). Recording **never switches the
+   operator's view**: a window on a workspace nobody looks at records fine.
+3. `{"op": "record", "action": "stop"}` finalises the file and returns
+   `{path, duration_ms, frames, dropped, width, height, codec, ended_by}` plus a
+   **contact sheet image** (up to 6 evenly spaced frames). Check the sheet to
+   confirm the recording shows what was asked, then give the operator the
+   `path`. You never get the video itself.
+
+A recording also ends by itself (`ended_by`): `max_secs`, `window_closed`,
+`stopped` (`op: "stop"` or the stop key), `locked`; a later `action: "stop"`
+still returns its result and sheet. `{"op": "record"}` (status) says what is
+recording. Who may be recorded:
+
+- a window in the agent workspace: no prompt;
+- any other window, and every whole monitor: the operator is asked first
+  (`record_outside_agent_workspace`); Deny returns `denied`;
+- never a password manager, polkit/keyring window, or a monitor showing one;
+  never while locked.
+
+An orange notification tells the operator while it records. Videos are saved
+in `~/Videos/gents/` (their `XDG_VIDEOS_DIR`).
+
 ## Safety (enforced by the daemon, not negotiable)
 
 - **Never allowed:**
@@ -119,7 +152,9 @@ the view; `show agent` / `hide agent` always do what they say.
 - When the batch works in the agent workspace and follow is on, `act` also
   returns `view: {switched, workspace}`; `switched: true` means the operator's
   view was moved there before line 1 (line 1's `detail` says so too).
-- Pilot batches also return `pilot: {borrowed_focus, restored, ended_by}`;
+- Pilot batches also return `pilot: {borrowed_focus, restored, ended_by}`
+  (plus `recording`, a video path, when the operator turned on audit
+  recordings of pilot batches);
   `restored: true` means the desktop is in its end state: input released,
   borders reset, and (follow on) the view left on the agent workspace or
   (follow off) the operator's window back.

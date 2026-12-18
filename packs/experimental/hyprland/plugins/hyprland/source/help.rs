@@ -37,7 +37,22 @@ assist and pilot:
 
 pilot only (real keyboard and pointer on a visible window):
   type \"text\" | key <chord> [to wN]     e.g. key ctrl+l, key Return
-  click @x,y [left|right|middle] [double] | drag @x,y @x,y | move @x,y | wheel @x,y dy";
+  click @x,y [left|right|middle] [double] | drag @x,y @x,y | move @x,y | wheel @x,y dy
+
+Screen recording (op=record, not an act line; only when the operator asks
+for a video, or to show a result):
+  op=record action=start [window=agent|focused|wN | output=agent|<name>]
+            [fps=1..30 (10)] [max_secs=1..600 (60)]
+      one recording at a time; returns {recording, target, path, max_secs}.
+      Never switches the view: a window on a hidden workspace records fine,
+      so you can act (also in pilot) while it records.
+  op=record action=stop
+      finalises the file and returns {path, duration_ms, frames, dropped,
+      width, height, codec, ended_by} plus a contact sheet image (up to 6
+      evenly spaced frames). You get the path, never the video itself.
+  op=record (action=status): what is recording, and the last result.
+  It also ends by itself at max_secs, when the window closes, on op=stop or
+  the stop key, and when the session locks (ended_by says which).";
 
 const MODES: &str = "\
 mode=assist (default): no keyboard or pointer input. Accessibility actions on
@@ -74,7 +89,13 @@ The daemon checks every line before it runs:
   returns needs_confirmation: tell the operator, do not retry in a loop.
 - Before each step the target is re-checked (window, role, name, position); a
   changed target fails with target_changed: observe again.
-- op=stop makes every older snapshot invalid, even for work not yet started.";
+- op=stop makes every older snapshot invalid, even for work not yet started.
+- Recording: never a password manager or similar window, nor a monitor that
+  shows one; a window in the agent workspace records without asking, any
+  other window and every whole monitor ask the operator first (reason
+  record_outside_agent_workspace); never while locked. An orange
+  notification shows while it records; op=stop or the stop key ends it.
+  Videos go to ~/Videos/gents/ (XDG_VIDEOS_DIR); typed text is never logged.";
 
 const SETUP: &str = "\
 1. Install gents-desktopd so it is on PATH, without root via the pack's

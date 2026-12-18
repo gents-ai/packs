@@ -9,9 +9,10 @@ cargo workspace so it can later move into its own repo or a generic `linux` pack
 | `crates/desktop-core` | Pure core shared by the daemon and the WASM plugin: versioned protocol types (`/v1/*`, `PROTOCOL_VERSION = 1`), the `act.lines` grammar and per-mode table, the deterministic safety policy, snapshots with TTL and the stop latch, target re-verification, snapshot-image → desktop coordinate mapping, and `AgentWorkspace` (the configurable agent workspace: dispatch form `name:gents` / `9` / `special:gents`, `j/` name, `is_special()`). No OS dependencies; builds for native targets and `wasm32-wasip1`. |
 | `crates/desktop-backend` | The seams the daemon talks to: `Compositor` (windows, binds, version, doctor; from M5 also `launch`, `move_window` (never follows), `close_window`, `toggle_special` and a `WindowEvent` broadcast; from M6 `cursor_pos`, atomic `focus(&[FocusStep])`, `show_driving`/`end_driving` and `mark_window`), `SessionProbe` (lock state, session checks), `WindowCapture`, `Accessibility` (walk; from M5 `identity` (with `focused` since M6), `check_action`, `perform` of an `ElementAction`, all resolved only through the daemon's stored snapshot), `ConfirmPrompt` (the operator prompt; only a click can allow) and, from M6, `PilotInput`/`InputSession` (virtual keyboard and pointer of one pilot lease). Later backends (sway, niri) plug in here. |
 | `crates/backend-hyprland` | Own Hyprland IPC client: instance discovery without session env vars, `j/` queries with typed models, Lua dispatch through an injection-safe literal encoder (classic fallback for non-Lua configs), the `.socket2.sock` event stream with reconnect, and the `wN` window model. `exec` turns an argv into a `sh -c` line with every argument single-quoted (Hyprland runs `exec_cmd` through `/bin/sh`), behind `uwsm-app --` when that is on `PATH`; `Hyprland` implements the M5 compositor actions (`exec_cmd` with `{ workspace = "name:gents silent" }`, `window.move` with `follow = false`, `window.close`, `workspace.toggle_special`) and republishes socket2 events as `WindowEvent`s. For pilot (M6) it reads `j/cursorpos`, focuses through one Lua `dispatch function() … end` (`toggle_special` + `focus`, or `focus({ workspace = … })`, which is also the follow-view switch `focus({ workspace = "name:gents" })`), shows and dismisses the red `hl.notification.create` indicator (dismissal matches the exact text through `hl.notification.get()`), and sets/unsets `border_color` with `hl.dsp.window.set_prop`. Tested against recorded fixtures in `tests/fixtures/` and a fake socket. |
-| `crates/gents-desktopd` | The daemon binary: loopback HTTP API with Bearer auth (`/v1/hello`, `doctor`, `windows`, `observe`, `act`, `status`, `stop`), and the CLI `run \| attach \| status \| stop \| doctor \| windows`. `act` runs assist and dry-run batches (see below); `view` holds the agent workspace and follow view; `apps` reads `.desktop` entries from the XDG data dirs. `crates/gents-desktopd/contrib/gents-desktopd.service` is the systemd user unit. |
+| `crates/gents-desktopd` | The daemon binary: loopback HTTP API with Bearer auth (`/v1/hello`, `doctor`, `windows`, `observe`, `act`, `record`, `status`, `stop`), and the CLI `run \| attach \| status \| stop \| doctor \| windows`. `act` runs assist and dry-run batches (see below); `view` holds the agent workspace and follow view; `apps` reads `.desktop` entries from the XDG data dirs; `record` runs screen recordings (see below). `crates/gents-desktopd/contrib/gents-desktopd.service` is the systemd user unit (`KillMode=mixed`, so a stop lets the daemon finalise a recording). |
+| `crates/recorder` | Screen recording without an async runtime: a capture thread fills one frame slot every `1/fps` (waits for a frame with new content until the slot is due, else repeats the last one), a bounded channel (frames the encoder cannot take are dropped and counted), and a writer thread that pipes `bgr0` frames into an **`ffmpeg` child** started with an argv in its own process group (`libx264` mp4 `+faststart`, else `libvpx-vp9` webm; encoders parsed from `ffmpeg -encoders`). The size is fixed by the first frame (≤ 1920 wide, even); later frames are scaled or letterboxed. Keeps up to 6 evenly spaced thumbnails for a contact sheet; builds `$XDG_VIDEOS_DIR/gents/` paths (0600 files, 0700 directory). ffmpeg is a separate program; no libav* is linked. |
 | `crates/prompt-notify` | The Hyprland-layer confirmation prompt: an `org.freedesktop.Notifications` notification with Allow/Deny actions (zbus). It talks only to the unique bus name owning the notification service, so another client cannot forge an `ActionInvoked`; no `actions` capability means "no prompt available" (a layer-shell fallback is a TODO). Tested against a fake server on a private `dbus-daemon`. |
-| `crates/backend-wayland` | Session discovery without `WAYLAND_DISPLAY` (`$XDG_RUNTIME_DIR` or `/run/user/<uid>` `wayland-N`), and `Capturer`: a long-lived connection on a dedicated event thread that keeps the `ext_foreign_toplevel_list_v1` and `wl_output` lists current and captures a toplevel (identifier = Hyprland `stableId`) or an output with `ext-image-copy-capture-v1` into a memfd `wl_shm` buffer, then downscales (SIMD, `fast_image_resize`) and JPEG-encodes. Blocking API: call it from `spawn_blocking`. No `unsafe`: pixels are read back with `pread`, not `mmap`. `input` (M6): `SeatInput`, one connection and thread per pilot lease that reads the seat keymap from `wl_keyboard` (with `pread`), creates a `zwlr_virtual_pointer_v1` and a `zwp_virtual_keyboard_v1` carrying that **same** keymap on first use, tracks everything held down so it is always released, and watches an input-idle notification for operator activity; `KeymapIndex` maps text and chords with `kbvm` (pure-Rust XKB). |
+| `crates/backend-wayland` | Session discovery without `WAYLAND_DISPLAY` (`$XDG_RUNTIME_DIR` or `/run/user/<uid>` `wayland-N`), and `Capturer`: a long-lived connection on a dedicated event thread that keeps the `ext_foreign_toplevel_list_v1` and `wl_output` lists current and captures a toplevel (identifier = Hyprland `stableId`) or an output with `ext-image-copy-capture-v1` into a memfd `wl_shm` buffer, then downscales (SIMD, `fast_image_resize`) and JPEG-encodes. `Capturer::stream` keeps one session and one memfd buffer open for recordings (`next_frame(until)`: a frame with new content, or `None` at the deadline). Blocking API: call it from `spawn_blocking`. No `unsafe`: pixels are read back with `pread`, not `mmap`. `input` (M6): `SeatInput`, one connection and thread per pilot lease that reads the seat keymap from `wl_keyboard` (with `pread`), creates a `zwlr_virtual_pointer_v1` and a `zwp_virtual_keyboard_v1` carrying that **same** keymap on first use, tracks everything held down so it is always released, and watches an input-idle notification for operator activity; `KeymapIndex` maps text and chords with `kbvm` (pure-Rust XKB). |
 | `crates/backend-atspi` | `A11y` (tokio, a11y bus without `p2p`): `org.a11y.Status` get/set, apps with pids, window → frame matching (pid, title, size), a bounded parallel walk to desktop-core `Element`s in desktop coordinates (Hyprland `at` + `CoordType::Window` extents) with an `#N` → object map, and background actions (`press`, `toggle`, `focus`, `set_text`, `insert_text`, `set_value`, `select`, `scroll_to`) that return `Unsupported { iface }` (→ `failed: needs_pilot`) when the interface is missing. `identity()` feeds `verify_target`; `Node::missing_interface` answers dry runs from the walk without a D-Bus call. |
 
 ## Running the daemon
@@ -171,6 +172,47 @@ Papers Main Menu opened and closed by `press`; Chromium web fields answered
 `stop` during a `wait` cancelled the batch and staled the snapshot; `launch
 "pinta"` opened Pinta in `special:gents` through `uwsm-app` (an
 `app-Hyprland-pinta-*.scope`), with the operator's workspace and focus unchanged.
+
+## `/v1/record` (screen recording)
+
+`POST /v1/record {action: start|stop|status, target: {window: "agent"|"focused"|"wN"} | {output: "agent"|"<name>"}, fps?, max_secs?}`
+(`fps` 1–30, default 10; `max_secs` 1–600, default 60; target, fps and
+max_secs only with `start`; default target the agent window).
+
+- **Start** (409 `recording_busy` while one runs; 409 `locked` while locked):
+  resolves the target on the live desktop, then the policy
+  (`policy::record_verdict`): a deny-listed window, or an output that shows
+  one, is 403 `denied`; an agent-workspace window records at once; any other
+  window and every output raise the desktop prompt
+  (`record_outside_agent_workspace`; Deny/dismiss → 403 `denied`, timeout or
+  no prompt → 409 `needs_confirmation`). Then ffmpeg is probed (once), the file
+  `gents-YYYYmmdd-HHMMSS-<target>.mp4` is created 0600 in
+  `$XDG_VIDEOS_DIR/gents/` (0700 when created; `--videos-dir` /
+  `GENTS_DESKTOP_VIDEOS_DIR` override), the orange notification *"gents is
+  recording w3 (chromium) — SUPER+CTRL+ALT+Escape to stop"* is shown (failure:
+  nothing is recorded), and the capture stream delivers the first frame.
+  Returns `{recording: {target, since_ms, path, fps, max_secs, pilot}}`, which
+  `/v1/status` also reports as `recording`. Nothing switches the view or focus.
+- **Ends** on `action: stop` (`stop_requested`), the stop latch (`op: stop`,
+  the stop key, `gents-desktopd stop`: `stopped`), the session locking
+  (`locked`), the window closing (`window_closed`), `max_secs`, a deny-listed
+  window coming into view on a recorded output (`denied_window`), a capture or
+  encoder error, and daemon shutdown (`shutdown`; `run` stops and finalises
+  before it exits). A supervisor task checks the latch every 250 ms and the
+  lock and output every second. On every path the capture thread closes the
+  channel, the writer gives ffmpeg EOF and waits up to 30 s for the trailer,
+  and the notification is replaced by a short "gents stopped recording" note.
+- **Stop** waits for that and returns `{result: {target, path, duration_ms,
+  frames, dropped, width, height, codec, ended_by, size_bytes, fps, timings,
+  sheet_ms, error?}, sheet: {mime, width, height, data_base64}}`; after an
+  automatic end it returns the last result. 404 when nothing was recorded.
+  `status` returns the running recording and the last result (no image).
+- **Pilot audit** (`GENTS_DESKTOP_RECORD_PILOT=1`): every pilot batch records
+  the window it will drive (the snapshot's window, else the first line's
+  `wN`, else the focused one) from lease start to the restore, without a
+  prompt (deny-listed windows are still refused), and reports
+  `pilot.recording` (the path) plus a note in `pilot.detail`.
+- Logs: target, path and counters only.
 
 ## Pilot mode (M6)
 
