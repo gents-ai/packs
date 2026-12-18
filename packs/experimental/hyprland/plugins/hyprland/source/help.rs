@@ -29,6 +29,9 @@ assist and pilot:
   value #N 42          set a slider/spin value
   scroll #N up|down [n]
   launch \"app\"         .desktop id or name; opens in the agent workspace
+  browse \"folder\"      open a folder (absolute or ~/...) in the default file
+                       manager, in the agent workspace; outside your home
+                       asks first, ~/.ssh and other secret folders never
   window wN to agent|<workspace>   (assist: only to/from the agent workspace)
   show agent | hide agent          switch the operator's view to the agent
                        workspace / back to where they were
@@ -38,6 +41,13 @@ assist and pilot:
 pilot only (real keyboard and pointer on a visible window):
   type \"text\" | key <chord> [to wN]     e.g. key ctrl+l, key Return
   click @x,y [left|right|middle] [double] | drag @x,y @x,y | move @x,y | wheel @x,y dy
+
+Files: manage them with browse and the file manager, never through a
+terminal. In folio (Omarchy's Files) the file list is not readable by
+accessibility: observe the image, then pick files with pilot (click @x,y,
+or keys: arrows, type a name to filter). Delete (file_delete) and
+shift+Delete (permanent_delete) ask the operator first; so does pressing
+Empty Trash or Move to Trash. The sidebar place Trash only opens it.
 
 Screen recording (op=record, not an act line; only when the operator asks
 for a video, or to show a result):
@@ -88,8 +98,17 @@ The daemon checks every line before it runs:
   typing sudo / curl|sh / rm -rf / mkfs / dd, the compositor's own key binds,
   session escapes (ctrl+alt+Delete, ctrl+alt+F1..F12), acting while locked.
 - Asks the operator with a desktop prompt (Allow/Deny): pressing things named
-  delete, send, submit, pay, buy, publish, ... ; close wN; ctrl+w / ctrl+q /
-  alt+F4; multi-line text into a terminal; launching a non-.desktop command.
+  delete, send, submit, pay, buy, publish, wipe, empty trash, move to trash,
+  ... ; close wN; ctrl+w / ctrl+q / alt+F4; launching a non-.desktop
+  command; in a terminal, Return / KP_Enter / ctrl+m / ctrl+j / ctrl+o or
+  text with a line break (terminal_command; the prompt shows the command);
+  in a file manager, Delete (file_delete) and shift+Delete
+  (permanent_delete); browse of a folder outside the home folder
+  (browse_outside_home).
+- Never use a terminal to work around a missing tool (deleting, moving or
+  renaming files, installing things): use browse and the file manager, or
+  ask the operator. browse never opens ~/.ssh, ~/.gnupg, password stores,
+  keyrings or the gents configuration (sensitive_folder).
   Allow runs the line; Deny returns denied_by_operator; no answer within 60 s
   returns needs_confirmation: tell the operator, do not retry in a loop.
 - Before each step the target is re-checked (window, role, name, position); a

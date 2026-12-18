@@ -720,6 +720,10 @@ pub mod codes {
     pub const INDICATOR_FAILED: &str = "indicator_failed";
     /// Pilot: virtual input (pointer, keyboard, takeover detection) is unavailable.
     pub const INPUT_UNAVAILABLE: &str = "input_unavailable";
+    /// `browse`: no file manager is registered for folders (`inode/directory`).
+    pub const NO_FILE_MANAGER: &str = "no_file_manager";
+    /// `browse`: the folder is not usable (relative, `~user`, not a folder).
+    pub const INVALID_PATH: &str = "invalid_path";
 }
 
 /// Result of one line.

@@ -414,6 +414,26 @@ pub trait Accessibility: Send + Sync + 'static {
         let _ = (snapshot, element, action);
         unsupported("element actions")
     }
+
+    /// The line at the caret of `window`'s focused text element (a terminal
+    /// that exposes AT-SPI `Text`), for a confirmation prompt. `Ok(None)`:
+    /// nothing readable. Never logged.
+    async fn focused_line(&self, window: &WindowInfo) -> Result<Option<String>, BackendError> {
+        let _ = window;
+        Ok(None)
+    }
+
+    /// Names of the items selected in `window`'s views (AT-SPI `Selection`
+    /// on lists, tables, trees and icon views), at most `max`. `Ok(None)`:
+    /// no view exposes a selection (e.g. folio's file list).
+    async fn selected_names(
+        &self,
+        window: &WindowInfo,
+        max: usize,
+    ) -> Result<Option<Vec<String>>, BackendError> {
+        let _ = (window, max);
+        Ok(None)
+    }
 }
 
 /// What the operator is asked to confirm.
@@ -427,6 +447,9 @@ pub struct PromptRequest {
     pub window_title: Option<String>,
     /// Target element (`#N role "name"`), when there is one.
     pub target: Option<String>,
+    /// Extra lines for the operator, e.g. the terminal command being
+    /// submitted or the files selected for deletion. Never logged.
+    pub details: Vec<String>,
     /// Why confirmation is needed (policy message).
     pub reason: String,
 }

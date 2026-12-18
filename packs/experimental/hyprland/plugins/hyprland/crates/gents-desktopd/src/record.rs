@@ -327,6 +327,7 @@ impl Resolved {
                 .output
                 .as_ref()
                 .map(|o| format!("the whole screen {o}")),
+            details: Vec::new(),
             reason: String::new(),
         }
     }

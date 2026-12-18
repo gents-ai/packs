@@ -26,9 +26,21 @@
 //! into it) first switches the operator's view to it, once, before the first
 //! line, unless it is already in view; never in a dry run. It is reported in
 //! `view` and in the first line's detail, and never switched back.
+//!
+//! **Files** ([`crate::files`]): `browse "<folder>"` opens a validated,
+//! canonical folder in the default file manager through the same launch path
+//! (`exec_cmd` with the workspace rule, the stray-window watcher, follow
+//! view). In a file-manager window the profile's delete keys ask first.
+//!
+//! **Terminal commands:** in a terminal, a submit key (`Return`, `KP_Enter`,
+//! `ctrl+m`, `ctrl+j`, `ctrl+o`) or entered text with a line break asks
+//! first. The prompt shows the command: what this batch typed into that
+//! window since its last submit, else the terminal's current line through
+//! AT-SPI, else that it is unknown. That text is never logged.
 
 mod pilot;
 
+use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -38,8 +50,12 @@ use desktop_backend::{
     Accessibility, BackendError, Compositor, ConfirmPrompt, Desktop, ElementAction, PilotInput,
     PromptOutcome, PromptRequest, SessionProbe, WindowEvent,
 };
+use desktop_core::apps::file_manager::FileManagerProfile;
 use desktop_core::grammar::{Chord, Command, Destination, WaitFor, mode_allows};
-use desktop_core::policy::{self, Context, ElementMeta, Reason, Verdict, WindowMeta, text_hazard};
+use desktop_core::policy::{
+    self, Context, ElementMeta, Reason, Verdict, WindowMeta, is_terminal_class,
+    is_terminal_submit_chord, text_hazard,
+};
 use desktop_core::protocol::{
     ActRequest, ActResponse, ActStatus, DaemonState, Element, ErrorCode, LineResult, LineStatus,
     Mode, PilotReport, ViewReport, WindowInfo, codes,
@@ -50,9 +66,13 @@ use desktop_core::{AgentWorkspace, ElementRef};
 use futures_util::FutureExt;
 
 use crate::apps::{Apps, DesktopEntry, exec_argv, program_name};
+use crate::files::{BrowseError, FileManager, Files, Folder};
 use crate::observe::Snapshots;
 use crate::server::ApiError;
 use crate::view::View;
+
+/// Most selected items a delete prompt names.
+const MAX_SELECTED_SHOWN: usize = 12;
 
 /// How long `launch` keeps following events after a window of the app
 /// landed in the agent workspace.
@@ -242,6 +262,8 @@ pub struct ActDeps<'a> {
     pub activity: &'a Activity,
     /// Installed applications.
     pub apps: &'a Apps,
+    /// File managers and `browse` folders.
+    pub files: &'a Files,
     /// The agent workspace and follow view.
     pub view: &'a View,
     /// Timing.
@@ -393,6 +415,8 @@ pub async fn act(deps: &ActDeps<'_>, req: &ActRequest) -> Result<ActResponse, Ap
         binds: None,
         pilot: None,
         follow: deps.view.follows(req.view),
+        file_managers: HashMap::new(),
+        typed: HashMap::new(),
     };
     if slot.is_some() {
         run.pilot = Some(pilot::Pilot::start(deps, run.follow).await);
@@ -468,6 +492,7 @@ fn targets_agent(
         .filter(|c| mode_allows(c, mode))
         .any(|c| match c {
             Command::Launch(_)
+            | Command::Browse(_)
             | Command::WindowTo {
                 dest: Destination::Agent,
                 ..
@@ -692,6 +717,65 @@ struct Target {
     entry: Option<DesktopEntry>,
     /// argv to launch.
     argv: Option<Vec<String>>,
+    /// `browse`: the validated folder and the default file manager.
+    browse: Option<BrowseTarget>,
+    /// The file-manager profile of `window`, for key and press lines.
+    file_manager: Option<&'static FileManagerProfile>,
+}
+
+/// What `browse` opens, with what.
+struct BrowseTarget {
+    folder: Folder,
+    /// `None`: no file manager is known (`failed: no_file_manager`).
+    manager: Option<FileManager>,
+}
+
+impl BrowseTarget {
+    fn argv(&self) -> Result<Vec<String>, Out> {
+        let m = self.manager.as_ref().ok_or_else(no_file_manager)?;
+        m.argv(&self.folder.path).map_err(|e| {
+            Out::failed(
+                codes::BACKEND_ERROR,
+                format!(
+                    "{}: bad Exec in {}: {e}",
+                    m.entry.id,
+                    m.entry.path.display()
+                ),
+            )
+        })
+    }
+}
+
+fn no_file_manager() -> Out {
+    Out::failed(
+        codes::NO_FILE_MANAGER,
+        "no file manager is registered for folders (inode/directory); ask the operator to install one (e.g. folio, nautilus, thunar) or set a default with `xdg-mime default <app>.desktop inode/directory`; op=doctor shows the check file_manager",
+    )
+}
+
+fn browse_out(e: &BrowseError) -> Out {
+    match e {
+        BrowseError::Missing(_) => Out::failed(codes::NOT_FOUND, format!("browse: {e}")),
+        _ => Out::failed(codes::INVALID_PATH, format!("browse: {e}")),
+    }
+}
+
+/// What a batch typed into one terminal window since its last submit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Typed {
+    /// The text, with markers for keys and clicks that changed the line in
+    /// ways the daemon cannot follow.
+    text: String,
+    /// No such key or click happened.
+    exact: bool,
+}
+
+/// Shows line breaks of a command as `⏎` (the prompt is one line per field).
+fn show_breaks(s: &str) -> String {
+    s.replace("\r\n", " ⏎ ")
+        .replace(['\n', '\r'], " ⏎ ")
+        .trim_end()
+        .to_owned()
 }
 
 struct Run<'a, 'd> {
@@ -705,6 +789,11 @@ struct Run<'a, 'd> {
     pilot: Option<pilot::Pilot>,
     /// This call follows the agent (per-call `view`, else the daemon default).
     follow: bool,
+    /// File-manager profile per window class (looked up once per batch).
+    file_managers: HashMap<String, Option<&'static FileManagerProfile>>,
+    /// Per terminal window address: what this batch typed since its last
+    /// submit. Shown in the confirmation prompt, never logged.
+    typed: HashMap<String, Typed>,
 }
 
 fn element_action(cmd: &Command) -> Option<ElementAction> {
@@ -870,8 +959,37 @@ impl Run<'_, '_> {
                     Out::failed(codes::NOT_FOUND, format!("cannot run {q:?}: {err}"))
                 })?,
             });
+        } else if let Command::Browse(raw) = cmd {
+            let folder = self
+                .deps
+                .files
+                .prepare_browse(raw)
+                .map_err(|e| browse_out(&e))?;
+            t.browse = Some(BrowseTarget {
+                folder,
+                manager: self.deps.files.default_manager(self.deps.apps),
+            });
         }
         Ok(t)
+    }
+
+    /// The file-manager profile of the target window, for lines the delete
+    /// rules look at (keys, and activations of a named element).
+    fn file_manager_of(
+        &mut self,
+        cmd: &Command,
+        t: &Target,
+    ) -> Option<&'static FileManagerProfile> {
+        let relevant = matches!(
+            cmd,
+            Command::Key { .. } | Command::Press(_) | Command::Check(_) | Command::Click { .. }
+        );
+        let w = t.window.as_ref().filter(|_| relevant)?;
+        let (files, apps) = (self.deps.files, self.deps.apps);
+        *self
+            .file_managers
+            .entry(w.class.clone())
+            .or_insert_with(|| files.window_profile(&w.class, apps))
     }
 
     /// Mode table plus policy, with every finding of the full context.
@@ -910,6 +1028,8 @@ impl Run<'_, '_> {
             }),
             compositor_binds: &binds,
             desktop_entry: t.entry.is_some(),
+            file_manager: t.file_manager,
+            folder: t.browse.as_ref().map(|b| b.folder.class),
         };
         let mut v = policy::evaluate(cmd, &ctx);
         // The resolved command line goes through the same dangerous-text
@@ -970,13 +1090,17 @@ impl Run<'_, '_> {
     }
 
     async fn line(&mut self, cmd: &Command) -> Out {
-        let t = match self.resolve(cmd).await {
+        let mut t = match self.resolve(cmd).await {
             Ok(t) => t,
             Err(o) => return o,
         };
+        t.file_manager = self.file_manager_of(cmd, &t);
         let verdict = self.verdict(cmd, &t).await;
         if let Verdict::Deny { reason } = verdict {
             return Out::denied(reason);
+        }
+        if t.browse.as_ref().is_some_and(|b| b.manager.is_none()) {
+            return no_file_manager();
         }
         if let Err(o) = self.verify(cmd, &t).await {
             return o;
@@ -1017,7 +1141,151 @@ impl Run<'_, '_> {
             }
             return Out::skipped(codes::DRY_RUN, format!("would {}", self.plan(cmd, &t)));
         }
-        self.execute(cmd, &t).await
+        let out = self.execute(cmd, &t).await;
+        self.track_typing(cmd, &t, &out);
+        out
+    }
+
+    /// Follows what this batch types into terminal windows (pilot), for the
+    /// terminal-command prompt. Never logged.
+    fn track_typing(&mut self, cmd: &Command, t: &Target, out: &Out) {
+        let Some(w) = t.window.as_ref().filter(|w| is_terminal_class(&w.class)) else {
+            return;
+        };
+        let done = out.status == LineStatus::Done;
+        let entered = match cmd {
+            Command::Type(text) => Some(text.as_str()),
+            // Pilot falls back to typing when the element is not editable.
+            Command::Set { text, .. } | Command::Insert { text, .. } => Some(text.as_str()),
+            _ => None,
+        };
+        if let Some(text) = entered {
+            if !done {
+                // Partly typed or not at all: the line is unknown now.
+                self.typed.remove(&w.address);
+                return;
+            }
+            let buf = self.typed.entry(w.address.clone()).or_insert(Typed {
+                text: String::new(),
+                exact: true,
+            });
+            if matches!(cmd, Command::Set { .. }) {
+                buf.text.clear();
+            }
+            buf.text.push_str(text);
+            if let Some(i) = buf.text.rfind(['\n', '\r']) {
+                // Submitted at the last break: what follows is the new line.
+                buf.text = buf.text[i + 1..].to_owned();
+                buf.exact = true;
+            }
+            return;
+        }
+        match cmd {
+            Command::Key { chord, .. } if is_terminal_submit_chord(chord) => {
+                if done {
+                    self.typed.insert(
+                        w.address.clone(),
+                        Typed {
+                            text: String::new(),
+                            exact: true,
+                        },
+                    );
+                } else {
+                    self.typed.remove(&w.address);
+                }
+            }
+            Command::Key { chord, .. } => {
+                if let Some(buf) = self.typed.get_mut(&w.address) {
+                    buf.text.push_str(&format!("⟨{chord}⟩"));
+                    buf.exact = false;
+                }
+            }
+            c if c.is_pointer() => {
+                if let Some(buf) = self.typed.get_mut(&w.address) {
+                    buf.text.push_str("⟨click⟩");
+                    buf.exact = false;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The prompt line naming the command a terminal line would submit.
+    async fn terminal_command_detail(&self, cmd: &Command, t: &Target) -> String {
+        let entered = match cmd {
+            Command::Key { .. } => "",
+            c => c.text().unwrap_or(""),
+        };
+        let w = t.window.as_ref();
+        if let Some(buf) = w.and_then(|w| self.typed.get(&w.address)) {
+            let full = format!("{}{entered}", buf.text);
+            let shown = if full.is_empty() {
+                "(empty line)".to_owned()
+            } else {
+                show_breaks(&full)
+            };
+            return if buf.exact {
+                format!("Command (typed by this batch): {shown}")
+            } else {
+                format!(
+                    "Command (typed by this batch, then edited with keys the daemon cannot follow): {shown}"
+                )
+            };
+        }
+        if let (Some(w), Some(a)) = (w, self.deps.a11y)
+            && let Ok(Some(line)) = a.focused_line(w).await
+        {
+            let full = format!("{line}{entered}");
+            return format!(
+                "Command (current line, read via accessibility): {}",
+                show_breaks(&full)
+            );
+        }
+        if entered.is_empty() {
+            "Command: (command typed before this batch: unknown)".to_owned()
+        } else {
+            format!(
+                "Command: (command typed before this batch: unknown) followed by {}",
+                show_breaks(entered)
+            )
+        }
+    }
+
+    /// Prompt lines for a file manager's delete key: the folder (window
+    /// title) and the selected items when the view exposes them.
+    async fn file_delete_details(&self, t: &Target) -> Vec<String> {
+        let Some(w) = &t.window else {
+            return Vec::new();
+        };
+        let mut out = vec![format!("Folder: {}", w.title)];
+        let selection = match self.deps.a11y {
+            Some(a) => a
+                .selected_names(w, MAX_SELECTED_SHOWN + 1)
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        };
+        out.push(match selection {
+            Some(names) if names.is_empty() => {
+                "Selected: nothing, as far as accessibility shows".to_owned()
+            }
+            Some(names) => {
+                let more = names.len() > MAX_SELECTED_SHOWN;
+                let shown: Vec<&str> = names
+                    .iter()
+                    .take(MAX_SELECTED_SHOWN)
+                    .map(String::as_str)
+                    .collect();
+                format!(
+                    "Selected: {}{}",
+                    shown.join(", "),
+                    if more { ", …" } else { "" }
+                )
+            }
+            None => "Selected: selection not visible to accessibility".to_owned(),
+        });
+        out
     }
 
     /// Dry-run feasibility of element actions (interfaces seen by the walk)
@@ -1061,6 +1329,20 @@ impl Run<'_, '_> {
                 element_action(cmd).map_or("act on", |a| a.name()),
                 describe(e)
             ),
+            (Command::Browse(_), _) => match &t.browse {
+                Some(b) => {
+                    let with = b
+                        .manager
+                        .as_ref()
+                        .map_or_else(|| "no file manager".to_owned(), FileManager::describe);
+                    let argv = b.argv().unwrap_or_default();
+                    format!(
+                        "browse {} with {with} into {agent} as {argv:?}",
+                        b.folder.path
+                    )
+                }
+                None => cmd.to_string(),
+            },
             (Command::Launch(q), _) => {
                 let argv = t.argv.clone().unwrap_or_default();
                 match &t.entry {
@@ -1106,8 +1388,14 @@ impl Run<'_, '_> {
         let Some(_slot) = self.deps.activity.try_prompt((self.deps.now_ms)()) else {
             return needs(codes::PROMPT_PENDING, "another confirmation prompt is waiting for the operator; try again after it is answered".into());
         };
+        let details = match reason {
+            Reason::TerminalCommand => vec![self.terminal_command_detail(cmd, t).await],
+            Reason::FileDelete | Reason::PermanentDelete => self.file_delete_details(t).await,
+            _ => Vec::new(),
+        };
         let req = PromptRequest {
             line: cmd.to_string(),
+            details,
             window_class: t.window.as_ref().map(|w| w.class.clone()),
             window_title: t.window.as_ref().map(|w| w.title.clone()),
             target: t
@@ -1117,6 +1405,15 @@ impl Run<'_, '_> {
                 .or_else(|| match (cmd, &t.entry) {
                     (Command::Launch(_), Some(e)) => Some(format!("{} ({})", e.name, e.id)),
                     (Command::Launch(_), None) => t.argv.as_ref().map(|a| format!("{a:?}")),
+                    (Command::Browse(_), _) => t.browse.as_ref().map(|b| {
+                        format!(
+                            "{} with {}",
+                            b.folder.path,
+                            b.manager
+                                .as_ref()
+                                .map_or_else(|| "?".to_owned(), FileManager::describe)
+                        )
+                    }),
                     _ => None,
                 }),
             reason: format!("{}: {}", reason.code(), reason.message()),
@@ -1184,6 +1481,7 @@ impl Run<'_, '_> {
         }
         match cmd {
             Command::Launch(q) => self.launch(q, t).await,
+            Command::Browse(_) => self.browse(t).await,
             Command::WindowTo { dest, .. } => {
                 let Some(w) = &t.window else {
                     return Out::failed(codes::NOT_FOUND, "no window");
@@ -1397,11 +1695,52 @@ impl Run<'_, '_> {
         let Some(argv) = &t.argv else {
             return Out::failed(codes::NOT_FOUND, format!("nothing to run for {query:?}"));
         };
-        let mut classes = t
+        let classes = t
             .entry
             .as_ref()
             .map(DesktopEntry::window_classes)
             .unwrap_or_default();
+        let what = t
+            .entry
+            .as_ref()
+            .map_or_else(|| format!("{argv:?}"), |e| format!("{} ({})", e.id, e.name));
+        let agent = self.deps.view.agent();
+        match self.spawn_in_agent(argv, classes).await {
+            Ok(report) => Out::done(format!("launched {what} into {agent}; {report}")),
+            Err(o) => o,
+        }
+    }
+
+    /// `browse`: the default file manager on the folder, in the agent workspace.
+    async fn browse(&self, t: &Target) -> Out {
+        let Some(b) = &t.browse else {
+            return Out::failed(codes::INVALID_PATH, "browse: no folder");
+        };
+        let Some(m) = &b.manager else {
+            return no_file_manager();
+        };
+        let argv = match b.argv() {
+            Ok(a) => a,
+            Err(o) => return o,
+        };
+        let agent = self.deps.view.agent();
+        match self.spawn_in_agent(&argv, m.window_classes()).await {
+            Ok(report) => Out::done(format!(
+                "opened {} with {} in {agent}; {report}",
+                b.folder.path,
+                m.describe()
+            )),
+            Err(o) => o,
+        }
+    }
+
+    /// Runs `argv` from the compositor into the agent workspace and follows
+    /// its new windows (stray ones are moved there); returns the report.
+    async fn spawn_in_agent(
+        &self,
+        argv: &[String],
+        mut classes: Vec<String>,
+    ) -> Result<String, Out> {
         let program = program_name(argv);
         if let Some(p) = &program
             && !classes.contains(&p.to_lowercase())
@@ -1412,22 +1751,15 @@ impl Run<'_, '_> {
         let mut events = self.deps.compositor.window_events();
         let agent = self.deps.view.agent();
         if let Err(e) = self.deps.compositor.launch(argv, &agent.dispatch()).await {
-            return backend_out(&e, "launching");
+            return Err(backend_out(&e, "launching"));
         }
-        let what = t
-            .entry
-            .as_ref()
-            .map_or_else(|| format!("{argv:?}"), |e| format!("{} ({})", e.id, e.name));
         let Some(rx) = events.as_mut() else {
-            return Out::done(format!(
-                "launched {what} into {agent} (no window events to follow)"
-            ));
+            return Ok("no window events to follow".to_owned());
         };
         let watch = self.deps.config.launch_watch.min(self.remaining());
-        let report = self
+        Ok(self
             .follow_launch(rx, &classes, program.as_deref(), watch)
-            .await;
-        Out::done(format!("launched {what} into {agent}; {report}"))
+            .await)
     }
 
     /// Follows `openwindow` events for `watch`; windows of the app that open

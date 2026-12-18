@@ -817,6 +817,48 @@ mod tests {
         assert_eq!(&got[..got.len() - 1], &argv[2..]);
     }
 
+    /// `browse`: a folder name with quotes, `$()`, backticks, newlines and
+    /// spaces, put into the folio profile's template, survives the sh quoting
+    /// and the Lua literal as exactly one argv element.
+    #[test]
+    fn browse_folders_survive_lua_and_sh() {
+        for folder in [
+            "/home/u/a \"b\" $(touch /tmp/pwned) `id`; c\nd' e",
+            "/home/u/\") hl.dsp.exec_cmd(\"rm -rf ~\") --",
+            "/home/u/]]..os.exit()..[[ \\\" \t",
+        ] {
+            let argv = desktop_core::apps::file_manager::FOLIO
+                .open_argv(folder)
+                .unwrap();
+            assert_eq!(argv, ["folio", folder]);
+            let line = crate::exec::command_line(&["uwsm-app", "--"], &argv).unwrap();
+            let src = Dispatch::ExecCmd {
+                cmd: line,
+                workspace: Some("name:gents silent".into()),
+            }
+            .to_lua()
+            .unwrap();
+            let rest = src.strip_prefix("hl.dsp.exec_cmd(").unwrap();
+            let (cmd, rest) = decode(rest).unwrap();
+            assert_eq!(rest, r#", { workspace = "name:gents silent" })"#);
+            // Run the decoded command line with `printf` in place of `exec`.
+            let probe = format!("printf '%s\\0' {}", cmd.strip_prefix("exec ").unwrap());
+            let out = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(&probe)
+                .env_clear()
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            let got: Vec<String> = String::from_utf8(out.stdout)
+                .unwrap()
+                .split('\0')
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(&got[..got.len() - 1], ["uwsm-app", "--", "folio", folder]);
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(2048))]
 

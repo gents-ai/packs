@@ -15,6 +15,8 @@
 //! - [`screenshot`]: `/v1/screenshot`, saved full-resolution PNGs (same
 //!   targets, policy and prompt as recordings).
 //! - [`apps`]: `.desktop` entries for `launch`.
+//! - [`files`]: the default file manager (XDG mimeapps), window profiles and
+//!   `browse` folder validation.
 //! - [`view`]: the agent workspace and follow view.
 //! - [`client`]: HTTP client used by the CLI and `attach`.
 //! - [`cli`]: subcommand implementations.
@@ -23,6 +25,7 @@ pub mod act;
 pub mod apps;
 pub mod cli;
 pub mod client;
+pub mod files;
 pub mod observe;
 pub mod pilot_input;
 pub mod record;

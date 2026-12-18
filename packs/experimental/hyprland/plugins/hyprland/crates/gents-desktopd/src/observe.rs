@@ -37,6 +37,8 @@ const WALK_TIMEOUT: Duration = Duration::from_secs(4);
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(4);
 /// Budget for one element action or identity read.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(5);
+/// Budget of the walk that reads prompt context (terminal line, selection).
+const CONTEXT_WALK_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// Snapshot bookkeeping shared by `observe` and `act`.
 pub struct Snapshots {
@@ -512,6 +514,59 @@ impl Accessibility for AtspiAccessibility {
                 format!("EditableText.InsertText, {} chars", t.chars().count())
             }
         })
+    }
+
+    async fn focused_line(&self, window: &WindowInfo) -> Result<Option<String>, BackendError> {
+        let Some((a, walk)) = self.context_walk(window).await? else {
+            return Ok(None);
+        };
+        timed(a.focused_line(&walk)).await
+    }
+
+    async fn selected_names(
+        &self,
+        window: &WindowInfo,
+        max: usize,
+    ) -> Result<Option<Vec<String>>, BackendError> {
+        let Some((a, walk)) = self.context_walk(window).await? else {
+            return Ok(None);
+        };
+        timed(a.selected_names(&walk, max)).await
+    }
+}
+
+impl AtspiAccessibility {
+    /// A short, unstored walk of `window` (structural nodes included, so
+    /// views without a name are seen) for prompt context; `None` when the
+    /// window has no accessible frame.
+    async fn context_walk(
+        &self,
+        window: &WindowInfo,
+    ) -> Result<Option<(A11y, Walk)>, BackendError> {
+        let a = self.conn().await?;
+        let hint = WindowHint {
+            pid: window.pid,
+            title: window.title.clone(),
+            size: (window.geometry.w, window.geometry.h),
+        };
+        let err =
+            |e: backend_atspi::A11yError| BackendError::Compositor(format!("accessibility: {e}"));
+        let Some(m) = a.find_frame(&hint).await.map_err(err)? else {
+            return Ok(None);
+        };
+        let ctx = WindowCtx {
+            address: window.address.clone(),
+            pid: window.pid,
+            at: (window.geometry.x, window.geometry.y),
+        };
+        let opts = WalkOpts {
+            skip_structural: false,
+            max_nodes: 2000,
+            ..WalkOpts::default()
+        }
+        .with_timeout(CONTEXT_WALK_TIMEOUT);
+        let walk = a.walk(&m.frame, &ctx, &opts).await.map_err(err)?;
+        Ok(Some((a, walk)))
     }
 }
 

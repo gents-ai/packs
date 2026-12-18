@@ -10,7 +10,9 @@
 //! - [`snapshot`]: per-call snapshots, TTL, the stop latch and target re-verification.
 //! - [`coords`]: snapshot-image pixel to desktop coordinate mapping.
 //! - [`workspace`]: the configurable agent workspace (named `gents` by default).
+//! - [`apps`]: file-manager profiles and the folder rules of `browse`.
 
+pub mod apps;
 pub mod coords;
 pub mod grammar;
 pub mod policy;

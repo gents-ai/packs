@@ -28,6 +28,8 @@ pub struct DesktopEntry {
     pub startup_wm_class: Option<String>,
     /// `Terminal=true`.
     pub terminal: bool,
+    /// `Categories` (e.g. `System`, `FileManager`).
+    pub categories: Vec<String>,
 }
 
 impl DesktopEntry {
@@ -58,6 +60,11 @@ impl DesktopEntry {
             add(&p);
         }
         out
+    }
+
+    /// `Categories` contains `FileManager`.
+    pub fn is_file_manager(&self) -> bool {
+        desktop_core::apps::file_manager::is_file_manager_category(&self.categories)
     }
 }
 
@@ -253,6 +260,17 @@ pub fn parse_entry(
         exec: unescape_value(g.get("Exec")?),
         startup_wm_class: g.get("StartupWMClass").map(|s| unescape_value(s)),
         terminal: truthy("Terminal"),
+        categories: g
+            .get("Categories")
+            .map(|c| {
+                unescape_value(c)
+                    .split(';')
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
     })
 }
 
@@ -320,6 +338,25 @@ impl Apps {
             }
         }
         seen.into_values().flatten().collect()
+    }
+
+    /// The entry with exactly this desktop file id (`.desktop` optional).
+    pub fn by_id(&self, id: &str) -> Option<DesktopEntry> {
+        let id = id.trim();
+        let id = id.strip_suffix(".desktop").unwrap_or(id);
+        self.entries().into_iter().find(|e| e.id == id)
+    }
+
+    /// The entry whose windows have `class` (`StartupWMClass`, the id, its
+    /// last segment or the program name; case-insensitive).
+    pub fn for_window_class(&self, class: &str) -> Option<DesktopEntry> {
+        let lower = class.trim().to_lowercase();
+        if lower.is_empty() {
+            return None;
+        }
+        self.entries()
+            .into_iter()
+            .find(|e| e.window_classes().contains(&lower))
     }
 
     /// Resolves `query`: a desktop file id (with or without `.desktop`,
@@ -501,6 +538,33 @@ mod tests {
         for q in ["shadowed", "link", "missing", "nothing", "Pinta DE"] {
             assert!(apps.resolve(q).is_none(), "{q}");
         }
+    }
+
+    #[test]
+    fn categories_and_lookups() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join("applications");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("folio.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Files\nExec=folio %U\nCategories=System;FileTools;FileManager;\nStartupWMClass=folio\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("disktree.desktop"),
+            "[Desktop Entry]\nType=Application\nName=disktree\nExec=disktree %f\nCategories=System;Filesystem;\nStartupWMClass=disktree\n",
+        )
+        .unwrap();
+        let apps = Apps::new(vec![d], None);
+        let folio = apps.by_id("folio.desktop").unwrap();
+        assert_eq!(folio.categories, ["System", "FileTools", "FileManager"]);
+        assert!(folio.is_file_manager());
+        assert!(!apps.by_id("disktree").unwrap().is_file_manager());
+        assert!(apps.by_id("Folio").is_none(), "ids are exact");
+        assert_eq!(apps.for_window_class("Folio").unwrap().id, "folio");
+        assert_eq!(apps.for_window_class("disktree").unwrap().id, "disktree");
+        assert!(apps.for_window_class("").is_none());
+        assert!(apps.for_window_class("nope").is_none());
     }
 
     #[test]

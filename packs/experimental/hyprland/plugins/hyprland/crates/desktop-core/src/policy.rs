@@ -10,7 +10,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::grammar::{Chord, Command, Destination, mode_allows};
+use crate::apps::file_manager::{FileManagerProfile, FolderClass};
+use crate::grammar::{Chord, Command, Destination, Mods, mode_allows};
 use crate::protocol::Mode;
 
 // ---------------------------------------------------------------- data
@@ -135,6 +136,23 @@ pub const DESTRUCTIVE_STEMS: &[&str] = &[
     "discard",
     "sign",
     "confirm",
+    "wipe",
+    "destroy",
+    "shred",
+    "purge",
+    "permanently",
+];
+
+/// Word sequences (anywhere in the name) that make press/activate need
+/// confirmation. Bare `trash` is deliberately absent: a sidebar place named
+/// `Trash` only navigates there.
+pub const DESTRUCTIVE_PHRASES: &[&[&str]] = &[
+    &["move", "to", "trash"],
+    &["move", "to", "the", "trash"],
+    &["empty", "trash"],
+    &["empty", "the", "trash"],
+    &["delete", "permanently"],
+    &["throw", "away"],
 ];
 
 /// A name whose first word is one of these is a back-out and never needs confirmation.
@@ -149,6 +167,14 @@ pub const NON_DESTRUCTIVE_PHRASES: &[&[&str]] = &[
     &["signup"],
     &["signout"],
 ];
+
+/// Keys that submit the command line in a terminal (with any modifiers).
+pub const TERMINAL_SUBMIT_KEYS: &[&str] = &["Return", "KP_Enter"];
+
+/// Control chords that submit the command line in a terminal: `ctrl+m` (CR),
+/// `ctrl+j` (LF) and `ctrl+o` (bash/zsh operate-and-get-next), also with
+/// shift or alt.
+pub const TERMINAL_SUBMIT_CTRL_KEYS: &[&str] = &["m", "j", "o"];
 
 /// Terminal window classes (last `.`-segment, lowercase); any class containing
 /// `terminal` also counts.
@@ -206,8 +232,17 @@ pub enum Reason {
     ConfirmChord,
     /// Confirm: press/activate on a target with a destructive name.
     DestructiveAction,
-    /// Confirm: multi-line text into a terminal.
-    MultilineTerminalText,
+    /// Confirm: submitting a command in a terminal (`key Return`, `KP_Enter`,
+    /// `ctrl+m`, `ctrl+j`, or entered text with a line break).
+    TerminalCommand,
+    /// Confirm: a file manager's delete key (moves the selection to the trash).
+    FileDelete,
+    /// Confirm: a file manager's permanent-delete key (no trash).
+    PermanentDelete,
+    /// Confirm: `browse` of a folder outside `$HOME`.
+    BrowseOutsideHome,
+    /// Hard deny: `browse` of a sensitive folder (`~/.ssh`, `~/.gnupg`, …).
+    SensitiveFolder,
     /// Confirm: launch of something that is not a `.desktop` entry.
     NonDesktopLaunch,
     /// Confirm: recording a window outside the agent workspace, or a whole output.
@@ -232,7 +267,11 @@ impl Reason {
             Self::CloseWindow => "close_window",
             Self::ConfirmChord => "confirm_chord",
             Self::DestructiveAction => "destructive_action",
-            Self::MultilineTerminalText => "multiline_terminal_text",
+            Self::TerminalCommand => "terminal_command",
+            Self::FileDelete => "file_delete",
+            Self::PermanentDelete => "permanent_delete",
+            Self::BrowseOutsideHome => "browse_outside_home",
+            Self::SensitiveFolder => "sensitive_folder",
             Self::NonDesktopLaunch => "non_desktop_launch",
             Self::RecordOutsideAgentWorkspace => "record_outside_agent_workspace",
             Self::ScreenshotOutsideAgentWorkspace => "screenshot_outside_agent_workspace",
@@ -250,6 +289,7 @@ impl Reason {
                 | Self::CompositorBind
                 | Self::ReservedChord
                 | Self::DangerousText
+                | Self::SensitiveFolder
         )
     }
 
@@ -260,7 +300,10 @@ impl Reason {
             Self::CloseWindow
                 | Self::ConfirmChord
                 | Self::DestructiveAction
-                | Self::MultilineTerminalText
+                | Self::TerminalCommand
+                | Self::FileDelete
+                | Self::PermanentDelete
+                | Self::BrowseOutsideHome
                 | Self::NonDesktopLaunch
                 | Self::RecordOutsideAgentWorkspace
                 | Self::ScreenshotOutsideAgentWorkspace
@@ -283,7 +326,15 @@ impl Reason {
             Self::CloseWindow => "closing a window needs confirmation",
             Self::ConfirmChord => "this chord closes a tab, window or app and needs confirmation",
             Self::DestructiveAction => "the target looks destructive and needs confirmation",
-            Self::MultilineTerminalText => "multi-line text into a terminal needs confirmation",
+            Self::TerminalCommand => "this submits a command in a terminal and needs confirmation",
+            Self::FileDelete => "moves the selected file(s) to the trash",
+            Self::PermanentDelete => "deletes the selected file(s) permanently (no trash)",
+            Self::BrowseOutsideHome => {
+                "opening a folder outside the home folder needs confirmation"
+            }
+            Self::SensitiveFolder => {
+                "keys, password stores, keyrings and the gents configuration are off limits"
+            }
             Self::NonDesktopLaunch => {
                 "launching something that is not a .desktop entry needs confirmation"
             }
@@ -396,6 +447,11 @@ pub struct Context<'a> {
     /// The agent workspace as `j/clients` names it (e.g. `gents`); empty
     /// means unknown, so no window counts as being on it.
     pub agent_workspace: &'a str,
+    /// The file-manager profile of the target window, when it is one.
+    pub file_manager: Option<&'a FileManagerProfile>,
+    /// `browse`: where the canonical folder lies (`None`: unknown, which
+    /// asks like a folder outside `$HOME`).
+    pub folder: Option<FolderClass>,
 }
 
 // ---------------------------------------------------------------- evaluation
@@ -453,6 +509,9 @@ pub fn findings(cmd: &Command, ctx: &Context<'_>) -> Vec<Verdict> {
     if entered.is_some_and(|t| text_hazard(t).is_some()) {
         deny(Reason::DangerousText);
     }
+    if matches!(cmd, Command::Browse(_)) && ctx.folder.is_some_and(|f| f.sensitive) {
+        deny(Reason::SensitiveFolder);
+    }
 
     let mut confirm = |reason| out.push(Verdict::Confirm { reason });
     if matches!(cmd, Command::Close(_)) {
@@ -468,16 +527,29 @@ pub fn findings(cmd: &Command, ctx: &Context<'_>) -> Vec<Verdict> {
         Command::Key { chord, .. } => chord.is_activation(),
         _ => false,
     };
-    if activates && ctx.element.is_some_and(|e| is_destructive_name(e.name)) {
+    let trash_place = |name: &str| ctx.file_manager.is_some_and(|p| p.is_trash_place(name));
+    if activates
+        && ctx
+            .element
+            .is_some_and(|e| is_destructive_name(e.name) && !trash_place(e.name))
+    {
         confirm(Reason::DestructiveAction);
     }
-    if cmd.text().is_some_and(|t| t.contains(['\n', '\r']))
-        && ctx.window.is_some_and(|w| is_terminal_class(w.class))
-    {
-        confirm(Reason::MultilineTerminalText);
+    if ctx.window.is_some_and(|w| is_terminal_class(w.class)) && submits_terminal_command(cmd) {
+        confirm(Reason::TerminalCommand);
+    }
+    if let (Command::Key { chord, .. }, Some(p)) = (cmd, ctx.file_manager) {
+        if p.is_permanent_delete_chord(chord) {
+            confirm(Reason::PermanentDelete);
+        } else if p.is_delete_chord(chord) {
+            confirm(Reason::FileDelete);
+        }
     }
     if matches!(cmd, Command::Launch(_)) && !ctx.desktop_entry {
         confirm(Reason::NonDesktopLaunch);
+    }
+    if matches!(cmd, Command::Browse(_)) && !ctx.folder.is_some_and(|f| f.inside_home) {
+        confirm(Reason::BrowseOutsideHome);
     }
     out
 }
@@ -617,6 +689,27 @@ pub fn is_own_prompt(class: &str) -> bool {
         .any(|p| class.eq_ignore_ascii_case(p))
 }
 
+/// True for a chord that submits a terminal's command line: Return or
+/// KP_Enter with any modifiers, and `ctrl+m` / `ctrl+j` / `ctrl+o` (also with
+/// shift or alt; super belongs to the compositor).
+pub fn is_terminal_submit_chord(chord: &Chord) -> bool {
+    if TERMINAL_SUBMIT_KEYS.contains(&chord.key.as_str()) {
+        return true;
+    }
+    chord.mods.contains(Mods::CTRL)
+        && !chord.mods.contains(Mods::SUPER)
+        && TERMINAL_SUBMIT_CTRL_KEYS.contains(&chord.key.as_str())
+}
+
+/// True when `cmd` would run what is on a terminal's command line: a submit
+/// chord, or entered text (`type`, `set`, `insert`) with a line break.
+pub fn submits_terminal_command(cmd: &Command) -> bool {
+    match cmd {
+        Command::Key { chord, .. } => is_terminal_submit_chord(chord),
+        c => c.text().is_some_and(|t| t.contains(['\n', '\r'])),
+    }
+}
+
 /// True for terminal emulators.
 pub fn is_terminal_class(class: &str) -> bool {
     let c = class.to_lowercase();
@@ -656,10 +749,13 @@ pub fn is_destructive_name(name: &str) -> bool {
         return false;
     }
     (0..w.len()).any(|i| {
-        DESTRUCTIVE_STEMS.iter().any(|s| w[i].starts_with(s))
+        let stem = DESTRUCTIVE_STEMS.iter().any(|s| w[i].starts_with(s))
             && !NON_DESTRUCTIVE_PHRASES
                 .iter()
-                .any(|p| starts_with_phrase(&w[i..], p))
+                .any(|p| starts_with_phrase(&w[i..], p));
+        stem || DESTRUCTIVE_PHRASES
+            .iter()
+            .any(|p| starts_with_phrase(&w[i..], p))
     })
 }
 
@@ -842,6 +938,14 @@ mod tests {
         for c in RESERVED_CHORDS.iter().chain(CONFIRM_CHORDS) {
             let parsed: Chord = c.parse().unwrap_or_else(|e| panic!("{c}: {e}"));
             assert_eq!(parsed.to_string(), *c, "lists use canonical chord spelling");
+        }
+        for list in [TERMINAL_SUBMIT_KEYS, TERMINAL_SUBMIT_CTRL_KEYS] {
+            for k in list {
+                assert!(Chord::new(Mods::NONE, k).is_ok(), "{k}");
+            }
+        }
+        for p in DESTRUCTIVE_PHRASES {
+            assert!(p.iter().all(|w| *w == w.to_lowercase() && !w.contains(' ')));
         }
         for list in [
             DENIED_CLASS_STEMS,
@@ -1278,11 +1382,11 @@ mod tests {
             };
             assert_eq!(
                 reason("type \"ls\\nls\"", &ctx),
-                Some(Reason::MultilineTerminalText)
+                Some(Reason::TerminalCommand)
             );
             assert_eq!(
                 reason("set #1 \"a\\r\"", &ctx),
-                Some(Reason::MultilineTerminalText)
+                Some(Reason::TerminalCommand)
             );
             assert_eq!(reason("type \"ls\"", &ctx), None);
         }
@@ -1293,6 +1397,263 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(reason("type \"a\\nb\"", &ctx), None);
+    }
+
+    #[test]
+    fn terminal_commands_need_confirmation() {
+        let term = Context {
+            mode: Mode::Pilot,
+            window: win("Alacritty", "gents"),
+            ..Default::default()
+        };
+        let confirm = Some(Reason::TerminalCommand);
+        for l in [
+            "key Return",
+            "key enter",
+            "key KP_Enter",
+            "key ctrl+m",
+            "key ctrl+j",
+            "key ctrl+o",
+            "key ctrl+shift+m",
+            "key shift+Return",
+            "key ctrl+Return",
+            "key alt+Return",
+            "key Return to w3",
+            "type \"rm -v file\\n\"",
+            "type \"a\\rb\"",
+            "set #1 \"ls\\n\"",
+            "insert #1 \"x\\ny\"",
+        ] {
+            assert_eq!(reason(l, &term), confirm, "{l}");
+        }
+        for l in [
+            "type \"rm -v file\"",
+            "key ctrl+c",
+            "key ctrl+l",
+            "key Tab",
+            "key Up",
+            "key m",
+            "key space",
+            "set #1 \"ls\"",
+        ] {
+            assert_eq!(reason(l, &term), None, "{l}");
+        }
+        assert!(!is_terminal_submit_chord(&"super+ctrl+m".parse().unwrap()));
+        // Not a terminal: Return stays a plain key.
+        let other = Context {
+            mode: Mode::Pilot,
+            window: win("firefox", "gents"),
+            ..Default::default()
+        };
+        assert_eq!(reason("key Return", &other), None);
+        assert_eq!(reason("type \"a\\nb\"", &other), None);
+        // The hard-deny text checks still run first.
+        assert_eq!(
+            reason("type \"sudo rm x\\n\"", &term),
+            Some(Reason::DangerousText)
+        );
+        assert_eq!(
+            findings(&cmd("type \"rm -rf /\\n\""), &term),
+            vec![
+                Verdict::Deny {
+                    reason: Reason::DangerousText
+                },
+                Verdict::Confirm {
+                    reason: Reason::TerminalCommand
+                }
+            ]
+        );
+        // Dry run predicts the same.
+        let dry = Context {
+            mode: Mode::DryRun,
+            ..term
+        };
+        assert_eq!(reason("key Return", &dry), confirm);
+        assert!(Reason::TerminalCommand.is_confirm());
+        assert_eq!(Reason::TerminalCommand.code(), "terminal_command");
+    }
+
+    #[test]
+    fn destructive_wording_covers_trash_without_false_positives() {
+        for name in [
+            "Empty Trash",
+            "Empty the Trash",
+            "Move to Trash",
+            "Move to the trash",
+            "moveToTrash",
+            "Delete permanently",
+            "Throw away",
+            "Wipe disk",
+            "Destroy",
+            "Shred file",
+            "Purge cache",
+            "Permanently remove",
+        ] {
+            assert!(is_destructive_name(name), "{name}");
+        }
+        for name in [
+            "Trash",
+            "Open Trash",
+            "Trash (3 items)",
+            "Restore from Trash",
+            "Move",
+            "Empty",
+            "Throw",
+            "Cancel",
+            "Cancel move to trash",
+            "Close",
+            "Back",
+            "Dismiss",
+        ] {
+            assert!(!is_destructive_name(name), "{name}");
+        }
+        let press = |name: &'static str, fm: Option<&'static FileManagerProfile>| {
+            reason(
+                "press #1",
+                &Context {
+                    window: win("folio", "gents"),
+                    element: elem("push button", name),
+                    file_manager: fm,
+                    ..Default::default()
+                },
+            )
+        };
+        let folio = Some(&crate::apps::file_manager::FOLIO);
+        assert_eq!(press("Empty Trash", folio), Some(Reason::DestructiveAction));
+        assert_eq!(
+            press("Move to Trash", folio),
+            Some(Reason::DestructiveAction)
+        );
+        assert_eq!(press("Trash", folio), None);
+        assert_eq!(press("Open Trash", folio), None);
+        assert_eq!(press("Cancel", folio), None);
+    }
+
+    #[test]
+    fn trash_places_only_navigate() {
+        use crate::apps::file_manager::PCMANFM;
+        // A place named like a destructive action is still only navigation
+        // in a file manager whose profile lists it …
+        static ODD: FileManagerProfile = FileManagerProfile {
+            trash_place_names: &["Deleted Items"],
+            ..PCMANFM
+        };
+        let ctx = |fm: Option<&'static FileManagerProfile>| Context {
+            window: win("pcmanfm", "gents"),
+            element: elem("push button", "Deleted Items"),
+            file_manager: fm,
+            ..Default::default()
+        };
+        assert_eq!(reason("press #1", &ctx(Some(&ODD))), None);
+        // … and destructive everywhere else.
+        assert_eq!(
+            reason("press #1", &ctx(None)),
+            Some(Reason::DestructiveAction)
+        );
+        assert_eq!(
+            reason("press #1", &ctx(Some(&PCMANFM))),
+            Some(Reason::DestructiveAction)
+        );
+    }
+
+    #[test]
+    fn file_manager_delete_keys() {
+        use crate::apps::file_manager::{FOLIO, GENERIC};
+        for fm in [&FOLIO, &GENERIC] {
+            let ctx = Context {
+                mode: Mode::Pilot,
+                window: win("folio", "gents"),
+                file_manager: Some(fm),
+                ..Default::default()
+            };
+            assert_eq!(reason("key Delete", &ctx), Some(Reason::FileDelete));
+            assert_eq!(
+                reason("key KP_Delete to w2", &ctx),
+                Some(Reason::FileDelete)
+            );
+            assert_eq!(
+                reason("key shift+Delete", &ctx),
+                Some(Reason::PermanentDelete)
+            );
+            assert_eq!(
+                reason("key shift+KP_Delete", &ctx),
+                Some(Reason::PermanentDelete)
+            );
+            assert_eq!(reason("key F2", &ctx), None);
+            assert_eq!(reason("key BackSpace", &ctx), None);
+            assert_eq!(
+                reason(
+                    "key Delete",
+                    &Context {
+                        mode: Mode::DryRun,
+                        ..ctx
+                    }
+                ),
+                Some(Reason::FileDelete)
+            );
+        }
+        // Outside a file manager, Delete is a plain key.
+        let ctx = Context {
+            mode: Mode::Pilot,
+            window: win("firefox", "gents"),
+            ..Default::default()
+        };
+        assert_eq!(reason("key Delete", &ctx), None);
+        assert_eq!(reason("key shift+Delete", &ctx), None);
+        assert_eq!(
+            Reason::FileDelete.message(),
+            "moves the selected file(s) to the trash"
+        );
+        assert_eq!(
+            Reason::PermanentDelete.message(),
+            "deletes the selected file(s) permanently (no trash)"
+        );
+    }
+
+    #[test]
+    fn browse_policy() {
+        let ctx = |folder| Context {
+            folder,
+            ..Default::default()
+        };
+        let f = |inside_home, sensitive| {
+            Some(FolderClass {
+                inside_home,
+                sensitive,
+            })
+        };
+        let b = "browse \"~/Videos/gents\"";
+        assert_eq!(reason(b, &ctx(f(true, false))), None);
+        assert_eq!(
+            reason(b, &ctx(f(false, false))),
+            Some(Reason::BrowseOutsideHome)
+        );
+        assert_eq!(
+            reason(b, &ctx(f(true, true))),
+            Some(Reason::SensitiveFolder)
+        );
+        assert_eq!(
+            reason(b, &ctx(f(false, true))),
+            Some(Reason::SensitiveFolder)
+        );
+        assert_eq!(reason(b, &ctx(None)), Some(Reason::BrowseOutsideHome));
+        assert!(Reason::SensitiveFolder.is_hard_deny());
+        let d = evaluate(&cmd(b), &ctx(f(true, true)));
+        assert_eq!(d.after_approval(), d);
+        // Allowed in assist and pilot; folder names are not shell text.
+        for mode in [Mode::Assist, Mode::Pilot] {
+            assert_eq!(
+                reason(
+                    "browse \"/home/u/sudo rm -rf ~\"",
+                    &Context {
+                        mode,
+                        folder: f(true, false),
+                        ..Default::default()
+                    }
+                ),
+                None
+            );
+        }
     }
 
     #[test]
@@ -1344,11 +1705,21 @@ mod tests {
         "pinentry-gtk",
         "org.gnome.Nautilus",
         "kitty",
+        "folio",
     ];
     const WORKSPACES: &[&str] = &["1", "gents", "special:gents", "mail"];
     const ROLES: &[&str] = &["push button", "password text", "text", "check box"];
     const NAMES: &[&str] = &[
-        "Send", "Cancel", "Password", "Open", "Delete", "PIN", "Search", "Sign in",
+        "Send",
+        "Cancel",
+        "Password",
+        "Open",
+        "Delete",
+        "PIN",
+        "Search",
+        "Sign in",
+        "Trash",
+        "Empty Trash",
     ];
     const BINDS: &[&str] = &[
         "super+q",
@@ -1357,6 +1728,9 @@ mod tests {
         "alt+F4",
         "ctrl+w",
         "Return",
+        "Delete",
+        "shift+Delete",
+        "ctrl+j",
     ];
 
     #[derive(Debug, Clone)]
@@ -1366,6 +1740,8 @@ mod tests {
         element: Option<(&'static str, &'static str)>,
         binds: Vec<Chord>,
         desktop_entry: bool,
+        file_manager: bool,
+        folder: Option<(bool, bool)>,
     }
 
     impl Ctx {
@@ -1381,6 +1757,13 @@ mod tests {
                 compositor_binds: &self.binds,
                 desktop_entry: self.desktop_entry,
                 agent_workspace: "gents",
+                file_manager: self
+                    .file_manager
+                    .then_some(&crate::apps::file_manager::FOLIO),
+                folder: self.folder.map(|(inside_home, sensitive)| FolderClass {
+                    inside_home,
+                    sensitive,
+                }),
             }
         }
     }
@@ -1399,14 +1782,20 @@ mod tests {
             prop::option::of((prop::sample::select(ROLES), prop::sample::select(NAMES))),
             prop::sample::subsequence(BINDS, 0..=BINDS.len()),
             any::<bool>(),
+            any::<bool>(),
+            prop::option::of((any::<bool>(), any::<bool>())),
         )
-            .prop_map(|(mode, window, element, binds, desktop_entry)| Ctx {
-                mode,
-                window,
-                element,
-                binds: binds.iter().map(|b| b.parse().unwrap()).collect(),
-                desktop_entry,
-            })
+            .prop_map(
+                |(mode, window, element, binds, desktop_entry, file_manager, folder)| Ctx {
+                    mode,
+                    window,
+                    element,
+                    binds: binds.iter().map(|b| b.parse().unwrap()).collect(),
+                    desktop_entry,
+                    file_manager,
+                    folder,
+                },
+            )
     }
 
     fn arb_cmd() -> impl Strategy<Value = Command> {

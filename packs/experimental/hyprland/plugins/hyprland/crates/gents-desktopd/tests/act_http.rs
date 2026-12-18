@@ -449,3 +449,106 @@ async fn acting_state_while_a_batch_runs() {
     assert_eq!(r.status, ActStatus::Done);
     assert_eq!(*s.comp.log.lock().unwrap(), ["close 0x2"]);
 }
+
+/// `browse` through the router: the dry run names the canonical folder and
+/// the profile picked from the MIME cache (folio over disktree), refuses a
+/// sensitive folder, asks for one outside `$HOME`; doctor reports it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn browse_dry_run_and_doctor_over_http() {
+    use desktop_core::protocol::{CheckStatus, DoctorRequest, DoctorResponse};
+    use gents_desktopd::files::Files;
+
+    let t = tempfile::tempdir().unwrap();
+    let apps_dir = t.path().join("applications");
+    std::fs::create_dir_all(&apps_dir).unwrap();
+    std::fs::write(
+        apps_dir.join("folio.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Files\nExec=folio %U\nCategories=System;FileTools;FileManager;\nStartupWMClass=folio\n",
+    )
+    .unwrap();
+    std::fs::write(
+        apps_dir.join("disktree.desktop"),
+        "[Desktop Entry]\nType=Application\nName=disktree\nExec=disktree %f\nCategories=System;Filesystem;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        apps_dir.join("mimeinfo.cache"),
+        "[MIME Cache]\ninode/directory=disktree.desktop;folio.desktop;\n",
+    )
+    .unwrap();
+    let home = t.path().join("home");
+    for d in ["Videos/gents", ".ssh"] {
+        std::fs::create_dir_all(home.join(d)).unwrap();
+    }
+    let comp = Arc::new(Comp {
+        log: Mutex::new(vec![]),
+    });
+    let state = Arc::new(
+        AppState::new(comp.clone(), Arc::new(Unlocked), TOKEN.into())
+            .with_apps(Apps::new(vec![apps_dir.clone()], None))
+            .with_files(Files::new(
+                Some(home.clone()),
+                vec![],
+                vec![apps_dir.join("mimeinfo.cache")],
+                vec![],
+            )),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let app = router(state);
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let r: ActResponse = post(
+        &url,
+        paths::ACT,
+        TOKEN,
+        &act_req(
+            &[
+                "browse \"~/Videos/gents\"",
+                "browse \"~/.ssh\"",
+                "browse \"/\"",
+            ],
+            Mode::DryRun,
+            None,
+        ),
+        T,
+    )
+    .await
+    .unwrap();
+    let gents = std::fs::canonicalize(home.join("Videos/gents")).unwrap();
+    let gents = gents.to_str().unwrap();
+    let got: Vec<_> = r
+        .results
+        .iter()
+        .map(|l| (l.status, l.code.as_deref()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (LineStatus::Skipped, Some(codes::DRY_RUN)),
+            (LineStatus::Denied, Some("sensitive_folder")),
+            (LineStatus::Skipped, Some(codes::WOULD_CONFIRM)),
+        ],
+        "{r:?}"
+    );
+    assert!(
+        r.results[0].detail.starts_with(&format!(
+            "would browse {gents} with folio (folio.desktop) into "
+        )),
+        "{}",
+        r.results[0].detail
+    );
+    assert!(r.results[2].detail.contains("browse_outside_home"));
+    assert!(comp.log.lock().unwrap().is_empty());
+
+    let d: DoctorResponse = post(&url, paths::DOCTOR, TOKEN, &DoctorRequest {}, T)
+        .await
+        .unwrap();
+    let fm = d.checks.iter().find(|c| c.name == "file_manager").unwrap();
+    assert_eq!(fm.status, CheckStatus::Ok);
+    assert!(
+        fm.detail.contains("folio.desktop, profile folio, verified"),
+        "{}",
+        fm.detail
+    );
+}

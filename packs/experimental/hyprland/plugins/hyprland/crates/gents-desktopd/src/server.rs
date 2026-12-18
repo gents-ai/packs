@@ -51,6 +51,8 @@ pub struct AppState {
     pub activity: crate::act::Activity,
     /// Installed applications for `launch`.
     pub apps: crate::apps::Apps,
+    /// File managers and `browse` folders.
+    pub files: crate::files::Files,
     /// `act` timing.
     pub act_config: crate::act::ActConfig,
     /// The agent workspace and follow view.
@@ -81,6 +83,7 @@ impl AppState {
             input: None,
             activity: crate::act::Activity::default(),
             apps: crate::apps::Apps::from_env(),
+            files: crate::files::Files::from_env(|k| std::env::var(k).ok()),
             act_config: crate::act::ActConfig::default(),
             view: crate::view::View::default(),
             recordings: crate::record::Recordings::default(),
@@ -116,6 +119,12 @@ impl AppState {
     /// Replaces the application index used by `launch`.
     pub fn with_apps(mut self, apps: crate::apps::Apps) -> Self {
         self.apps = apps;
+        self
+    }
+
+    /// Replaces the file-manager knowledge used by `browse` and the policy.
+    pub fn with_files(mut self, files: crate::files::Files) -> Self {
+        self.files = files;
         self
     }
 
@@ -329,6 +338,7 @@ async fn doctor(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<Doct
     checks.extend(session);
     checks.push(recording);
     checks.push(st.screenshots.doctor());
+    checks.push(st.files.doctor(&st.apps));
     Ok(Json(DoctorResponse {
         daemon_version: DAEMON_VERSION.to_owned(),
         backend: st.compositor.name().to_owned(),
@@ -436,6 +446,7 @@ async fn act(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<ActResp
             latch: &st.latch,
             activity: &st.activity,
             apps: &st.apps,
+            files: &st.files,
             view: &st.view,
             config: st.act_config,
             now_ms,

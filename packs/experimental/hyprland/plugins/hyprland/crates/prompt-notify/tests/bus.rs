@@ -174,6 +174,7 @@ fn req() -> PromptRequest {
         window_class: Some("org.gnome.Papers".into()),
         window_title: Some("A <b> & c".into()),
         target: None,
+        details: vec![],
         reason: "close_window: closing a window needs confirmation".into(),
     }
 }

@@ -168,7 +168,14 @@ async fn hello_doctor_and_windows() {
     let names: Vec<_> = d.checks.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(
         names,
-        ["fake", "agent_view", "a11y", "recording", "screenshots"]
+        [
+            "fake",
+            "agent_view",
+            "a11y",
+            "recording",
+            "screenshots",
+            "file_manager"
+        ]
     );
     assert_eq!(d.checks[4].status, CheckStatus::Skipped);
     assert_eq!(

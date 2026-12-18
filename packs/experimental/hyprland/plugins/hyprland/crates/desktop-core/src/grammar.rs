@@ -13,6 +13,7 @@
 //! type "text"
 //! click @x,y [left|right|middle] [double] | drag @x,y @x,y | move @x,y | wheel @x,y <dy>
 //! launch "app"
+//! browse "folder"
 //! window wN to agent|<workspace>
 //! show agent | hide agent
 //! close wN
@@ -49,7 +50,7 @@ pub const MAX_WHEEL: i32 = 50;
 /// Largest absolute `value`.
 pub const MAX_VALUE_ABS: f64 = 1e12;
 
-const VERBS: &str = "press, focus, set, insert, select, check, value, scroll, key, type, click, drag, move, wheel, launch, window, show, hide, close, wait";
+const VERBS: &str = "press, focus, set, insert, select, check, value, scroll, key, type, click, drag, move, wheel, launch, browse, window, show, hide, close, wait";
 
 // ---------------------------------------------------------------- chords
 
@@ -130,6 +131,7 @@ pub const KEY_NAMES: &[(&str, &[&str])] = &[
     ("Tab", &["tab"]),
     ("BackSpace", &["backspace", "bksp"]),
     ("Delete", &["delete", "del"]),
+    ("KP_Delete", &["kp_delete", "kp_del"]),
     ("Insert", &["insert", "ins"]),
     ("Home", &["home"]),
     ("End", &["end"]),
@@ -429,6 +431,9 @@ pub enum Command {
     },
     /// `launch "app"`: `.desktop` id or name.
     Launch(String),
+    /// `browse "folder"`: open a folder in the default file manager (an
+    /// absolute path or one starting with `~`; the daemon canonicalises it).
+    Browse(String),
     /// `window wN to agent|<workspace>`.
     WindowTo {
         /// Window to move.
@@ -465,6 +470,7 @@ impl Command {
             Self::Move(_) => "move",
             Self::Wheel { .. } => "wheel",
             Self::Launch(_) => "launch",
+            Self::Browse(_) => "browse",
             Self::WindowTo { .. } => "window",
             Self::ShowAgent => "show",
             Self::HideAgent => "hide",
@@ -599,6 +605,7 @@ impl fmt::Display for Command {
             Self::Move(at) => write!(f, "move {at}"),
             Self::Wheel { at, dy } => write!(f, "wheel {at} {dy}"),
             Self::Launch(t) => write!(f, "launch {}", quote(t)),
+            Self::Browse(p) => write!(f, "browse {}", quote(p)),
             Self::WindowTo {
                 window,
                 dest: Destination::Agent,
@@ -955,9 +962,10 @@ fn valid_workspace(ws: &str) -> bool {
             .all(|c| c.is_alphanumeric() || matches!(c, ':' | '_' | '-' | '.' | '+'))
 }
 
-const VERB_NAMES: [&str; 20] = [
+const VERB_NAMES: [&str; 21] = [
     "press", "focus", "set", "insert", "select", "check", "value", "scroll", "key", "type",
-    "click", "drag", "move", "wheel", "launch", "window", "show", "hide", "close", "wait",
+    "click", "drag", "move", "wheel", "launch", "browse", "window", "show", "hide", "close",
+    "wait",
 ];
 
 /// Parses one command line.
@@ -1080,6 +1088,20 @@ pub fn parse_line(line: &str) -> Result<Command, ParseError> {
                 ));
             }
             Command::Launch(target)
+        }
+        "browse" => {
+            let path = a.quoted(
+                "a quoted folder path",
+                crate::apps::file_manager::MAX_PATH_CHARS,
+                false,
+            )?;
+            if !(path.starts_with('/') || path.starts_with('~')) {
+                return Err(a.invalid(
+                    "an absolute folder path or one starting with ~/",
+                    quote(&path),
+                ));
+            }
+            Command::Browse(path)
         }
         "window" => {
             let window = a.window()?;
@@ -1243,6 +1265,8 @@ pub(crate) mod arb {
             )
                 .prop_map(|(at, dy)| Command::Wheel { at, dy }),
             "[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,40}[a-zA-Z0-9]".prop_map(Command::Launch),
+            (prop::sample::select(vec!["/", "~", "~/"]), arb_text(40))
+                .prop_map(|(head, tail)| Command::Browse(format!("{head}{tail}"))),
             (
                 w.clone(),
                 prop_oneof![
@@ -1401,6 +1425,14 @@ mod tests {
                 },
             ),
             ("launch \"firefox\"", Command::Launch("firefox".into())),
+            (
+                "browse \"~/Videos/gents\"",
+                Command::Browse("~/Videos/gents".into()),
+            ),
+            (
+                "BROWSE \"/tmp/a \\\"b\\\"\\n$(x)\"",
+                Command::Browse("/tmp/a \"b\"\n$(x)".into()),
+            ),
             (
                 "window w3 to agent",
                 Command::WindowTo {
@@ -1602,6 +1634,17 @@ mod tests {
             ("launch \"a\\nb\"".into(), |e| {
                 matches!(e, E::Invalid { .. })
             }),
+            ("browse Videos".into(), |e| matches!(e, E::Invalid { .. })),
+            ("browse \"Videos\"".into(), |e| {
+                matches!(e, E::Invalid { .. })
+            }),
+            ("browse \"\"".into(), |e| matches!(e, E::EmptyText { .. })),
+            ("browse \"/a\" \"/b\"".into(), |e| {
+                matches!(e, E::Unexpected { .. })
+            }),
+            (format!("browse \"/{}\"", "x".repeat(1024)), |e| {
+                matches!(e, E::TooLong { .. })
+            }),
             ("window w1 agent".into(), |e| matches!(e, E::Invalid { .. })),
             ("window w1 to -rf".into(), |e| {
                 matches!(e, E::Invalid { .. })
@@ -1673,6 +1716,7 @@ mod tests {
             "value #1 2",
             "scroll #1 up",
             "launch \"x\"",
+            "browse \"~/Videos\"",
             "window w1 to agent",
             "window w1 to 3",
             "show agent",
@@ -1722,6 +1766,10 @@ mod tests {
         assert_eq!(parse_line("wait for #2").unwrap().element(), Some(el(2)));
         assert_eq!(parse_line("set #2 \"x\"").unwrap().text(), Some("x"));
         assert!(parse_line("launch \"x\"").unwrap().text().is_none());
+        let b = parse_line("browse \"~/x\"").unwrap();
+        assert!(b.text().is_none() && !b.needs_snapshot() && b.window().is_none());
+        assert_eq!(b.verb(), "browse");
+        assert_eq!(b.to_string(), "browse \"~/x\"");
     }
 
     proptest! {

@@ -8,6 +8,7 @@
 //!   desktop-core [`Element`](desktop_core::protocol::Element)s in desktop
 //!   coordinates, with a `#N` → object map for later actions.
 //! - [`actions`]: background element actions with typed `Unsupported` errors.
+//! - [`inspect`]: read-only prompt context (the focused text line, selected items).
 //! - [`model`]: the pure mapping rules (coordinates, states, verbs, masking).
 //!
 //! The crate uses the a11y bus daemon only (no `p2p` feature).
@@ -15,6 +16,7 @@
 pub mod actions;
 pub mod apps;
 pub mod frame;
+pub mod inspect;
 pub mod model;
 pub mod walk;
 

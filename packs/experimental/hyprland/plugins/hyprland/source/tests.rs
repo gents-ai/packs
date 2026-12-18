@@ -97,6 +97,11 @@ fn validates_before_any_round_trip() {
         json!({"op": "act", "lines": ["wait 5"], "mode": "turbo"}),
     ));
     assert_eq!(v["code"], "invalid_input");
+    // `browse` needs an absolute folder or one starting with ~.
+    let v = run(&with_host(
+        json!({"op": "act", "lines": ["browse \"Videos\""]}),
+    ));
+    assert_eq!(v["code"], "invalid_input", "{v}");
     let v = run(&with_host(json!({"op": "observe", "window": "w0"})));
     assert_eq!(v["code"], "invalid_input");
     let v = run(&with_host(json!({"op": "observe", "max_width": 99999})));
@@ -116,6 +121,40 @@ fn first_round_calls_the_daemon_with_auth() {
     assert_eq!(body["lines"][0], "launch \"papers\"");
     // No `view`: the daemon default, and the field is not sent at all.
     assert!(body.get("view").is_none(), "{body}");
+}
+
+#[test]
+fn browse_goes_to_the_daemon_as_written() {
+    let v = run(&with_host(
+        json!({"op": "act", "lines": ["browse \"~/Videos/gents\""], "view": "background"}),
+    ));
+    let r = &v["http_calls"]["requests"][0];
+    let body: Value = serde_json::from_str(r["body"].as_str().unwrap()).unwrap();
+    assert_eq!(body["lines"][0], "browse \"~/Videos/gents\"");
+    assert_eq!(body["view"], "background");
+}
+
+#[test]
+fn help_covers_files_and_terminals() {
+    let text = |t: &str| {
+        run(&json!({"op": "help", "topic": t}))["help"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let commands = text("commands");
+    assert!(commands.contains("browse \"folder\""), "{commands}");
+    let safety = text("safety");
+    for want in [
+        "terminal_command",
+        "file_delete",
+        "permanent_delete",
+        "sensitive_folder",
+        "browse_outside_home",
+        "never use a terminal",
+    ] {
+        assert!(safety.to_lowercase().contains(want), "{want}: {safety}");
+    }
 }
 
 #[test]

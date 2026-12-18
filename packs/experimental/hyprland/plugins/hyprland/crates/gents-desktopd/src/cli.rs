@@ -118,6 +118,9 @@ pub async fn run(rt: &RuntimeDir, port: u16, dirs: SaveDirs) -> anyhow::Result<(
             .with_prompt(Some(prompt))
             .with_input(Some(input))
             .with_view(view)
+            .with_files(
+                crate::files::Files::from_env(|k| std::env::var(k).ok()).with_sensitive(rt.path()),
+            )
             .with_recordings(recordings)
             .with_screenshots(screenshots),
     );

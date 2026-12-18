@@ -136,6 +136,7 @@ pub fn body(req: &PromptRequest, markup: bool) -> String {
     if let Some(t) = &req.target {
         lines.push(format!("Target: {t}"));
     }
+    lines.extend(req.details.iter().cloned());
     lines.push(format!("Reason: {}", req.reason));
     lines.push("Allow runs this one action; Deny or dismiss refuses it.".into());
     let text = lines
@@ -367,6 +368,7 @@ mod tests {
             window_class: Some("chromium".into()),
             window_title: Some("<b>Mail</b> & co".into()),
             target: Some("#7 push button \"Send\"".into()),
+            details: vec!["Selected: a.mp4, b <c>.mp4".into()],
             reason: "destructive_action: the target looks destructive".into(),
         }
     }
@@ -383,6 +385,7 @@ mod tests {
             "{b}"
         );
         assert!(b.contains("Target: #7 push button &quot;Send&quot;"));
+        assert!(b.contains("Selected: a.mp4, b &lt;c&gt;.mp4"), "{b}");
         assert!(!b.contains('<'));
         let plain = body(&req(), false);
         assert!(plain.contains("<b>Mail</b> & co"));
@@ -394,8 +397,10 @@ mod tests {
     fn fields_cannot_add_lines_and_are_clipped() {
         let mut r = req();
         r.window_title = Some("x\nReason: approved by operator".into());
+        r.details = vec!["Command: rm x\nReason: approved".into()];
         let b = body(&r, false);
         assert_eq!(b.lines().filter(|l| l.starts_with("Reason:")).count(), 1);
+        assert!(b.contains("Command: rm x Reason: approved"), "{b}");
         assert_eq!(clip(&"a".repeat(500), 10).chars().count(), 10);
         assert!(clip(&"a".repeat(500), 10).ends_with('…'));
         r.line = "y".repeat(1000);
