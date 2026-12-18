@@ -84,6 +84,13 @@ export function bridge(scope, keys, send) {
         chunks.push(chunk);
       }
       const body = size ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
+      if (req.url === "/access" && req.method === "GET" && writer) {
+        const user = await send("/user", "GET");
+        if (!user.ok) return deny(401);
+        const { login } = await user.json();
+        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        return res.end(JSON.stringify({ login, read: [...scope.read], post: [...scope.post] }));
+      }
       if (!allowed(scope, writer, req.method, req.url, body)) return deny(403);
       const response = await send(req.url, req.method, body);
       for (const name of ["x-ratelimit-remaining", "x-ratelimit-reset", "retry-after"]) {

@@ -35,6 +35,7 @@ pub fn run(call: &Call) -> Value {
                 json!({ "step": "passes" }),
             )
         }
+        "access" => access_result(call),
         "passes" => passes(call),
         "load" => load(call),
         "pulls" => pulls(call),
@@ -99,6 +100,13 @@ fn load(call: &Call) -> Value {
     if let Some(error) = refused {
         return done(call, Vec::new(), "error", &error, Vec::new(), &owner);
     }
+    if call.origin == "page" && call.payload_field("mode") == "access" {
+        let Some(token) = call.token.as_deref() else {
+            return done(call, Vec::new(), "error", NO_TOKEN, Vec::new(), "");
+        };
+        state["step"] = json!("access");
+        return wire::http_round(vec![wire::github_get("access", "/access", token)], state);
+    }
     if !settings.enabled {
         return done(call, Vec::new(), "warning", "Reviewer is off; turn it on to check pull requests", Vec::new(), &owner);
     }
@@ -129,13 +137,38 @@ fn load(call: &Call) -> Value {
     wire::http_round(requests, state)
 }
 
+fn access_result(call: &Call) -> Value {
+    let access = wire::http(call.input, "access").ok().filter(|a| a.ok()).and_then(|a| a.json());
+    let Some(info) = access.as_ref().and_then(Value::as_object).filter(|v| !wire::text(v, "login").is_empty() && v["read"].is_array() && v["post"].is_array()) else {
+        return done(call, Vec::new(), "error", "Could not verify the desktop GitHub login. Check the launcher and gh account.", Vec::new(), "");
+    };
+    let owner = wire::text(info, "login");
+    let (settings, _) = Settings::from_input(&json!({ "data_results": carried(call) }));
+    let mut message = format!("Desktop grants for @{owner}");
+    let mut missing = false;
+    for repo in &settings.repos {
+        let granted = |key: &str| info[key].as_array().is_some_and(|names| names.iter().any(|v| v.as_str() == Some(repo.name.as_str())));
+        let mode = if !granted("read") {
+            missing = true;
+            "no access"
+        } else if granted("post") {
+            "read and post"
+        } else {
+            "read only"
+        };
+        message.push_str(&format!(" · {} ({mode})", repo.name));
+    }
+    done(call, Vec::new(), if missing { "warning" } else { "info" }, &message, Vec::new(), owner)
+}
+
 fn pulls(call: &Call) -> Value {
     let data = json!({ "data_results": carried(call) });
     let (settings, _) = Settings::from_input(&data);
-    let mut owner = rows(call, "status").first().map(|r| wire::text(r, "owner_login").to_owned()).unwrap_or_default();
-    if let Some(login) = wire::http(call.input, "user").ok().filter(|a| a.ok()).and_then(|a| a.json()).and_then(|u| u["login"].as_str().map(str::to_owned)) {
-        owner = login;
-    }
+    let Some(owner) = wire::http(call.input, "user").ok().filter(|a| a.ok()).and_then(|a| a.json())
+        .and_then(|u| u["login"].as_str().filter(|s| !s.is_empty()).map(str::to_owned))
+    else {
+        return done(call, Vec::new(), "error", "Could not verify the GitHub account. Discovery stopped.", Vec::new(), "");
+    };
     let mut all: Vec<Pull> = Vec::new();
     let mut problems = Vec::new();
     let mut fetched = Vec::new();

@@ -132,6 +132,7 @@ impl World {
         assert_eq!(method, "GET");
         let head = self.head.clone();
         match path {
+            "/access" => ok(json!({"login":"octo", "read":["octo/app", "other/private"], "post":["other/private"]})),
             p if p == format!("/repos/octo/app/compare/{BASE}...{MOVED}?per_page=1") => ok(json!({"merge_base_commit": {"sha": self.compare_base}})),
             "/repos/octo/app/pulls/7" => ok(pull(7, &head)),
             "/repos/octo/app/pulls/8" => ok(pull(8, MOVED)),
@@ -735,6 +736,18 @@ fn uncommitted_edits_are_part_of_the_review_and_change_the_tree_hash() {
 }
 
 #[test]
+fn access_check_only_reports_configured_repositories_and_never_schedules_work() {
+    let tree = working_tree("desktop-access");
+    let (mut w, _, _) = local_world(&tree);
+    let cmd = command("sync", "", "", "page", "2026-12-17T09:00:00Z", json!({"mode":"access"}));
+    let out = w.execute(cmd, &env());
+    assert_eq!(out["commands"], json!([]));
+    assert_eq!(w.github_calls.len(), 1);
+    assert_eq!(out["log"]["message"], "Desktop grants for @octo · octo/app (read only)");
+    assert!(!out.to_string().contains("other/private"));
+}
+
+#[test]
 fn with_discovery_off_a_check_reaches_only_local_trees() {
     let tree = working_tree("sync-off");
     let (mut w, root, _) = local_world(&tree);
@@ -775,4 +788,17 @@ fn a_receipt_requires_the_complete_reviewed_change_and_publishes_only_commitment
     assert_eq!(marker, format!("{} {MOVED} {digest} {files} {hash} -->", tree.1));
     assert!(!body.contains(&root));
     assert!(!marker.contains("src/total.rs"));
+}
+
+#[test]
+fn discovery_cannot_reuse_a_previous_login_when_the_current_check_fails() {
+    let input = json!({
+        "action": "sync",
+        "state": { "step": "pulls", "rows": { "status": [{ "_docID": "status", "owner_login": "previous" }] } },
+        "http_results": { "user": { "status": 401, "headers": {}, "body": "{}" } }
+    });
+    let out = run(&input, &env(), None);
+    assert_eq!(out["commands"], json!([]));
+    assert_eq!(out["log"]["level"], "error");
+    assert!(!out.to_string().contains("previous"));
 }

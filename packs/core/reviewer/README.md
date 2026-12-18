@@ -66,6 +66,13 @@ only to allow posting reviews for a repository already granted read access.
 Check the page's automatic posting settings first. Posts use your personal
 account. Add `--members OWNER` only for organization or team membership policies.
 
+Open **Reviewer → Settings → GitHub access** and choose **Check access**.
+Status and Activity show the verified account and the launcher's read and
+posting grants for saved repositories. This checks the local grants without
+posting anything or testing write access on GitHub. Use the discovery and
+automatic posting switches here, then save. Neither switch can expand the
+desktop grants.
+
 The helper uses the named GitHub CLI account. It ignores environment tokens,
 checks the account and never sends GitHub credentials to the plugins. The
 runtime receives temporary session keys. Only run this on a trusted personal

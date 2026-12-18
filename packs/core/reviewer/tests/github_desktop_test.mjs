@@ -13,19 +13,23 @@ async function fixture(t, extra = []) {
   const sent = [];
   const server = bridge(grants([...args, ...extra]), { read: "reader", main: "main" }, async (...call) => {
     sent.push(call);
-    return Response.json({ ok: true });
+    return Response.json({ login: "owner" });
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
-  const call = async (url, body, key = "reader") => {
+  const request = async (url, body, key = "reader") => {
     const result = await fetch("http://127.0.0.1:" + server.address().port + url, {
       method: body ? "POST" : "GET", headers: { authorization: "Bearer " + key }, body: JSON.stringify(body),
     });
+    return result;
+  };
+  const call = async (...args) => {
+    const result = await request(...args);
     await result.text();
     return result.status;
   };
-  return { call, sent };
+  return { call, request, sent };
 }
 
 test("posting needs both the main session and a matching grant", async t => {
@@ -66,4 +70,12 @@ test("a removed or mismatched account cannot submit a review", async () => {
   await assert.rejects(send(path, "POST", review), /mismatch/);
   token = "";
   await assert.rejects(send(path, "POST", review), /Sign in/);
+});
+
+test("only the main session can check grants and it only verifies the login", async t => {
+  const { call, request, sent } = await fixture(t);
+  assert.equal(await call("/access"), 403);
+  const result = await request("/access", undefined, "main");
+  assert.deepEqual(await result.json(), { login: "owner", read: ["org/project"], post: [] });
+  assert.deepEqual(sent, [["/user", "GET"]]);
 });

@@ -1447,6 +1447,24 @@ function typed(form) {
         repos: form.repos.map((r) => Object.fromEntries(SPEC.repo_fields.map((f) => [f.key, fromInput(f, r[f.key])]))),
     };
 }
+const githubField = field => ['discover_pull_requests', 'auto_post'].includes(field.key);
+function GitHubAccess({ ctx, values, setValue }) {
+    async function check() {
+        try {
+            await send(ctx, buildCommand('sync', { payload: { mode: 'access' } }), 'Checking desktop GitHub access');
+        }
+        catch (e) {
+            failure(e);
+        }
+    }
+    return _jsxs(Group, { title: "GitHub access", children: [_jsx(Row, {
+        label: "Desktop account",
+        description: "Check the login and desktop grants for saved repositories. Results appear in Status and Activity. This does not start reviews or post anything.",
+        children: _jsx(Button, { size: "sm", variant: "outline", onClick: check, children: "Check access" }),
+    }), ...globalFields().filter(githubField).map(field => _jsx(FieldRow, {
+        field, value: values[field.key], onChange: value => setValue(field.key, value),
+    }, field.key))] });
+}
 function SettingsForm({ ctx, settings, onSaved }) {
     const [form, setForm] = useState(() => formFrom(settings?.config));
     const [saving, setSaving] = useState(false);
@@ -1477,7 +1495,7 @@ function SettingsForm({ ctx, settings, onSaved }) {
             setSaving(false);
         }
     }
-    return (_jsxs(_Fragment, { children: [form.storedError ? _jsx(ErrorState, { message: `The stored settings are refused: ${form.storedError}` }) : null, _jsxs(Group, { title: `Repositories (${form.repos.length} of ${SPEC.max_repos})`, action: _jsxs("span", { style: { display: 'flex', gap: 8 }, children: [_jsx(Button, { size: "sm", variant: "outline", disabled: form.repos.length >= SPEC.max_repos, onClick: addRepo, children: "Add repository" }), _jsx(Button, { size: "sm", disabled: saving || !checked.ok, onClick: save, children: saving ? 'Saving' : 'Save' })] }), children: [checked.errors[''] || checked.errors.repos ? _jsx(Row, { label: "Not valid", description: checked.errors[''] || checked.errors.repos }) : null, form.repos.length === 0 ? _jsx(EmptyState, { title: "No repository", message: "Only allowlisted repositories are read and reviewed." }) : null, form.repos.map((repo, i) => (_jsx(Group, { title: repo.name || 'New repository', action: _jsx(Button, { size: "sm", variant: "ghost", onClick: () => removeRepo(i), children: "Remove" }), children: SPEC.repo_fields.map((f) => (_jsx(FieldRow, { field: f, value: repo[f.key], error: checked.errors[`repos.${i}.${f.key}`] ?? (f.key === 'name' ? checked.errors[`repos.${i}`] : undefined), onChange: (v) => setRepo(i, f.key, v) }, f.key))) }, i)))] }), SPEC.groups.map((g) => (_jsx(Group, { title: g.title, children: g.fields.map((f) => _jsx(FieldRow, { field: f, value: form.values[f.key], error: checked.errors[f.key], onChange: (v) => setValue(f.key, v) }, f.key)) }, g.title)))] }));
+    return (_jsxs(_Fragment, { children: [_jsx(GitHubAccess, { ctx, values: form.values, setValue }), form.storedError ? _jsx(ErrorState, { message: `The stored settings are refused: ${form.storedError}` }) : null, _jsxs(Group, { title: `Repositories (${form.repos.length} of ${SPEC.max_repos})`, action: _jsxs("span", { style: { display: 'flex', gap: 8 }, children: [_jsx(Button, { size: "sm", variant: "outline", disabled: form.repos.length >= SPEC.max_repos, onClick: addRepo, children: "Add repository" }), _jsx(Button, { size: "sm", disabled: saving || !checked.ok, onClick: save, children: saving ? 'Saving' : 'Save' })] }), children: [checked.errors[''] || checked.errors.repos ? _jsx(Row, { label: "Not valid", description: checked.errors[''] || checked.errors.repos }) : null, form.repos.length === 0 ? _jsx(EmptyState, { title: "No repository", message: "Only allowlisted repositories are read and reviewed." }) : null, form.repos.map((repo, i) => (_jsx(Group, { title: repo.name || 'New repository', action: _jsx(Button, { size: "sm", variant: "ghost", onClick: () => removeRepo(i), children: "Remove" }), children: SPEC.repo_fields.map((f) => (_jsx(FieldRow, { field: f, value: repo[f.key], error: checked.errors[`repos.${i}.${f.key}`] ?? (f.key === 'name' ? checked.errors[`repos.${i}`] : undefined), onChange: (v) => setRepo(i, f.key, v) }, f.key))) }, i)))] }), SPEC.groups.map((g) => (_jsx(Group, { title: g.title, children: g.fields.filter(f => !githubField(f)).map((f) => _jsx(FieldRow, { field: f, value: form.values[f.key], error: checked.errors[f.key], onChange: (v) => setValue(f.key, v) }, f.key)) }, g.title)))] }));
 }
 function ReviewerPage({ ctx }) {
     const opts = { pages: 'all', intervalMs: 15_000 };
