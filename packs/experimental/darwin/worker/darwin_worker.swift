@@ -188,21 +188,29 @@ final class DesktopEngine: @unchecked Sendable {
         var axTrusted = AXIsProcessTrusted()
         var screenGranted = CGPreflightScreenCaptureAccess()
         var promptedPermission: String? = nil
+        var settingsPane: String? = nil
         if requestPerms {
             // macOS suppresses a second TCC modal when two prompts fire back-to-back,
-            // so request Accessibility first and Screen Recording once Accessibility is trusted.
+            // so request Accessibility first and Screen Recording once Accessibility is trusted,
+            // then open the matching Privacy & Security pane directly (same pattern as Freefall).
             if !axTrusted {
                 let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
                 axTrusted = AXIsProcessTrustedWithOptions(opts)
                 promptedPermission = "accessibility"
+                settingsPane = "Privacy_Accessibility"
             } else if !screenGranted {
                 screenGranted = CGRequestScreenCaptureAccess()
                 promptedPermission = "screen_recording"
+                settingsPane = "Privacy_ScreenCapture"
             }
         }
         var frontInfo: Any = NSNull()
         var displays: [[String: Any]] = []
         DispatchQueue.main.sync {
+            if let pane = settingsPane,
+               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+                NSWorkspace.shared.open(url)
+            }
             if let app = NSWorkspace.shared.frontmostApplication {
                 frontInfo = [
                     "name": app.localizedName ?? "",
