@@ -249,7 +249,7 @@ Live check (2026-12-18, debug daemon on port 18793 with
 their own folio window on workspace 2): `doctor` reported `file_manager` ok
 with Files (`folio.desktop`, profile folio, verified) although
 `mimeinfo.cache` lists `disktree.desktop` first. `browse "~/Videos/gents"`
-ran `uwsm-app -- folio /home/edjroz/Videos/gents` into `name:gents silent`;
+ran `uwsm-app -- folio ~/Videos/gents` into `name:gents silent`;
 a new folio process opened its window `gents` there (the operator's folio
 window was untouched); `j/monitors`, `activewindow` and the client list
 were unchanged. Dry runs against that window: `key Delete` / `KP_Delete` →
