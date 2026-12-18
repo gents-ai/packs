@@ -71,5 +71,10 @@ Installed (no root):
 Check it:      $bin doctor
 Optional:      add to ~/.config/hypr/hyprland.lua
                  dofile("$share_dir/hyprland/gents-desktop.lua")
+               (SUPER+CTRL+ALT+G: go to the agent workspace \`gents\`, again: back;
+                SUPER+CTRL+ALT+Escape: stop the agent)
+Settings:      systemctl --user edit gents-desktopd
+                 Environment=GENTS_DESKTOP_AGENT_WORKSPACE=gents   (name, number or special:<name>)
+                 Environment=GENTS_DESKTOP_FOLLOW=0                (do not switch your view)
 Uninstall:     $0 --uninstall
 MSG

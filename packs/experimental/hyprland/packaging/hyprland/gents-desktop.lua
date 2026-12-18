@@ -11,7 +11,13 @@
 --     agent). The daemon also refuses to observe or act on them on its own.
 --   * SUPER + CTRL + ALT + Escape stops everything the agent is doing, even on
 --     the lock screen. The daemon never lets the agent press this chord.
---   * SUPER + CTRL + ALT + G shows or hides the agent workspace special:gents.
+--   * SUPER + CTRL + ALT + G goes to the agent workspace `gents` (a normal
+--     workspace in your bar, where the agent works and you watch it); pressing
+--     it again there goes back to your previous workspace.
+--
+-- If you set GENTS_DESKTOP_AGENT_WORKSPACE for the daemon (a name, a number,
+-- or special:<name> for the old hidden workspace), set the same value here.
+local agent_workspace = "gents"
 
 -- Hyprland regexes are RE2; Lua strings need their backslashes doubled.
 local private_windows = {
@@ -33,8 +39,27 @@ hl.bind(
   { locked = true, description = "Stop the gents desktop agent" }
 )
 
+-- The agent workspace as Hyprland reports it, and how to dispatch to it.
+local special = agent_workspace:match("^special:(.+)$")
+local selector = agent_workspace
+if not special and not agent_workspace:match("^%d+$") then
+  selector = "name:" .. agent_workspace:gsub("^name:", "")
+end
+local reported = agent_workspace:gsub("^name:", "")
+
 hl.bind(
   "SUPER + CTRL + ALT + G",
-  hl.dsp.workspace.toggle_special("gents"),
-  { description = "Show or hide the gents agent workspace" }
+  function()
+    if special then
+      hl.dispatch(hl.dsp.workspace.toggle_special(special))
+      return
+    end
+    local ws = hl.get_active_workspace()
+    if ws and ws.name == reported then
+      hl.dispatch(hl.dsp.focus({ workspace = "previous" }))
+    else
+      hl.dispatch(hl.dsp.focus({ workspace = selector }))
+    end
+  end,
+  { description = "Go to the gents agent workspace (again: back)" }
 )
