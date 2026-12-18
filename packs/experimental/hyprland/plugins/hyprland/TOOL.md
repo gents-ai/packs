@@ -1,9 +1,11 @@
 # hyprland
 
 Observe and control the operator's Hyprland desktop. Work happens in the
-**agent workspace `special:gents`** unless the operator asks otherwise: launch
-apps there and act on them in the background while the operator keeps using
-their own workspace.
+**agent workspace `gents`**, a normal workspace in the operator's bar, unless
+the operator asks otherwise: launch apps there and act on them. By default the
+operator's view **follows** the agent: an `act` batch that works in `gents`
+first switches their view there and leaves it there, so they watch what you do.
+Do not try to switch it back; they move on when they want.
 
 ## Loop
 
@@ -38,7 +40,7 @@ In **assist** and **pilot**:
 | `scroll #N up\|down [n]` | Scroll the element |
 | `launch "app"` | Open a `.desktop` app (id or name) in the agent workspace |
 | `window wN to agent\|<workspace>` | Move a window; in assist only to or from the agent workspace |
-| `show agent` / `hide agent` | Reveal or hide the agent workspace for the operator |
+| `show agent` / `hide agent` | Switch the operator's view to the agent workspace / back to the workspace they were on |
 | `close wN` | Close a window (asks the operator first) |
 | `wait <ms>`, `wait for #N`, `wait for title "..."` | Wait, bounded |
 
@@ -52,15 +54,23 @@ In **assist** and **pilot**:
 
 ## Modes (`mode` on `op: "act"`)
 
-- **`assist`** (default): background only. The operator's pointer, keyboard,
-  focus and visible workspace are never touched. Chromium and Electron apps do
-  not accept `set`/`insert` in the background; those lines fail with
-  `needs_pilot`.
-- **`pilot`**: the daemon briefly shows and focuses the target, uses a real
-  virtual keyboard and pointer, then gives the operator their window back. An
+- **`assist`** (default): no keyboard or pointer input; the operator's pointer
+  and keyboard are never touched. With follow on, a batch that works in the
+  agent workspace (`launch`, `#N` of a window there, `window wN to agent`)
+  switches the operator's view to it once, before the first line. Chromium and
+  Electron apps do not accept `set`/`insert` in the background; those lines
+  fail with `needs_pilot`.
+- **`pilot`**: the daemon focuses the target and uses a real virtual keyboard
+  and pointer. Afterwards the view stays on the agent workspace; keyboard focus
+  goes back to the operator's window only if that window is in view. An
   indicator is shown. The operator moving the mouse, the stop key, or
   `op: "stop"` aborts at once. Use pilot only when assist cannot do the job.
-- **`dry_run`**: check the lines against the policy; nothing runs.
+- **`dry_run`**: check the lines against the policy; nothing runs and the view
+  is never switched.
+
+The operator can turn follow off (`GENTS_DESKTOP_FOLLOW=0` for the daemon):
+then nothing switches their view, and pilot gives their window and workspace
+back afterwards, as before. `observe` and `windows` never switch the view.
 
 ## Safety (enforced by the daemon, not negotiable)
 
@@ -94,7 +104,12 @@ In **assist** and **pilot**:
     Stop and report; do not retry on your own.
   - `needs_confirmation`, `denied_by_operator`: tell the operator; never loop.
   - `unreachable_text`: the keyboard layout cannot type those characters.
+- When the batch works in the agent workspace and follow is on, `act` also
+  returns `view: {switched, workspace}`; `switched: true` means the operator's
+  view was moved there before line 1 (line 1's `detail` says so too).
 - Pilot batches also return `pilot: {borrowed_focus, restored, ended_by}`;
-  `restored: true` means the operator got their window back.
+  `restored: true` means the desktop is in its end state: input released,
+  borders reset, and (follow on) the view left on the agent workspace or
+  (follow off) the operator's window back.
 - When the daemon is not installed or not running, every op except `help`
   returns `status: "unavailable"` with setup steps.

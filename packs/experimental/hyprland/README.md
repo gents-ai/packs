@@ -3,9 +3,11 @@
 Lets a gents agent see and use your Hyprland desktop.
 
 - **What it does:** lists windows, captures single windows (even on hidden
-  workspaces), reads their accessibility tree, and acts on them. By default it
-  works in a workspace lent to the agent, `special:gents`, so you can keep
-  working while it does.
+  workspaces), reads their accessibility tree, and acts on them. It works in
+  its own workspace, `gents`, a normal workspace that shows up in your bar.
+- **You watch by default (follow view):** when the agent works in `gents`, your
+  view switches there once and stays there; it never switches you back. Go
+  back with your usual workspace keys, `hide agent`, or SUPER+CTRL+ALT+G.
 - **Modes:**
   - **`assist`** (default) acts through accessibility, in the background.
   - **`pilot`** uses a real virtual keyboard and pointer, visibly, and stops as
@@ -41,8 +43,8 @@ agent ─▶ gents/hyprland (WASM plugin, sandboxed) ──HTTP 127.0.0.1 + toke
    Optional, and recommended: load the Hyprland snippet from your Lua config
    with `dofile(".../gents-desktop/hyprland/gents-desktop.lua")`; the installer
    prints the exact path. It hides password managers from every capture, binds
-   SUPER+CTRL+ALT+Escape to stop the agent and SUPER+CTRL+ALT+G to peek at its
-   workspace. Nothing here needs root: the daemon only uses your Hyprland
+   SUPER+CTRL+ALT+Escape to stop the agent and SUPER+CTRL+ALT+G to go to its
+   workspace `gents` (press it again there to go back). Nothing here needs root: the daemon only uses your Hyprland
    socket, Wayland virtual input (not `/dev/uinput`) and your session D-Bus.
 2. Install this pack and wire its `Tools` (`hyprland-desktop`) into an agent.
    OCR is optional: install the `ocr` pack and add `gents/ocr` to the same
@@ -52,6 +54,17 @@ agent ─▶ gents/hyprland (WASM plugin, sandboxed) ──HTTP 127.0.0.1 + toke
    turned on need a restart. Chromium and Electron need
    `--force-renderer-accessibility`; Qt apps need
    `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`.
+
+## Settings
+
+Set these for the daemon with `systemctl --user edit gents-desktopd`
+(`[Service]` → `Environment=…`), then restart it:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GENTS_DESKTOP_AGENT_WORKSPACE` | `gents` | The agent workspace: a name (`gents`), a number (`9`), or `special:<name>` for a hidden special workspace (the old `special:gents` behaviour). Set the same value in the snippet. |
+| `GENTS_DESKTOP_FOLLOW` | `1` | `0`: never switch your view; the agent works there silently and pilot gives your window back afterwards. |
+| `GENTS_DESKTOP_PORT` | `18776` | Loopback port (the pack must use the same). |
 
 ## Development
 

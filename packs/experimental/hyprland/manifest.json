@@ -67,12 +67,12 @@
           "workspace": {
             "type": "string",
             "minLength": 1,
-            "description": "op=windows: only this workspace (e.g. `special:gents`)."
+            "description": "op=windows: only this workspace (e.g. `gents`, the agent workspace)."
           },
           "window": {
             "type": "string",
             "default": "agent",
-            "description": "op=observe target: `agent` (focused window in the agent workspace special:gents), `focused` (the operator's focused window) or a `wN` from op=windows."
+            "description": "op=observe target: `agent` (focused window in the agent workspace, `gents` by default), `focused` (the operator's focused window) or a `wN` from op=windows."
           },
           "image": {
             "type": "boolean",
@@ -119,7 +119,7 @@
               "pilot"
             ],
             "default": "assist",
-            "description": "op=act: `assist` (background only; the operator keeps pointer, keyboard and focus), `dry_run` (check only), `pilot` (real keyboard and pointer; visible; aborted by operator input)."
+            "description": "op=act: `assist` (no keyboard/pointer input; by default the operator's view follows the agent to its workspace), `dry_run` (check only; never switches the view), `pilot` (real keyboard and pointer; visible; aborted by operator input)."
           },
           "snapshot": {
             "type": "string",

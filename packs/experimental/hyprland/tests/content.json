@@ -15,7 +15,7 @@
     },
     {
       "name": "documentation explains the agent workspace, modes, pilot-only input and the desktop prompt",
-      "expr": "tool as $t | readme as $r | ($t | contains(\"special:gents\")) and ($t | contains(\"needs_pilot\")) and ($t | contains(\"Allow/Deny\")) and ($r | contains(\"gents-desktopd\")) and ($r | contains(\"--force-renderer-accessibility\"))"
+      "expr": "tool as $t | readme as $r | ($t | contains(\"agent workspace `gents`\")) and ($t | contains(\"GENTS_DESKTOP_FOLLOW\")) and ($t | contains(\"needs_pilot\")) and ($t | contains(\"Allow/Deny\")) and ($r | contains(\"gents-desktopd\")) and ($r | contains(\"--force-renderer-accessibility\"))"
     }
   ]
 }

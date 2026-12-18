@@ -6,10 +6,10 @@ cargo workspace so it can later move into its own repo or a generic `linux` pack
 
 | Crate | Purpose |
 |---|---|
-| `crates/desktop-core` | Pure core shared by the daemon and the WASM plugin: versioned protocol types (`/v1/*`, `PROTOCOL_VERSION = 1`), the `act.lines` grammar and per-mode table, the deterministic safety policy, snapshots with TTL and the stop latch, target re-verification and snapshot-image → desktop coordinate mapping. No OS dependencies; builds for native targets and `wasm32-wasip1`. |
+| `crates/desktop-core` | Pure core shared by the daemon and the WASM plugin: versioned protocol types (`/v1/*`, `PROTOCOL_VERSION = 1`), the `act.lines` grammar and per-mode table, the deterministic safety policy, snapshots with TTL and the stop latch, target re-verification, snapshot-image → desktop coordinate mapping, and `AgentWorkspace` (the configurable agent workspace: dispatch form `name:gents` / `9` / `special:gents`, `j/` name, `is_special()`). No OS dependencies; builds for native targets and `wasm32-wasip1`. |
 | `crates/desktop-backend` | The seams the daemon talks to: `Compositor` (windows, binds, version, doctor; from M5 also `launch`, `move_window` (never follows), `close_window`, `toggle_special` and a `WindowEvent` broadcast; from M6 `cursor_pos`, atomic `focus(&[FocusStep])`, `show_driving`/`end_driving` and `mark_window`), `SessionProbe` (lock state, session checks), `WindowCapture`, `Accessibility` (walk; from M5 `identity` (with `focused` since M6), `check_action`, `perform` of an `ElementAction`, all resolved only through the daemon's stored snapshot), `ConfirmPrompt` (the operator prompt; only a click can allow) and, from M6, `PilotInput`/`InputSession` (virtual keyboard and pointer of one pilot lease). Later backends (sway, niri) plug in here. |
-| `crates/backend-hyprland` | Own Hyprland IPC client: instance discovery without session env vars, `j/` queries with typed models, Lua dispatch through an injection-safe literal encoder (classic fallback for non-Lua configs), the `.socket2.sock` event stream with reconnect, and the `wN` window model. `exec` turns an argv into a `sh -c` line with every argument single-quoted (Hyprland runs `exec_cmd` through `/bin/sh`), behind `uwsm-app --` when that is on `PATH`; `Hyprland` implements the M5 compositor actions (`exec_cmd` with `{ workspace = "special:gents silent" }`, `window.move` with `follow = false`, `window.close`, `workspace.toggle_special`) and republishes socket2 events as `WindowEvent`s. For pilot (M6) it reads `j/cursorpos`, focuses through one Lua `dispatch function() … end` (`toggle_special` + `focus`, or `focus({ workspace = … })`), shows and dismisses the red `hl.notification.create` indicator (dismissal matches the exact text through `hl.notification.get()`), and sets/unsets `border_color` with `hl.dsp.window.set_prop`. Tested against recorded fixtures in `tests/fixtures/` and a fake socket. |
-| `crates/gents-desktopd` | The daemon binary: loopback HTTP API with Bearer auth (`/v1/hello`, `doctor`, `windows`, `observe`, `act`, `status`, `stop`), and the CLI `run \| attach \| status \| stop \| doctor \| windows`. `act` runs assist and dry-run batches (see below); `apps` reads `.desktop` entries from the XDG data dirs. `crates/gents-desktopd/contrib/gents-desktopd.service` is the systemd user unit. |
+| `crates/backend-hyprland` | Own Hyprland IPC client: instance discovery without session env vars, `j/` queries with typed models, Lua dispatch through an injection-safe literal encoder (classic fallback for non-Lua configs), the `.socket2.sock` event stream with reconnect, and the `wN` window model. `exec` turns an argv into a `sh -c` line with every argument single-quoted (Hyprland runs `exec_cmd` through `/bin/sh`), behind `uwsm-app --` when that is on `PATH`; `Hyprland` implements the M5 compositor actions (`exec_cmd` with `{ workspace = "name:gents silent" }`, `window.move` with `follow = false`, `window.close`, `workspace.toggle_special`) and republishes socket2 events as `WindowEvent`s. For pilot (M6) it reads `j/cursorpos`, focuses through one Lua `dispatch function() … end` (`toggle_special` + `focus`, or `focus({ workspace = … })`, which is also the follow-view switch `focus({ workspace = "name:gents" })`), shows and dismisses the red `hl.notification.create` indicator (dismissal matches the exact text through `hl.notification.get()`), and sets/unsets `border_color` with `hl.dsp.window.set_prop`. Tested against recorded fixtures in `tests/fixtures/` and a fake socket. |
+| `crates/gents-desktopd` | The daemon binary: loopback HTTP API with Bearer auth (`/v1/hello`, `doctor`, `windows`, `observe`, `act`, `status`, `stop`), and the CLI `run \| attach \| status \| stop \| doctor \| windows`. `act` runs assist and dry-run batches (see below); `view` holds the agent workspace and follow view; `apps` reads `.desktop` entries from the XDG data dirs. `crates/gents-desktopd/contrib/gents-desktopd.service` is the systemd user unit. |
 | `crates/prompt-notify` | The Hyprland-layer confirmation prompt: an `org.freedesktop.Notifications` notification with Allow/Deny actions (zbus). It talks only to the unique bus name owning the notification service, so another client cannot forge an `ActionInvoked`; no `actions` capability means "no prompt available" (a layer-shell fallback is a TODO). Tested against a fake server on a private `dbus-daemon`. |
 | `crates/backend-wayland` | Session discovery without `WAYLAND_DISPLAY` (`$XDG_RUNTIME_DIR` or `/run/user/<uid>` `wayland-N`), and `Capturer`: a long-lived connection on a dedicated event thread that keeps the `ext_foreign_toplevel_list_v1` and `wl_output` lists current and captures a toplevel (identifier = Hyprland `stableId`) or an output with `ext-image-copy-capture-v1` into a memfd `wl_shm` buffer, then downscales (SIMD, `fast_image_resize`) and JPEG-encodes. Blocking API: call it from `spawn_blocking`. No `unsafe`: pixels are read back with `pread`, not `mmap`. `input` (M6): `SeatInput`, one connection and thread per pilot lease that reads the seat keymap from `wl_keyboard` (with `pread`), creates a `zwlr_virtual_pointer_v1` and a `zwp_virtual_keyboard_v1` carrying that **same** keymap on first use, tracks everything held down so it is always released, and watches an input-idle notification for operator activity; `KeymapIndex` maps text and chords with `kbvm` (pure-Rust XKB). |
 | `crates/backend-atspi` | `A11y` (tokio, a11y bus without `p2p`): `org.a11y.Status` get/set, apps with pids, window → frame matching (pid, title, size), a bounded parallel walk to desktop-core `Element`s in desktop coordinates (Hyprland `at` + `CoordType::Window` extents) with an `#N` → object map, and background actions (`press`, `toggle`, `focus`, `set_text`, `insert_text`, `set_value`, `select`, `scroll_to`) that return `Unsupported { iface }` (→ `failed: needs_pilot`) when the interface is missing. `identity()` feeds `verify_target`; `Node::missing_interface` answers dry runs from the walk without a D-Bus call. |
@@ -72,9 +72,43 @@ Release timings (aarch64 Asahi, scale 1.6, 2026-12-17), warm:
 Known quirks:
 - Chromium on Wayland reports web-content extents in **device** pixels. The walker detects this and rescales them (`model::device_pixel_scale`).
 - GTK4 header-bar buttons report extents about 6 px above and left of where they are drawn.
-- The toplevel capture of a hidden `special:gents` window does **not** include its open popovers (they are separate `xdg_popup` surfaces). The a11y tree still lists them.
+- The toplevel capture of a window on a hidden workspace (e.g. `gents` while the operator is elsewhere) does **not** include its open popovers (they are separate `xdg_popup` surfaces). The a11y tree still lists them.
 - Chromium's tab names carry live text ("clicked - Memory usage - 25.2 MB"), so a `press` on a tab from an older snapshot can fail `target_changed`; re-observe.
 - Pinta's window class is its desktop id (`com.github.PintaProject.Pinta`), not its `StartupWMClass`, and its process is `dotnet`; launch tracking matches the id.
+
+## Agent workspace and follow view
+
+The agent workspace is the normal named workspace `gents` (dispatch
+`name:gents`, `gents` in `j/clients`), so it shows up in the bar.
+`GENTS_DESKTOP_AGENT_WORKSPACE` (read by `run`) picks a name, a number (`9`) or
+`special:<name>` for the old hidden workspace. `launch` opens apps there
+(`exec_cmd` rule `<workspace> silent`), stray windows of a launch are moved
+there with `follow = false`, `observe window=agent` and `window wN to agent`
+mean it, the policy's "assist moves only to or from the agent workspace" uses
+it, and `doctor` reports it (`agent_workspace`, `agent_view`).
+
+**Follow view** is on by default (`GENTS_DESKTOP_FOLLOW=0` turns it off):
+
+- An `act` batch that works on the agent workspace (`launch`, `window wN to
+  agent`, or any line allowed in the mode whose target window, `wN` or the
+  snapshot's window for `#N`, `@x,y`, `wait for …`, `type`/`key`, is on it)
+  switches the operator's view there **once, before the first line**, unless it
+  is already in view: `focus({ workspace = "name:gents" })`, or for a special
+  agent workspace `toggle_special` when hidden. Moving a window *out* of the
+  agent workspace, `wait <ms>`, `show/hide agent` and lines not allowed in the
+  mode do not count.
+- The view is **never switched back**, and nothing else moves focus inside
+  the workspace (`launch` switches first, then launches silently onto the now
+  visible workspace, which is robust for apps whose window opens elsewhere).
+- Never in a dry run (line 1 says "would first switch …"), never for
+  `observe` or `windows`, not after `stop`.
+- Reported as `view: {switched, workspace}` (omitted when follow is off or the
+  batch does not touch the agent workspace) and at the start of line 1's
+  `detail`. A failed switch is reported there too and the batch still runs.
+- `show agent` switches to the agent workspace and records the workspace the
+  operator was on; `hide agent` goes back to it (else Hyprland's `previous`).
+  A special agent workspace is toggled. These two work the same with follow off.
+- With follow off nothing switches the view (the previous silent behaviour).
 
 ## `/v1/act` (M5: assist and dry run)
 
@@ -106,12 +140,12 @@ Known quirks:
      `SetTextContents`, `insert` → `InsertText`, `scroll` → `ScrollTo`); a
      missing interface is `failed: needs_pilot`. `launch` resolves a `.desktop`
      entry by id, `Name` or last id segment, builds the argv with field codes
-     dropped, runs it into `special:gents silent`, then follows `openwindow`
+     dropped, runs it into `name:gents silent` (the agent workspace), then follows `openwindow`
      events for up to 8 s (1.5 s after the app's window landed) and moves the
      app's windows that open elsewhere (class match against `StartupWMClass`,
      id, id segment or program, or a process running the program) into
-     `special:gents` without following. `window wN to …` moves without
-     following; `show/hide agent` toggle only when needed; `close wN` always
+     the agent workspace without following. `window wN to …` moves without
+     following; `show/hide agent` switch only when needed; `close wN` always
      confirms; `wait` lines are bounded and stop-aware.
 4. In assist the first line that does not complete ends the batch (`skipped:
    not_reached`). A dry run evaluates every line without side effects or
@@ -145,19 +179,27 @@ assist path is unchanged; everything below only happens in pilot.
   SUPER+CTRL+ALT+Escape to stop"* (timeout: deadline + prompt timeout + 10 s).
   Without the notification no input is sent (`failed: indicator_failed`).
 - **Borrow focus.** Before the first input into a window that is not focused,
-  the operator's focused window, active workspace and `special:gents` visibility
-  are recorded, then one atomic Lua function shows the target's special
-  workspace (if hidden) and focuses the target; the target gets a red
+  the operator's focused window, active workspace and agent-workspace
+  visibility are recorded (with follow on: before the follow switch), then one
+  atomic Lua function shows the target's special workspace (if hidden) and
+  focuses the target. With follow on the agent workspace is already in view,
+  so only focus moves; the target gets a red
   `border_color` (best effort). Input is only sent once the target is the
   focused window (`skipped: focus_lost` if it does not get focus within 0.8 s).
   If focus later leaves the driven window (the operator clicked elsewhere, a
   dialog opened), the batch stops with `focus_lost` instead of taking it back.
 - **Restore guard.** After the lines, on every exit path (done, a failed line,
   stop, takeover, deadline, a panic inside a line, which then answers 500): all
-  keys and buttons are released and the devices destroyed; `special:gents` is
-  hidden again if it was hidden before; focus goes back to the operator's
-  window (or workspace) unless the operator already moved it to a window of
-  their choice; borders are reset; the notification is replaced by a short
+  keys and buttons are released and the devices destroyed; borders are reset.
+  **Follow off:** a special agent workspace is hidden again if it was hidden
+  before, and focus goes back to the operator's window (or workspace, which
+  also leaves a named agent workspace). **Follow on:** the view stays on the
+  agent workspace; focus goes back to the operator's window only when that
+  window is in view (another monitor; not one covered by a shown special
+  workspace), else it stays on the agent window (if the batch drove a window
+  outside the agent workspace and the agent workspace is not in view, the
+  follow-off restore applies). Either way focus is not taken back when the
+  operator already moved it to a window of their choice; the notification is replaced by a short
   "gents agent stopped driving". The HTTP handler runs `act` in its own task,
   so a client disconnect cannot skip the guard. `ActResponse.pilot` reports
   `{borrowed_focus, restored, ended_by, detail}`.
@@ -167,8 +209,10 @@ assist path is unchanged; everything below only happens in pilot.
   foreign input from the idle notifier (`operator_took_over`); and
   `cursorpos` more than 2 px from where the last virtual motion left it (or
   from the lease start) (`operator_took_over`). The remaining lines are
-  skipped with the same code. Our own focus changes and confirmation prompts
-  (the operator moves the mouse to answer) re-arm the baseline.
+  skipped with the same code. Our own focus changes, every view switch
+  (follow, `show/hide agent`; `cursor:warp_on_change_workspace` may move the
+  cursor) and confirmation prompts (the operator moves the mouse to answer)
+  re-arm the baseline.
 - **Commands.** `type "…"` maps the text with the seat keymap (characters the
   layout cannot type: `failed: unreachable_text`, listed, before focus is
   borrowed) and types into the target window: the window this batch drives,
@@ -179,7 +223,7 @@ assist path is unchanged; everything below only happens in pilot.
   points outside the window's visible part (`failed: outside_window`).
   `set #N`/`insert #N` on an element without `EditableText` focus the window,
   `grab_focus` the element, require AT-SPI `focused` (`failed: focus_failed`),
-  then send `ctrl+a` (set) and type. `launch` still opens in `special:gents`.
+  then send `ctrl+a` (set) and type. `launch` still opens in the agent workspace.
   Typed text is never logged; details carry counts only.
 - **Keymap.** The virtual keyboard gets the seat's own keymap bytes, so the
   operator's layout is kept. Characters are found by search over the keymap's

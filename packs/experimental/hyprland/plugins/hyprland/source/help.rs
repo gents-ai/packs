@@ -4,8 +4,9 @@ use serde_json::{Value, json};
 
 const OVERVIEW: &str = "\
 Control the operator's Hyprland desktop through the gents-desktopd daemon.
-Work happens in the agent workspace `special:gents` by default: launch apps
-there and act on them in the background while the operator keeps working.
+Work happens in the agent workspace `gents`, a normal workspace in the
+operator's bar: launch apps there and act on them. By default the operator's
+view follows the agent to `gents` and stays there, so they watch it work.
 
 Typical loop:
 1. op=windows: list monitors, workspaces and windows (w1, w2, ...).
@@ -28,7 +29,8 @@ assist and pilot:
   scroll #N up|down [n]
   launch \"app\"         .desktop id or name; opens in the agent workspace
   window wN to agent|<workspace>   (assist: only to/from the agent workspace)
-  show agent | hide agent          reveal/hide the agent workspace for the operator
+  show agent | hide agent          switch the operator's view to the agent
+                       workspace / back to where they were
   close wN             asks the operator first
   wait <ms> | wait for #N | wait for title \"...\"
 
@@ -37,15 +39,22 @@ pilot only (real keyboard and pointer on a visible window):
   click @x,y [left|right|middle] [double] | drag @x,y @x,y | move @x,y | wheel @x,y dy";
 
 const MODES: &str = "\
-mode=assist (default): background only. Accessibility actions on elements,
-  launching, moving windows. The operator's pointer, keyboard, focus and visible
-  workspace are never touched. Some apps (Chromium, Electron) do not accept
-  `set`/`insert` in the background; those lines fail with needs_pilot.
-mode=pilot: real virtual keyboard and pointer. The daemon briefly shows and
-  focuses the target, acts, then gives the operator their window back. An
-  indicator is shown; the operator moving the mouse, pressing the stop key or
-  any op=stop aborts immediately. Use it only when assist cannot do the job.
-mode=dry_run: parse and check the lines against the policy; nothing runs.";
+mode=assist (default): no keyboard or pointer input. Accessibility actions on
+  elements, launching, moving windows. A batch that works in the agent
+  workspace first switches the operator's view there (once, reported as
+  `view: {switched, workspace}`) and does not switch back: they watch. The
+  operator's pointer and keyboard are never touched. Some apps (Chromium,
+  Electron) do not accept `set`/`insert` in the background; those lines fail
+  with needs_pilot.
+mode=pilot: real virtual keyboard and pointer. The daemon focuses the target
+  and acts; the view stays on the agent workspace afterwards (focus returns
+  to the operator's window only if it is in view). An indicator is shown; the
+  operator moving the mouse, pressing the stop key or any op=stop aborts
+  immediately. Use it only when assist cannot do the job.
+mode=dry_run: parse and check the lines against the policy; nothing runs and
+  the view is never switched.
+If the operator turned follow off (GENTS_DESKTOP_FOLLOW=0), the agent works
+  without switching their view, and pilot gives their window back.";
 
 const SAFETY: &str = "\
 The daemon checks every line before it runs:
@@ -66,7 +75,8 @@ const SETUP: &str = "\
    packaging/install-user.sh (~/.local/bin + a systemd user unit), or the
    gents-desktop AUR package; then: systemctl --user enable --now gents-desktopd
 2. Optional: include the Hyprland snippet it ships (password managers hidden
-   from capture, a stop key, a key to peek at special:gents).
+   from capture, a stop key, SUPER+CTRL+ALT+G to go to the agent workspace
+   gents and back).
 3. Accessibility: op=doctor reports whether it is on. Apps started before it was
    turned on must be restarted to be observable. Chromium/Electron also need
    --force-renderer-accessibility; Qt apps QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1.

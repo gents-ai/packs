@@ -27,6 +27,24 @@ fn help_is_offline_and_default() {
 }
 
 #[test]
+fn help_describes_the_visible_agent_workspace_and_follow() {
+    let text = |t: &str| {
+        run(&json!({"op": "help", "topic": t}))["help"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let overview = text("overview");
+    assert!(overview.contains("agent workspace `gents`"), "{overview}");
+    assert!(!overview.contains("special:gents"), "{overview}");
+    let modes = text("modes");
+    assert!(
+        modes.contains("view: {switched, workspace}") && modes.contains("GENTS_DESKTOP_FOLLOW=0")
+    );
+    assert!(text("setup").contains("SUPER+CTRL+ALT+G"));
+}
+
+#[test]
 fn unknown_fields_and_ops_refused() {
     assert_eq!(
         run(&json!({"op": "windows", "x": 1}))["code"],
@@ -113,7 +131,7 @@ fn observe_reply() -> Value {
     json!({
         "snapshot": {"id": "s1", "window": "w2", "generation": 1, "created_ms": 1000, "ttl_ms": 60000},
         "window": {"id": "w2", "address": "0xabc", "pid": 7, "class": "org.gnome.Papers", "title": "Document Viewer",
-                   "workspace": "special:gents", "monitor": "eDP-1", "geometry": {"x": 0, "y": 0, "w": 875, "h": 600}, "focused": false, "a11y": true},
+                   "workspace": "gents", "monitor": "eDP-1", "geometry": {"x": 0, "y": 0, "w": 875, "h": 600}, "focused": false, "a11y": true},
         "image": {"mime": "image/jpeg", "width": 1280, "height": 877, "data_base64": "AAAA"},
         "elements": [{"id": "#1", "role": "toggle button", "name": "Main Menu", "states": ["focusable"],
                       "bounds": {"x": 828, "y": 0, "w": 34, "h": 34}, "actions": ["click"]}],
