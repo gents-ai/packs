@@ -683,9 +683,51 @@ fn collect_ocr_targets(raw: &Value, refs: &[Value]) -> Result<BTreeMap<usize, Va
     }
 }
 
+/// Keeps only worker-resolved live label targets (exactly one match).
+/// Returns every unresolved entry (ambiguous, not found, or missing) so the
+/// caller fails closed instead of guessing a neighbour element.
+fn collect_label_targets(raw: &Value, refs: &[Value]) -> Result<BTreeMap<usize, Value>, Vec<Value>> {
+    let mut resolved = BTreeMap::new();
+    let mut unresolved = Vec::new();
+    let entries = raw.as_array().cloned().unwrap_or_default();
+    for r in refs {
+        let Some(idx) = r["line_index"].as_u64().and_then(|v| usize::try_from(v).ok()) else {
+            continue;
+        };
+        let entry = entries
+            .iter()
+            .find(|e| e["line_index"].as_u64() == Some(idx as u64));
+        match entry {
+            Some(e)
+                if e["status"].as_str() == Some("resolved")
+                    && e["element_id"].as_u64().is_some()
+                    && e["element"].is_object() =>
+            {
+                resolved.insert(idx, e.clone());
+            }
+            Some(e) => unresolved.push(e.clone()),
+            None => unresolved.push(json!({
+                "line_index": idx,
+                "status": "not_found",
+                "error": "worker did not resolve this label target"
+            })),
+        }
+    }
+    if unresolved.is_empty() {
+        Ok(resolved)
+    } else {
+        Err(unresolved)
+    }
+}
+
 /// Worker command payload; OCR clicks carry the resolved, gate-approved
-/// coordinates and the epoch/text the worker re-verifies before clicking.
-fn worker_command_json(idx: usize, cmd: &ParsedCommand, ocr: &BTreeMap<usize, Value>) -> Value {
+/// coordinates and label commands carry the resolved live `#N` element id.
+fn worker_command_json(
+    idx: usize,
+    cmd: &ParsedCommand,
+    ocr: &BTreeMap<usize, Value>,
+    labels: &BTreeMap<usize, Value>,
+) -> Value {
     let mut v = cmd.to_worker_json();
     if cmd.verb == "ocr_click" {
         if let Some(t) = ocr.get(&idx) {
@@ -697,6 +739,25 @@ fn worker_command_json(idx: usize, cmd: &ParsedCommand, ocr: &BTreeMap<usize, Va
             v["args"]["matched_text"] = t["matched_text"].clone();
             v["target"] = json!({"id": t["id"], "text": t["text"], "matched_text": t["matched_text"], "confidence": t["confidence"]});
         }
+    } else if let Some(t) = labels.get(&idx) {
+        v["element_id"] = t["element_id"].clone();
+        v["args"]["element_id"] = t["element_id"].clone();
+        v["args"]["from_label_frame"] = json!(true);
+        if let Some(seq) = t.get("frame_seq") {
+            v["args"]["label_frame_seq"] = seq.clone();
+        }
+        let el = &t["element"];
+        let expected_name = format!(
+            "{} {}",
+            el["title"].as_str().unwrap_or(""),
+            el["label"].as_str().unwrap_or("")
+        )
+        .trim()
+        .to_owned();
+        if !expected_name.is_empty() {
+            v["args"]["expected_label"] = json!(expected_name);
+        }
+        v["target"] = el.clone();
     }
     v
 }
@@ -868,11 +929,26 @@ fn run_act_or_instant(
         })
         .collect();
 
+    // Live label targets (`press "label"`, `focus "label"`, `select "label"`)
+    // are resolved fresh against the target app's AX tree during `/inspect_elements`.
+    let label_refs: Vec<Value> = parsed
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, c)| {
+            let query = c.args.get("label_query")?.as_str()?;
+            let mut r = json!({"line_index": idx, "query": query, "verb": c.verb});
+            if let Some(role) = c.args.get("role") {
+                r["role"] = role.clone();
+            }
+            Some(r)
+        })
+        .collect();
+
     // Extract authoritative worker metadata (and optional in-memory safety
     // frame) if we already ran `/inspect_elements`.
     let (
         phase,
-        authoritative_elements,
+        mut authoritative_elements,
         observed_frame_seq,
         observed_pid,
         observed_window_id,
@@ -991,6 +1067,53 @@ fn run_act_or_instant(
             .unwrap_or_default(),
         _ => BTreeMap::new(),
     };
+    let label_resolved: BTreeMap<usize, Value> = match saved_phase {
+        Some("inspecting") if !label_refs.is_empty() => {
+            let inspected = input
+                .get("http_results")
+                .map(decode_worker_result)
+                .transpose()?
+                .unwrap_or(Value::Null);
+            match collect_label_targets(&inspected["label_targets"], &label_refs) {
+                Ok(map) => map,
+                Err(unresolved) => {
+                    let ambiguous = unresolved
+                        .iter()
+                        .any(|t| t["status"].as_str() == Some("ambiguous"));
+                    return Ok(json!({
+                        "ok": false,
+                        "op": op,
+                        "mode": mode.as_str(),
+                        "status": if ambiguous { "ambiguous_target" } else { "unresolved_target" },
+                        "targets": unresolved,
+                        "error": "one or more label targets did not resolve uniquely; nothing was executed. Disambiguate with role=<AXRole> or inspect the returned candidates and pass #N."
+                    }));
+                }
+            }
+        }
+        Some("deciding") => input
+            .get("state")
+            .and_then(|st| st.get("label_targets"))
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|t| {
+                        let idx = usize::try_from(t["line_index"].as_u64()?).ok()?;
+                        Some((idx, t.clone()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => BTreeMap::new(),
+    };
+    let mut label_metas: BTreeMap<usize, ElementMeta> = BTreeMap::new();
+    for (&idx, t) in &label_resolved {
+        let meta = ElementMeta::from_json(&t["element"]);
+        if let Some(id) = t["element_id"].as_u64().and_then(|v| u32::try_from(v).ok()) {
+            authoritative_elements.entry(id).or_insert_with(|| meta.clone());
+        }
+        label_metas.insert(idx, meta);
+    }
     let ocr_metas: BTreeMap<usize, ElementMeta> = ocr_resolved
         .iter()
         .map(|(idx, t)| (*idx, ElementMeta::from_ocr_target(t)))
@@ -998,6 +1121,7 @@ fn run_act_or_instant(
     let target_of = |idx: usize, cmd: &ParsedCommand| -> Option<&ElementMeta> {
         cmd.element_id
             .and_then(|id| authoritative_elements.get(&id))
+            .or_else(|| label_metas.get(&idx))
             .or_else(|| ocr_metas.get(&idx))
     };
 
@@ -1056,6 +1180,7 @@ fn run_act_or_instant(
     // OCR targets must be resolved (and fail closed when ambiguous) before
     // any verdict, so an OCR click always inspects first.
     let needs_inspect = !referenced_ids.is_empty()
+        || (!label_refs.is_empty() && phase == ActPhase::Start)
         || (!ocr_refs.is_empty() && phase == ActPhase::Start)
         || (want_visual_risk && any_needs_decision);
 
@@ -1179,7 +1304,8 @@ fn run_act_or_instant(
                     "include_image": capture_for_risk,
                     "max_width": 1024,
                     "marker_points": marker_points,
-                    "ocr_refs": ocr_refs
+                    "ocr_refs": ocr_refs,
+                    "label_refs": label_refs
                 }),
                 json!({"phase": "inspecting"}),
             ))
@@ -1222,6 +1348,7 @@ fn run_act_or_instant(
                         "window_id": effective_window_id,
                         "target_app": observed_app,
                         "ocr_targets": ocr_resolved.values().cloned().collect::<Vec<_>>(),
+                        "label_targets": label_resolved.values().cloned().collect::<Vec<_>>(),
                         "visual_frame_attached": inspected_image_b64.is_some()
                     }
                 }
@@ -1231,7 +1358,7 @@ fn run_act_or_instant(
             let planned: Vec<Value> = parsed
                 .iter()
                 .enumerate()
-                .map(|(idx, c)| worker_command_json(idx, c, &ocr_resolved))
+                .map(|(idx, c)| worker_command_json(idx, c, &ocr_resolved, &label_resolved))
                 .collect();
             Ok(json!({
                 "ok": true,
@@ -1270,7 +1397,7 @@ fn run_act_or_instant(
             let commands_json: Vec<Value> = parsed
                 .iter()
                 .enumerate()
-                .map(|(idx, c)| worker_command_json(idx, c, &ocr_resolved))
+                .map(|(idx, c)| worker_command_json(idx, c, &ocr_resolved, &label_resolved))
                 .collect();
             let worker_payload = json!({
                 "mode": mode.as_str(),
@@ -1278,7 +1405,7 @@ fn run_act_or_instant(
                 "confirmed": confirmed,
                 "expected_frame_seq": observed_frame_seq,
                 "expected_window_id": effective_window_id,
-                "target_app": target_app,
+                "target_app": effective_app,
                 "target_pid": target_pid.map(i64::from).or(observed_pid),
                 "bring_to_front": bring_to_front,
                 "restore_focus": restore_focus,

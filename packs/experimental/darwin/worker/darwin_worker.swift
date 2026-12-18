@@ -229,6 +229,188 @@ final class HumanInputTap: @unchecked Sendable {
     }
 }
 
+/// Lightweight, click-through, non-activating macOS visual indicator showing
+/// when Gents is observing, acting in the background, or driving the desktop.
+/// Uses `sharingType = .none` and `ignoresMouseEvents = true` so it never
+/// steals focus, never blocks clicks, and never appears in ScreenCaptureKit
+/// captures or Vision OCR. Completely disabled in `fake` mode.
+final class ActivityOverlay: @unchecked Sendable {
+    private let disabled: Bool
+    private var pillPanel: NSPanel?
+    private var pillLabel: NSTextField?
+    private var dotView: NSView?
+    private var pillGen: Int = 0
+    private var pulsePanel: NSPanel?
+    private var pulseGen: Int = 0
+
+    init(disabled: Bool) {
+        self.disabled = disabled
+    }
+
+    private func primaryScreenHeight() -> CGFloat {
+        if let primary = NSScreen.screens.first(where: { $0.frame.origin == .zero }) {
+            return primary.frame.height
+        }
+        return NSScreen.main?.frame.height ?? 900
+    }
+
+    private func appKitRect(fromQuartz r: CGRect) -> NSRect {
+        let h = primaryScreenHeight()
+        return NSRect(x: r.origin.x, y: h - (r.origin.y + r.height), width: r.width, height: r.height)
+    }
+
+    private func screen(forQuartzRect r: CGRect?) -> NSScreen? {
+        guard let r else { return NSScreen.main ?? NSScreen.screens.first }
+        let ak = appKitRect(fromQuartz: r)
+        let center = NSPoint(x: ak.midX, y: ak.midY)
+        return NSScreen.screens.first(where: { $0.frame.contains(center) })
+            ?? NSScreen.screens.max(by: { a, b in
+                let ia = a.frame.intersection(ak)
+                let ib = b.frame.intersection(ak)
+                return (ia.isNull ? 0 : ia.width * ia.height) < (ib.isNull ? 0 : ib.width * ib.height)
+            })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+    }
+
+    private func makeOverlayPanel(frame: NSRect, shadow: Bool) -> NSPanel {
+        let p = NSPanel(
+            contentRect: frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        p.level = .statusBar
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = shadow
+        p.ignoresMouseEvents = true
+        p.isReleasedWhenClosed = false
+        p.hidesOnDeactivate = false
+        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        p.sharingType = .none
+        return p
+    }
+
+    func showStatus(_ text: String, color: NSColor, near quartzRect: CGRect? = nil, holdSeconds: Double = 1.6) {
+        guard !disabled else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let scr = self.screen(forQuartzRect: quartzRect) else { return }
+            self.pillGen += 1
+            let gen = self.pillGen
+
+            let font = NSFont.systemFont(ofSize: 12, weight: .medium)
+            let measured = (text as NSString).size(withAttributes: [.font: font])
+            let pillW = min(max(160, ceil(measured.width) + 42), max(220, scr.visibleFrame.width - 40))
+            let pillH: CGFloat = 30
+            let originX = scr.visibleFrame.midX - pillW / 2
+            let originY = scr.visibleFrame.maxY - pillH - 12
+            let frame = NSRect(x: originX, y: originY, width: pillW, height: pillH)
+
+            let panel: NSPanel
+            let label: NSTextField
+            let dot: NSView
+            if let existing = self.pillPanel, let existingLabel = self.pillLabel, let existingDot = self.dotView {
+                panel = existing
+                label = existingLabel
+                dot = existingDot
+                panel.setFrame(frame, display: true)
+            } else {
+                panel = self.makeOverlayPanel(frame: frame, shadow: true)
+                let root = NSView(frame: NSRect(origin: .zero, size: frame.size))
+                root.wantsLayer = true
+                root.layer?.backgroundColor = NSColor(white: 0.09, alpha: 0.88).cgColor
+                root.layer?.cornerRadius = pillH / 2
+                root.layer?.borderWidth = 1.0
+                root.layer?.borderColor = NSColor(white: 1.0, alpha: 0.16).cgColor
+                root.autoresizingMask = [.width, .height]
+
+                dot = NSView(frame: NSRect(x: 12, y: (pillH - 8) / 2, width: 8, height: 8))
+                dot.wantsLayer = true
+                dot.layer?.cornerRadius = 4
+                root.addSubview(dot)
+
+                label = NSTextField(labelWithString: text)
+                label.font = font
+                label.textColor = .white
+                label.lineBreakMode = .byTruncatingTail
+                label.frame = NSRect(x: 26, y: 6, width: pillW - 38, height: 18)
+                label.autoresizingMask = [.width]
+                root.addSubview(label)
+
+                panel.contentView = root
+                self.pillPanel = panel
+                self.pillLabel = label
+                self.dotView = dot
+            }
+            dot.layer?.backgroundColor = color.cgColor
+            label.stringValue = text
+            label.frame = NSRect(x: 26, y: 6, width: pillW - 38, height: 18)
+            panel.orderFrontRegardless()
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + holdSeconds) { [weak self] in
+                guard let self, self.pillGen == gen else { return }
+                self.pillPanel?.orderOut(nil)
+            }
+        }
+    }
+
+    func flashRect(_ quartzRect: CGRect, color: NSColor, duration: Double = 0.75) {
+        guard !disabled, quartzRect.width > 1, quartzRect.height > 1 else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pulseGen += 1
+            let gen = self.pulseGen
+            let padded = quartzRect.insetBy(dx: -4, dy: -4)
+            let frame = self.appKitRect(fromQuartz: padded)
+            let panel = self.pulsePanel ?? self.makeOverlayPanel(frame: frame, shadow: false)
+            self.pulsePanel = panel
+            panel.setFrame(frame, display: true)
+            let v = NSView(frame: NSRect(origin: .zero, size: frame.size))
+            v.wantsLayer = true
+            v.layer?.cornerRadius = 7
+            v.layer?.borderWidth = 2.5
+            v.layer?.borderColor = color.withAlphaComponent(0.95).cgColor
+            v.layer?.backgroundColor = color.withAlphaComponent(0.14).cgColor
+            panel.contentView = v
+            panel.orderFrontRegardless()
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+                guard let self, self.pulseGen == gen else { return }
+                self.pulsePanel?.orderOut(nil)
+            }
+        }
+    }
+
+    func flashPoint(_ quartzPoint: CGPoint, color: NSColor, duration: Double = 0.65) {
+        guard !disabled else { return }
+        let r: CGFloat = 16
+        let box = CGRect(x: quartzPoint.x - r, y: quartzPoint.y - r, width: r * 2, height: r * 2)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pulseGen += 1
+            let gen = self.pulseGen
+            let frame = self.appKitRect(fromQuartz: box)
+            let panel = self.pulsePanel ?? self.makeOverlayPanel(frame: frame, shadow: false)
+            self.pulsePanel = panel
+            panel.setFrame(frame, display: true)
+            let v = NSView(frame: NSRect(origin: .zero, size: frame.size))
+            v.wantsLayer = true
+            v.layer?.cornerRadius = r
+            v.layer?.borderWidth = 2.5
+            v.layer?.borderColor = color.withAlphaComponent(0.95).cgColor
+            v.layer?.backgroundColor = color.withAlphaComponent(0.18).cgColor
+            panel.contentView = v
+            panel.orderFrontRegardless()
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+                guard let self, self.pulseGen == gen else { return }
+                self.pulsePanel?.orderOut(nil)
+            }
+        }
+    }
+}
+
 final class LockedBox<T>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: T
@@ -254,12 +436,15 @@ struct CachedElement {
     var value: String = ""
     /// Subset of advertised AX actions (`AXPress`, `AXPick`, `AXShowMenu`, ...).
     var actions: [String] = []
+    /// True when an `AXLink` points to a cross-origin/external URL or sensitive action path.
+    var externalUrl: Bool = false
 }
 
 struct CachedFrame {
     let frameSeq: Int
     let pid: pid_t
     let appName: String
+    let bundleId: String
     let windowId: UInt32?
     let elements: [Int: CachedElement]
     let captureRect: CGRect?
@@ -306,8 +491,12 @@ final class DesktopEngine: @unchecked Sendable {
     let fake: Bool
     private let lock = NSLock()
     private let actionLock = NSLock()
+    private let overlay: ActivityOverlay
     private var frameSeq: Int = 0
     private var latestFrame: CachedFrame?
+    private var latestLabelFrame: CachedFrame?
+    private var lastWindowTitleByKey: [String: String] = [:]
+    private var lastSyntheticInputAt: Date = .distantPast
     private var stopRequested: Bool = false
     private var heldMouseButtons: Set<String> = []
     private var heldKeys: Set<CGKeyCode> = []
@@ -317,6 +506,7 @@ final class DesktopEngine: @unchecked Sendable {
 
     init(fake: Bool) {
         self.fake = fake
+        self.overlay = ActivityOverlay(disabled: fake)
     }
 
     private func isStopRequested() -> Bool {
@@ -329,6 +519,93 @@ final class DesktopEngine: @unchecked Sendable {
         lock.lock()
         stopRequested = false
         lock.unlock()
+    }
+
+    private func recordSyntheticInput() {
+        lock.lock()
+        lastSyntheticInputAt = Date()
+        lock.unlock()
+    }
+
+    /// Lightweight, permission-free operator-activity signal using macOS HID
+    /// idle time compared against our own last synthetic event timestamp.
+    private func operatorActivityReport() -> (active: Bool, idleSecs: Double) {
+        if fake {
+            return (false, 999.0)
+        }
+        let types: [CGEventType] = [
+            .leftMouseDown, .rightMouseDown, .mouseMoved, .scrollWheel, .keyDown, .flagsChanged,
+        ]
+        var minIdle = Double.infinity
+        for t in types {
+            let secs = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: t)
+            if secs.isFinite && secs >= 0 && secs < minIdle {
+                minIdle = secs
+            }
+        }
+        if !minIdle.isFinite {
+            return (false, 999.0)
+        }
+        lock.lock()
+        let synthAge = Date().timeIntervalSince(lastSyntheticInputAt)
+        lock.unlock()
+        let rounded = (minIdle * 10.0).rounded() / 10.0
+        let active = minIdle < 5.0 && (synthAge > minIdle + 0.25)
+        return (active, rounded)
+    }
+
+    private func windowTitleKey(pid: pid_t, windowId: UInt32?) -> String {
+        if let w = windowId { return "pid:\(pid):win:\(w)" }
+        return "pid:\(pid)"
+    }
+
+    private func activeWindowTitle(pid: pid_t, windowId: UInt32?, explicitTitle: String?, windows: [[String: Any]]) -> String {
+        if let explicit = explicitTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            return explicit
+        }
+        if let w = windowId,
+           let matched = windows.first(where: { ($0["window_id"] as? Int) == Int(w) }),
+           let title = (matched["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !title.isEmpty {
+            return title
+        }
+        if AXIsProcessTrusted() {
+            let appEl = AXUIElementCreateApplication(pid)
+            for attr in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+                var winRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(appEl, attr as CFString, &winRef) == .success,
+                   let winRef, CFGetTypeID(winRef) == AXUIElementGetTypeID() {
+                    let winEl = unsafeBitCast(winRef, to: AXUIElement.self)
+                    let title = axString(winEl, kAXTitleAttribute).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !title.isEmpty {
+                        return title
+                    }
+                }
+            }
+        }
+        if let onScreen = windows.first(where: { ($0["on_current_space"] as? Bool) == true }),
+           let title = (onScreen["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !title.isEmpty {
+            return title
+        }
+        return ""
+    }
+
+    private func checkAndUpdateExternalWindowChange(pid: pid_t, windowId: UInt32?, currentTitle: String, recordOnly: Bool) -> [String: Any]? {
+        guard !currentTitle.isEmpty else { return nil }
+        let key = windowTitleKey(pid: pid, windowId: windowId)
+        lock.lock()
+        let prev = lastWindowTitleByKey[key]
+        lastWindowTitleByKey[key] = currentTitle
+        lock.unlock()
+        if !recordOnly, let prev, !prev.isEmpty, prev != currentTitle {
+            return [
+                "reason": "window_title_changed",
+                "previous_title": prev,
+                "current_title": currentTitle,
+            ]
+        }
+        return nil
     }
 
     private func clearSyntheticHolds() {
@@ -598,6 +875,7 @@ final class DesktopEngine: @unchecked Sendable {
                 frameSeq: seq,
                 pid: pid,
                 appName: appName,
+                bundleId: "dev.gents.FixtureApp",
                 windowId: windowIdParam,
                 elements: Dictionary(uniqueKeysWithValues: elems.map { ($0.id, $0) }),
                 captureRect: CGRect(x: 0, y: 0, width: 640, height: 400)
@@ -687,6 +965,7 @@ final class DesktopEngine: @unchecked Sendable {
             frameSeq: seq,
             pid: pid,
             appName: appName,
+            bundleId: target.bundleId,
             windowId: windowIdParam,
             elements: Dictionary(uniqueKeysWithValues: elements.map { ($0.id, $0) }),
             captureRect: preferredRect
@@ -696,11 +975,30 @@ final class DesktopEngine: @unchecked Sendable {
         let frontApp = frontmostInfo()
         let targetIsFrontmost = (frontApp?.pid == pid)
         let serialized = serializeElements(elements, compact: compact)
+        let currentWinTitle = activeWindowTitle(pid: pid, windowId: windowIdParam, explicitTitle: targetWinTitle, windows: windows)
+        let isInternalAfterAct = (params["_internal_after_act"] as? Bool) == true
+        let externalChange = checkAndUpdateExternalWindowChange(
+            pid: pid,
+            windowId: windowIdParam,
+            currentTitle: currentWinTitle,
+            recordOnly: isInternalAfterAct
+        )
+        let opActivity = operatorActivityReport()
+        if !isInternalAfterAct {
+            overlay.showStatus(
+                "Gents · observing \(appName)",
+                color: NSColor(calibratedRed: 0.20, green: 0.83, blue: 0.60, alpha: 1.0),
+                near: preferredRect,
+                holdSeconds: 1.1
+            )
+        }
 
         var out: [String: Any] = [
             "frame_seq": seq,
             "private_mode": privateMode,
             "target_is_frontmost": targetIsFrontmost,
+            "operator_active": opActivity.active,
+            "operator_idle_secs": opActivity.idleSecs,
             "target_app": appName,
             "target_pid": Int(pid),
             "accessibility_trusted": AXIsProcessTrusted(),
@@ -709,6 +1007,12 @@ final class DesktopEngine: @unchecked Sendable {
             "elements": serialized.items,
             "ax_walk": A11yFallbackState.shared.getWalkStats(),
         ]
+        if !currentWinTitle.isEmpty {
+            out["window_title"] = currentWinTitle
+        }
+        if let externalChange {
+            out["external_change"] = externalChange
+        }
         if serialized.truncatedByBytes {
             out["elements_truncated_by_bytes"] = true
         }
@@ -722,7 +1026,9 @@ final class DesktopEngine: @unchecked Sendable {
         }
 
         if includeImage || includeOcr {
-            let capturePid: pid_t? = (privateMode || windowIdParam != nil) ? pid : nil
+            let explicitTarget = (targetAppName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                || (targetPidParam != nil)
+            let capturePid: pid_t? = (privateMode || windowIdParam != nil || explicitTarget) ? pid : nil
             let captureWidth = includeOcr ? max(maxWidth, 1600) : maxWidth
             lastCaptureError.set(nil)
             var captured = captureImageWithOrigin(
@@ -743,6 +1049,7 @@ final class DesktopEngine: @unchecked Sendable {
                         frameSeq: cur.frameSeq,
                         pid: cur.pid,
                         appName: cur.appName,
+                        bundleId: cur.bundleId,
                         windowId: cur.windowId,
                         elements: cur.elements,
                         captureRect: captured.sourceRect
@@ -780,6 +1087,16 @@ final class DesktopEngine: @unchecked Sendable {
                     pid: pid, appName: appName, windowId: windowIdParam,
                     windows: listWindows(pid: pid), attemptedBringToFront: wantFront
                 ))
+            } else if explicitTarget {
+                let why = classifyCaptureFailure(
+                    pid: pid, appName: appName, windowId: nil,
+                    windows: listWindows(pid: pid), attemptedBringToFront: wantFront
+                )
+                out["image_error_code"] = (why["error_code"] as? String) ?? "capture_failed"
+                out["image_error"] = (why["error"] as? String) ?? "target window capture failed"
+                if let hint = why["hint"] as? String {
+                    out["image_hint"] = hint
+                }
             } else {
                 let why = classifyCaptureFailure(pid: pid, appName: appName, windowId: nil, windows: windows, attemptedBringToFront: wantFront)
                 let code = CGPreflightScreenCaptureAccess() ? "capture_failed" : "screen_recording_denied"
@@ -817,6 +1134,11 @@ final class DesktopEngine: @unchecked Sendable {
         var respWindowId: UInt32? = windowIdParam
         var respApp: String = targetApp ?? ""
 
+        let labelRefs = (params["label_refs"] as? [[String: Any]]) ?? []
+        var labelElementsSource: [CachedElement] = []
+        var labelSeq: Int = 0
+        var labelWalkTruncated = false
+
         if !ids.isEmpty {
             guard let current = frame else {
                 return (409, ["error": "no active observation; call op=observe first"])
@@ -826,7 +1148,8 @@ final class DesktopEngine: @unchecked Sendable {
             }
             if let wantApp = targetApp?.trimmingCharacters(in: .whitespacesAndNewlines),
                !wantApp.isEmpty,
-               current.appName.lowercased() != wantApp.lowercased() {
+               current.appName.lowercased() != wantApp.lowercased(),
+               current.bundleId.lowercased() != wantApp.lowercased() {
                 return (409, ["error": "cached observation belongs to \(current.appName), not \(wantApp); re-observe"])
             }
             if let wantWin = windowIdParam, let curWin = current.windowId, wantWin != curWin {
@@ -844,6 +1167,19 @@ final class DesktopEngine: @unchecked Sendable {
                     }
                 }
             }
+        } else if !fake,
+                  ((targetApp?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) || targetPid != nil) {
+            guard let resolved = resolveTargetApp(targetApp: targetApp, targetPid: targetPid) else {
+                return (404, ["error": "target application is not running"])
+            }
+            if isProtectedCredentialApp(name: resolved.name, bundleId: resolved.bundleId) {
+                return (403, ["error": "refused: credential manager \(resolved.name) is protected from desktop observation and automation"])
+            }
+            respPid = resolved.pid
+            respApp = resolved.name
+            if let current = frame, current.pid == resolved.pid {
+                respFrameSeq = current.frameSeq
+            }
         } else if let current = frame {
             respFrameSeq = current.frameSeq
             if respPid == nil { respPid = current.pid }
@@ -854,6 +1190,85 @@ final class DesktopEngine: @unchecked Sendable {
             }
             respPid = resolved.pid
             respApp = resolved.name
+        }
+
+        if !labelRefs.isEmpty {
+            if fake {
+                let fakePid = respPid ?? targetPid ?? frame?.pid ?? 4242
+                let fakeApp = respApp.isEmpty ? (targetApp ?? frame?.appName ?? "FixtureApp") : respApp
+                let fakeFrame: CachedFrame
+                if let current = frame, current.pid == fakePid {
+                    fakeFrame = current
+                } else {
+                    _ = observe(params: ["target_app": fakeApp, "target_pid": Int(fakePid), "include_image": false, "include_ocr": false, "_internal_after_act": true])
+                    lock.lock()
+                    let refreshed = latestFrame
+                    lock.unlock()
+                    guard let refreshed else {
+                        return (500, ["error": "failed creating fake label frame"])
+                    }
+                    fakeFrame = refreshed
+                }
+                lock.lock()
+                latestLabelFrame = fakeFrame
+                lock.unlock()
+                if ids.isEmpty {
+                    respFrameSeq = fakeFrame.frameSeq
+                    respPid = fakeFrame.pid
+                    respApp = fakeFrame.appName
+                }
+                labelSeq = fakeFrame.frameSeq
+                labelElementsSource = fakeFrame.elements.values.sorted { $0.id < $1.id }
+            } else {
+                guard let resolved = resolveTargetApp(
+                    targetApp: respApp.isEmpty ? targetApp : respApp,
+                    targetPid: respPid ?? targetPid
+                ) else {
+                    return (404, ["error": "target application is not running"])
+                }
+                if isProtectedCredentialApp(name: resolved.name, bundleId: resolved.bundleId) {
+                    return (403, ["error": "refused: credential manager \(resolved.name) is protected from desktop observation and automation"])
+                }
+                let windows = listWindows(pid: resolved.pid)
+                var targetWinTitle: String?
+                var targetWinFrame: [String: Int]?
+                if let wantWin = windowIdParam {
+                    guard let matched = windows.first(where: { ($0["window_id"] as? Int) == Int(wantWin) }) else {
+                        return (404, ["error_code": "window_not_found", "error": "window_id \(wantWin) was not found among \(resolved.name)'s windows"])
+                    }
+                    targetWinTitle = matched["title"] as? String
+                    targetWinFrame = matched["frame"] as? [String: Int]
+                }
+                let liveElems = AXIsProcessTrusted()
+                    ? collectAxElements(pid: resolved.pid, targetWindowTitle: targetWinTitle, targetWindowFrame: targetWinFrame, strictSingleWindow: windowIdParam != nil, maxElements: 1000)
+                    : []
+                let walkStats = A11yFallbackState.shared.getWalkStats()
+                labelWalkTruncated = (walkStats["truncated"] as? String) != nil
+                let liveRect = rectFromFrameDict(targetWinFrame)
+                    ?? focusedAxWindowFrame(pid: resolved.pid)
+                    ?? liveElems.compactMap { rectFromFrameDict($0.frame) }.first
+                lock.lock()
+                frameSeq += 1
+                let newSeq = frameSeq
+                latestLabelFrame = CachedFrame(
+                    frameSeq: newSeq,
+                    pid: resolved.pid,
+                    appName: resolved.name,
+                    bundleId: resolved.bundleId,
+                    windowId: windowIdParam,
+                    elements: Dictionary(uniqueKeysWithValues: liveElems.map { ($0.id, $0) }),
+                    captureRect: liveRect
+                )
+                lock.unlock()
+                if ids.isEmpty {
+                    respFrameSeq = newSeq
+                    respPid = resolved.pid
+                    respWindowId = windowIdParam
+                    respApp = resolved.name
+                }
+                labelSeq = newSeq
+                labelElementsSource = liveElems
+            }
         }
         if isProtectedCredentialApp(name: respApp, bundleId: nil) {
             return (403, ["error": "refused: credential manager \(respApp) is protected from desktop observation and automation"])
@@ -866,6 +1281,21 @@ final class DesktopEngine: @unchecked Sendable {
             "target_app": respApp,
             "elements": found,
         ]
+
+        if !labelRefs.isEmpty {
+            let resolvedLabels = resolveLabelRefs(
+                labelRefs,
+                elements: labelElementsSource,
+                frameSeq: labelSeq,
+                walkTruncated: labelWalkTruncated
+            )
+            out["label_targets"] = resolvedLabels
+            for r in resolvedLabels where (r["status"] as? String) == "resolved" {
+                if let el = r["element"] as? [String: Any], let f = el["frame"] as? [String: Int] {
+                    targetBoxes.append(f)
+                }
+            }
+        }
 
         if let ocrRefs = params["ocr_refs"] as? [[String: Any]], !ocrRefs.isEmpty {
             let resolved = resolveOcrRefs(ocrRefs, cache: A11yFallbackState.shared.getOcr(), wantPid: targetPid)
@@ -882,7 +1312,9 @@ final class DesktopEngine: @unchecked Sendable {
                 out["image_base64"] = tinyFakeJpegBase64()
                 out["image_mime"] = "image/jpeg"
             } else {
-                let capturePid: pid_t? = (privateMode || windowIdParam != nil) ? respPid : nil
+                let explicitTarget = (targetApp?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                    || (targetPid != nil)
+                let capturePid: pid_t? = (privateMode || windowIdParam != nil || explicitTarget) ? respPid : nil
                 let inspectPreferredRect: CGRect? = targetBoxes.first.flatMap(rectFromFrameDict)
                     ?? pointerPoints.first.map { CGRect(x: CGFloat($0.x), y: CGFloat($0.y), width: 1, height: 1) }
                     ?? frame?.captureRect
@@ -917,6 +1349,120 @@ final class DesktopEngine: @unchecked Sendable {
             }
         }
         return (200, out)
+    }
+
+    private static let interactiveLabelRoles: Set<String> = [
+        "AXLink", "AXButton", "AXTreeItem", "AXTab", "AXRadioButton", "AXRow",
+        "AXOutlineRow", "AXMenuItem", "AXCheckBox", "AXPopUpButton",
+        "AXDisclosureTriangle", "AXTextField", "AXSearchField", "AXTextArea", "AXComboBox",
+    ]
+
+    private func resolveLabelRefs(
+        _ refs: [[String: Any]],
+        elements: [CachedElement],
+        frameSeq: Int,
+        walkTruncated: Bool
+    ) -> [[String: Any]] {
+        var out: [[String: Any]] = []
+        for ref in refs {
+            let lineIndex = (ref["line_index"] as? Int) ?? 0
+            let query = ((ref["query"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let roleFilter = (ref["role"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !query.isEmpty else {
+                out.append(["line_index": lineIndex, "status": "not_found", "error": "empty label query"])
+                continue
+            }
+            let pool: [CachedElement] = {
+                if let r = roleFilter, !r.isEmpty {
+                    return elements.filter { $0.role.caseInsensitiveCompare(r) == .orderedSame }
+                }
+                return elements
+            }()
+            let normQuery = normalizeMatchText(query)
+            let lowerQuery = query.lowercased()
+            func nameFields(_ el: CachedElement) -> [String] {
+                let combined = [el.title, el.label].filter { !$0.isEmpty }.joined(separator: " ")
+                return [el.title, el.label, combined].filter { !$0.isEmpty }
+            }
+            var matches: [CachedElement] = []
+            if !normQuery.isEmpty {
+                matches = pool.filter { el in
+                    nameFields(el).contains { normalizeMatchText($0) == normQuery }
+                }
+            }
+            if matches.isEmpty {
+                matches = pool.filter { el in
+                    nameFields(el).contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == lowerQuery }
+                }
+            }
+            if matches.isEmpty && !normQuery.isEmpty {
+                matches = pool.filter { el in
+                    nameFields(el).contains { containsWordPhrase($0, query) }
+                }
+            }
+            if matches.count > 1 {
+                let interactive = matches.filter { el in
+                    el.actions.contains("AXPress") || el.actions.contains("AXPick")
+                        || Self.interactiveLabelRoles.contains(el.role)
+                }
+                if !interactive.isEmpty {
+                    matches = interactive
+                }
+            }
+            if matches.count > 1,
+               let firstFrame = matches.first?.frame,
+               matches.allSatisfy({ framesClose($0.frame, firstFrame) }) {
+                let pressable = matches.filter { $0.actions.contains("AXPress") || $0.actions.contains("AXPick") }
+                if pressable.count == 1 {
+                    matches = pressable
+                }
+            }
+            if matches.isEmpty {
+                let suggestions = pool
+                    .filter { el in nameFields(el).contains { $0.lowercased().contains(lowerQuery) } }
+                    .prefix(4)
+                    .map { serializeElement($0, compact: true) }
+                var entry: [String: Any] = [
+                    "line_index": lineIndex,
+                    "status": "not_found",
+                    "query": query,
+                    "error": "no accessibility element matched \(query.debugDescription) by exact or whole-word label",
+                ]
+                if !suggestions.isEmpty {
+                    entry["suggestions"] = suggestions
+                }
+                out.append(entry)
+            } else if matches.count == 1, let chosen = matches.first {
+                if walkTruncated {
+                    out.append([
+                        "line_index": lineIndex,
+                        "status": "ambiguous",
+                        "query": query,
+                        "truncated": true,
+                        "error": "AX walk was truncated before uniqueness of \(query.debugDescription) could be guaranteed; inspect candidate and pass #N",
+                        "candidates": [serializeElement(chosen, compact: false)],
+                    ])
+                } else {
+                    out.append([
+                        "line_index": lineIndex,
+                        "status": "resolved",
+                        "query": query,
+                        "element_id": chosen.id,
+                        "frame_seq": frameSeq,
+                        "element": serializeElement(chosen, compact: false),
+                    ])
+                }
+            } else {
+                out.append([
+                    "line_index": lineIndex,
+                    "status": "ambiguous",
+                    "query": query,
+                    "error": "\(matches.count) accessibility elements matched \(query.debugDescription); pass role=<AXRole> or #N",
+                    "candidates": matches.prefix(8).map { serializeElement($0, compact: false) },
+                ])
+            }
+        }
+        return out
     }
 
     private func parseMarkerPoints(_ raw: Any?) -> [(x: Int, y: Int)] {
@@ -1002,6 +1548,9 @@ final class DesktopEngine: @unchecked Sendable {
             if !el.actions.isEmpty {
                 dict["actions"] = el.actions
             }
+            if el.externalUrl {
+                dict["external_url"] = true
+            }
             return dict
         }
         var dict: [String: Any] = [
@@ -1019,6 +1568,9 @@ final class DesktopEngine: @unchecked Sendable {
         }
         if el.isPassword {
             dict["is_password"] = true
+        }
+        if el.externalUrl {
+            dict["external_url"] = true
         }
         if !el.value.isEmpty && !el.isPassword {
             dict["value"] = el.value
@@ -1475,6 +2027,7 @@ final class DesktopEngine: @unchecked Sendable {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return nil
         }
+        let selfPid = ProcessInfo.processInfo.processIdentifier
         for entry in info {  // front-to-back
             guard let f = cgWindowFrame(entry), let fx = f["x"], let fy = f["y"], let fw = f["w"], let fh = f["h"],
                   x >= fx, x < fx + fw, y >= fy, y < fy + fh,
@@ -1482,6 +2035,7 @@ final class DesktopEngine: @unchecked Sendable {
                   let owner = entry[kCGWindowOwnerPID as String] as? Int32 else {
                 continue
             }
+            if owner == selfPid { continue }
             let layer = (entry[kCGWindowLayer as String] as? Int) ?? 0
             if layer != 0 {
                 if owner == allowPid { return (owner, "") }
@@ -1633,15 +2187,45 @@ final class DesktopEngine: @unchecked Sendable {
                     filter = SCContentFilter(desktopIndependentWindow: win)
                     sourceRect = win.frame
                 } else if let pid = privatePid {
-                    // Prefer a real window over thin/transparent title-bar strips.
+                    // Prefer a real window matching preferredRect (focused AX window),
+                    // else first real window over thin/transparent title-bar strips.
                     let candidates = content.windows.filter {
                         $0.owningApplication?.processID == pid
                             && $0.windowLayer == 0
                             && $0.frame.width > 1
                             && $0.frame.height > 1
                     }
-                    guard let win = candidates.first(where: { $0.frame.width >= 50 && $0.frame.height >= 50 }) ?? candidates.first else {
-                        self.lastCaptureError.set("no on-screen window for pid \(pid) in shareable content")
+                    let realCandidates = candidates.filter { $0.frame.width >= 50 && $0.frame.height >= 50 }
+                    let pool = realCandidates.isEmpty ? candidates : realCandidates
+                    let bestByRect: SCWindow? = {
+                        guard let target = preferredRect else { return nil }
+                        if let exact = pool.first(where: { win in
+                            abs(win.frame.origin.x - target.origin.x) <= 8
+                                && abs(win.frame.origin.y - target.origin.y) <= 8
+                                && abs(win.frame.width - target.width) <= 8
+                                && abs(win.frame.height - target.height) <= 8
+                        }) {
+                            return exact
+                        }
+                        let containing = pool.filter { $0.frame.insetBy(dx: -4, dy: -4).contains(target) }
+                        if let smallest = containing.min(by: { ($0.frame.width * $0.frame.height) < ($1.frame.width * $1.frame.height) }) {
+                            return smallest
+                        }
+                        return pool.max(by: { a, b in
+                            let ia = a.frame.intersection(target)
+                            let ib = b.frame.intersection(target)
+                            let areaA = ia.isNull ? 0 : ia.width * ia.height
+                            let areaB = ib.isNull ? 0 : ib.width * ib.height
+                            let unionA = max(1, a.frame.width * a.frame.height + target.width * target.height - areaA)
+                            let unionB = max(1, b.frame.width * b.frame.height + target.width * target.height - areaB)
+                            return (areaA / unionA) < (areaB / unionB)
+                        }).flatMap { win in
+                            let inter = win.frame.intersection(target)
+                            return (!inter.isNull && inter.width * inter.height > 0) ? win : nil
+                        }
+                    }()
+                    guard let win = bestByRect ?? (preferredRect == nil ? pool.first : nil) else {
+                        self.lastCaptureError.set("no matching on-screen window for pid \(pid) in shareable content")
                         return
                     }
                     filter = SCContentFilter(desktopIndependentWindow: win)
@@ -1669,11 +2253,13 @@ final class DesktopEngine: @unchecked Sendable {
                         return content.displays.first
                     }()
                     guard let display = chosenDisplay else { return }
+                    let selfPid = ProcessInfo.processInfo.processIdentifier
                     let excludedVaults = content.windows.filter { win in
-                        isProtectedCredentialApp(
-                            name: win.owningApplication?.applicationName,
-                            bundleId: win.owningApplication?.bundleIdentifier
-                        )
+                        win.owningApplication?.processID == selfPid
+                            || isProtectedCredentialApp(
+                                name: win.owningApplication?.applicationName,
+                                bundleId: win.owningApplication?.bundleIdentifier
+                            )
                     }
                     filter = SCContentFilter(display: display, excludingWindows: excludedVaults)
                     sourceRect = CGRect(x: CGFloat(display.frame.origin.x), y: CGFloat(display.frame.origin.y), width: CGFloat(display.width), height: CGFloat(display.height))
@@ -1871,12 +2457,19 @@ final class DesktopEngine: @unchecked Sendable {
             return (400, ["error": "total wait across batch exceeds 10000 ms"])
         }
 
-        // Snapshot frame once and validate epoch/target binding when element commands are present.
-        let hasElementCmd = commands.contains { ($0["class"] as? String) == "element_act" }
+        let hasNumericElementCmd = commands.contains {
+            ($0["class"] as? String) == "element_act"
+                && (($0["args"] as? [String: Any])?["from_label_frame"] as? Bool) != true
+        }
+        let hasLabelElementCmd = commands.contains {
+            ($0["class"] as? String) == "element_act"
+                && (($0["args"] as? [String: Any])?["from_label_frame"] as? Bool) == true
+        }
         lock.lock()
         let currentFrame = latestFrame
+        let currentLabelFrame = latestLabelFrame
         lock.unlock()
-        if hasElementCmd {
+        if hasNumericElementCmd {
             guard let frame = currentFrame else {
                 return (409, ["error": "no cached observation for element commands; call op=observe first"])
             }
@@ -1891,8 +2484,23 @@ final class DesktopEngine: @unchecked Sendable {
             }
             if let wantApp = targetApp?.trimmingCharacters(in: .whitespacesAndNewlines),
                !wantApp.isEmpty,
-               frame.appName.lowercased() != wantApp.lowercased() {
+               frame.appName.lowercased() != wantApp.lowercased(),
+               frame.bundleId.lowercased() != wantApp.lowercased() {
                 return (409, ["error": "target_app \(wantApp) does not match cached observation \(frame.appName); re-observe"])
+            }
+        }
+        if hasLabelElementCmd {
+            guard let lFrame = currentLabelFrame else {
+                return (409, ["error": "no resolved label frame; retry label command"])
+            }
+            if let wantPid = targetPid, wantPid != lFrame.pid {
+                return (409, ["error": "target_pid \(wantPid) does not match resolved label pid \(lFrame.pid); retry"])
+            }
+            if let wantApp = targetApp?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !wantApp.isEmpty,
+               lFrame.appName.lowercased() != wantApp.lowercased(),
+               lFrame.bundleId.lowercased() != wantApp.lowercased() {
+                return (409, ["error": "target_app \(wantApp) does not match resolved label app \(lFrame.appName); retry"])
             }
         }
 
@@ -1903,9 +2511,53 @@ final class DesktopEngine: @unchecked Sendable {
         var (pin, focusReport) = (mode == "drive" && !allowDrive)
             ? (nil, nil)
             : prepareActFocus(mode: mode, wantFront: wantFront, targetApp: targetApp, targetPid: targetPid, windowId: expectedWindowId, commands: commands)
+        // Detect external window movement before running this batch (e.g. operator
+        // navigated the app to another channel/document between darwin calls).
+        var preActExternalChange: [String: Any]? = nil
+        if !fake {
+            let checkPid = pin?.pid ?? targetPid ?? currentLabelFrame?.pid ?? currentFrame?.pid
+            if let checkPid, checkPid > 0 {
+                let preTitle = activeWindowTitle(pid: checkPid, windowId: expectedWindowId, explicitTitle: nil, windows: listWindows(pid: checkPid))
+                preActExternalChange = checkAndUpdateExternalWindowChange(
+                    pid: checkPid,
+                    windowId: expectedWindowId,
+                    currentTitle: preTitle,
+                    recordOnly: false
+                )
+            }
+        }
         var lastOpenedApp: String? = nil
+        if !fake {
+            let labelApp = pin?.name ?? targetApp ?? currentLabelFrame?.appName ?? currentFrame?.appName ?? "desktop"
+            let nearRect = currentLabelFrame?.captureRect ?? currentFrame?.captureRect ?? (pin?.pid ?? targetPid).flatMap { focusedAxWindowFrame(pid: $0) }
+            if mode == "drive" {
+                overlay.showStatus(
+                    "Gents · driving \(labelApp) (move or type to pause)",
+                    color: NSColor(calibratedRed: 0.96, green: 0.62, blue: 0.04, alpha: 1.0),
+                    near: nearRect,
+                    holdSeconds: 2.2
+                )
+            } else {
+                overlay.showStatus(
+                    "Gents · background \(labelApp)",
+                    color: NSColor(calibratedRed: 0.23, green: 0.51, blue: 0.96, alpha: 1.0),
+                    near: nearRect,
+                    holdSeconds: 1.5
+                )
+            }
+        }
         func done(_ body: [String: Any]) -> (Int, [String: Any]) {
             var b = body
+            if let ext = preActExternalChange {
+                b["external_change"] = ext
+            }
+            let opActivity = operatorActivityReport()
+            b["operator_active"] = opActivity.active
+            b["operator_idle_secs"] = opActivity.idleSecs
+            let effPid = pin?.pid ?? targetPid ?? currentLabelFrame?.pid ?? currentFrame?.pid
+            if !fake, let effPid, effPid > 0 {
+                b["target_is_frontmost"] = (frontmostInfo()?.pid == effPid)
+            }
             let initialHumanInterrupted = inputTap?.detected == true
             if initialHumanInterrupted {
                 b["human_interrupted"] = true
@@ -1914,6 +2566,12 @@ final class DesktopEngine: @unchecked Sendable {
                 if b["error"] == nil {
                     b["error"] = "human_input_detected: paused because you touched the mouse or keyboard"
                 }
+                overlay.showStatus(
+                    "Gents · paused (you took control)",
+                    color: NSColor(calibratedRed: 0.94, green: 0.27, blue: 0.27, alpha: 1.0),
+                    near: currentFrame?.captureRect,
+                    holdSeconds: 1.8
+                )
             }
             if (b["aborted"] as? Bool) == true {
                 releaseAllSyntheticHolds()
@@ -1941,6 +2599,7 @@ final class DesktopEngine: @unchecked Sendable {
                         "max_elements": observeMaxElements,
                         "bring_to_front": false,
                         "restore_focus": false,
+                        "_internal_after_act": true,
                     ]
                     if let p = pin, p.pid > 0 {
                         obsParams["target_pid"] = Int(p.pid)
@@ -1994,6 +2653,11 @@ final class DesktopEngine: @unchecked Sendable {
             } else if let report = focusReport {
                 b["focus"] = report
             }
+            let postPid = pin?.pid ?? targetPid ?? currentLabelFrame?.pid ?? currentFrame?.pid
+            if !fake, !observeAfter, let postPid, postPid > 0 {
+                let postTitle = activeWindowTitle(pid: postPid, windowId: expectedWindowId, explicitTitle: nil, windows: listWindows(pid: postPid))
+                _ = checkAndUpdateExternalWindowChange(pid: postPid, windowId: expectedWindowId, currentTitle: postTitle, recordOnly: true)
+            }
             if let p = pin {
                 b["focus_guard"] = ["pinned_app": p.name, "pinned_pid": Int(p.pid), "refocused": p.refocusBudget == 0]
             }
@@ -2032,7 +2696,8 @@ final class DesktopEngine: @unchecked Sendable {
                     return done(["mode": mode, "executed": results.count, "aborted": true, "stopped": true, "results": results])
                 }
             }
-            let outcome = executeOne(mode: mode, verb: verb, args: args, frame: currentFrame, confirmed: confirmed)
+            let cmdFrame = ((args["from_label_frame"] as? Bool) == true) ? currentLabelFrame : currentFrame
+            let outcome = executeOne(mode: mode, verb: verb, args: args, frame: cmdFrame, confirmed: confirmed)
             results.append(outcome)
             if (outcome["ok"] as? Bool) != true {
                 return done(["mode": mode, "executed": results.count, "aborted": true, "results": results])
@@ -2143,7 +2808,13 @@ final class DesktopEngine: @unchecked Sendable {
             if item.isPassword && !confirmed {
                 return ["verb": verb, "element_id": id, "ok": false, "error": "password field requires explicit confirmation"]
             }
-            // Re-verify live PID and role right before acting (TOCTOU EpochVerified guard).
+            if (args["from_label_frame"] as? Bool) == true,
+               let wantSeq = args["label_frame_seq"] as? Int,
+               let actualSeq = frame?.frameSeq,
+               wantSeq != actualSeq {
+                return ["verb": verb, "element_id": id, "ok": false, "error": "resolved label frame expired (\(wantSeq) != \(actualSeq)); retry"]
+            }
+            // Re-verify live PID, role, and (for label targets) live element text right before acting.
             var livePid: pid_t = 0
             if AXUIElementGetPid(el, &livePid) != .success || livePid != item.pid {
                 return ["verb": verb, "element_id": id, "ok": false, "error": "element #\(id) PID changed; re-observe"]
@@ -2152,8 +2823,28 @@ final class DesktopEngine: @unchecked Sendable {
             if currentRole.isEmpty || currentRole != item.role {
                 return ["verb": verb, "element_id": id, "ok": false, "error": "element #\(id) changed role (\(item.role) -> \(currentRole)); re-observe"]
             }
+            if let expectedLabel = args["expected_label"] as? String, !expectedLabel.isEmpty {
+                let liveTitle = axString(el, kAXTitleAttribute)
+                let liveDesc = axString(el, kAXDescriptionAttribute)
+                let liveVal = AX_VALUE_AS_NAME_ROLES.contains(currentRole) ? axDisplayValue(el) : ""
+                let liveCombined = [liveTitle.isEmpty ? liveVal : liveTitle, liveDesc]
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+                if normalizeMatchText(liveCombined) != normalizeMatchText(expectedLabel)
+                    && liveCombined.lowercased() != expectedLabel.lowercased() {
+                    return ["verb": verb, "element_id": id, "ok": false, "error": "element label changed before execution (expected \(expectedLabel.debugDescription), live \(liveCombined.debugDescription)); retry"]
+                }
+            }
+            if let r = rectFromFrameDict(item.frame) {
+                overlay.flashRect(
+                    r,
+                    color: NSColor(calibratedRed: 0.23, green: 0.51, blue: 0.96, alpha: 1.0),
+                    duration: 0.75
+                )
+            }
             if verb == "el_press" {
-                let r = pressElementWithFallback(el)
+                let r = pressElementWithFallback(el, allowAncestorFallback: item.role != "AXLink")
                 return ["verb": verb, "element_id": id, "ok": r.ok, "ax_status": r.status, "via": r.via]
             } else if verb == "el_select" {
                 let r = selectElementFallback(el)
@@ -2234,6 +2925,7 @@ final class DesktopEngine: @unchecked Sendable {
         guard let src = CGEventSource(stateID: .hidSystemState) else {
             return ["verb": verb, "ok": false, "error": "could not create CGEventSource"]
         }
+        defer { recordSyntheticInput() }
         switch verb {
         case "move":
             let pt = CGPoint(x: (args["x"] as? Int) ?? 0, y: (args["y"] as? Int) ?? 0)
@@ -2244,6 +2936,7 @@ final class DesktopEngine: @unchecked Sendable {
             return ["verb": verb, "ok": true]
         case "click":
             let pt = CGPoint(x: (args["x"] as? Int) ?? 0, y: (args["y"] as? Int) ?? 0)
+            overlay.flashPoint(pt, color: NSColor(calibratedRed: 0.96, green: 0.62, blue: 0.04, alpha: 1.0))
             let btn = (args["button"] as? String) ?? "left"
             let count = max(1, min(3, (args["count"] as? Int) ?? 1))
             let (down, up, cgBtn): (CGEventType, CGEventType, CGMouseButton) = {
@@ -2290,6 +2983,7 @@ final class DesktopEngine: @unchecked Sendable {
         case "drag":
             let p1 = CGPoint(x: (args["x1"] as? Int) ?? 0, y: (args["y1"] as? Int) ?? 0)
             let p2 = CGPoint(x: (args["x2"] as? Int) ?? 0, y: (args["y2"] as? Int) ?? 0)
+            overlay.flashPoint(p1, color: NSColor(calibratedRed: 0.96, green: 0.62, blue: 0.04, alpha: 1.0))
             guard let d = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p1, mouseButton: .left),
                   let m = CGEvent(mouseEventSource: src, mouseType: .leftMouseDragged, mouseCursorPosition: p2, mouseButton: .left),
                   let u = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p2, mouseButton: .left) else {
@@ -2312,6 +3006,7 @@ final class DesktopEngine: @unchecked Sendable {
             return ["verb": verb, "ok": true]
         case "scroll":
             let pt = CGPoint(x: (args["x"] as? Int) ?? 0, y: (args["y"] as? Int) ?? 0)
+            overlay.flashPoint(pt, color: NSColor(calibratedRed: 0.23, green: 0.51, blue: 0.96, alpha: 1.0), duration: 0.45)
             let dx = Int32((args["dx"] as? Int) ?? 0)
             let dy = Int32((args["dy"] as? Int) ?? 0)
             if let moveEv = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
@@ -2388,6 +3083,11 @@ final class DesktopEngine: @unchecked Sendable {
         lock.lock()
         stopRequested = true
         lock.unlock()
+        overlay.showStatus(
+            "Gents · stopped",
+            color: NSColor(calibratedRed: 0.94, green: 0.27, blue: 0.27, alpha: 1.0),
+            holdSeconds: 1.4
+        )
         return ["stopped": true, "fake": fake]
     }
 }
@@ -2634,11 +3334,11 @@ final class AxTreeWalker {
     }
 
     func walkRoot(_ root: AXUIElement) {
-        walk(root, rawDepth: 0, semDepth: 0, inDialog: false)
+        walk(root, rawDepth: 0, semDepth: 0, inDialog: false, webOriginHost: nil)
     }
 
     private func append(role: String, title: String, label: String, inDialog: Bool, isPassword: Bool,
-                        el: AXUIElement, value: String, actions: [String]) {
+                        el: AXUIElement, value: String, actions: [String], externalUrl: Bool = false) {
         results.append(CachedElement(
             id: nextId, pid: pid, role: role,
             title: String(title.prefix(500)),
@@ -2646,7 +3346,8 @@ final class AxTreeWalker {
             inDialog: inDialog, isPassword: isPassword,
             frame: axFrameOf(el), axElement: el,
             value: String(value.prefix(500)),
-            actions: actions
+            actions: actions,
+            externalUrl: externalUrl
         ))
         nextId += 1
     }
@@ -2681,7 +3382,44 @@ final class AxTreeWalker {
         return texts.joined(separator: " · ")
     }
 
-    private func walk(_ el: AXUIElement, rawDepth: Int, semDepth: Int, inDialog: Bool) {
+    private static let sensitiveUrlSegments: [String] = [
+        "/confirm", "/verify", "/unsubscribe", "/delete", "/remove",
+        "/logout", "/signout", "/checkout", "/pay", "/oauth", "/authorize",
+    ]
+
+    private func axUrlString(_ el: AXUIElement) -> String? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXURLAttribute as CFString, &ref) == .success, let ref else {
+            return nil
+        }
+        if let url = ref as? URL { return url.absoluteString }
+        if let s = ref as? String { return s }
+        return nil
+    }
+
+    private func linkIsExternalOrSensitive(_ el: AXUIElement, webOriginHost: String?) -> Bool {
+        guard let raw = axUrlString(el)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return false
+        }
+        let lower = raw.lowercased()
+        if Self.sensitiveUrlSegments.contains(where: { lower.contains($0) }) {
+            return true
+        }
+        if lower.hasPrefix("#") || lower.hasPrefix("/") {
+            return false
+        }
+        guard let parsed = URL(string: raw), let scheme = parsed.scheme?.lowercased() else {
+            return true
+        }
+        if scheme == "http" || scheme == "https" {
+            guard let linkHost = parsed.host?.lowercased(), !linkHost.isEmpty else { return true }
+            guard let pageHost = webOriginHost?.lowercased(), !pageHost.isEmpty else { return true }
+            return linkHost != pageHost
+        }
+        return true
+    }
+
+    private func walk(_ el: AXUIElement, rawDepth: Int, semDepth: Int, inDialog: Bool, webOriginHost: String?) {
         if exhausted() { return }
         if rawDepth > budget.maxRawDepth || semDepth > budget.maxSemanticDepth {
             depthPruned += 1
@@ -2695,6 +3433,12 @@ final class AxTreeWalker {
         guard let n = axFetchNode(el) else { return }
         let role = n.role
         if role == "AXMenuBar" || role == "AXMenuBarItem" { return }
+        let currentOriginHost: String? = {
+            if role == "AXWebArea", let raw = axUrlString(el), let host = URL(string: raw)?.host?.lowercased(), !host.isEmpty {
+                return host
+            }
+            return webOriginHost
+        }()
         let nowInDialog = inDialog || role == "AXSheet" || n.subrole == "AXDialog" || n.subrole == "AXSystemDialog"
         let subLower = n.subrole.lowercased()
         let editable = AX_EDITABLE_TEXT_ROLES.contains(role)
@@ -2732,8 +3476,9 @@ final class AxTreeWalker {
         }
         if include {
             let acts = (actions ?? axActionNames(el)).filter { AX_REPORTED_ACTIONS.contains($0) }
+            let extUrl = (role == "AXLink") && linkIsExternalOrSensitive(el, webOriginHost: currentOriginHost)
             append(role: role, title: title, label: label, inDialog: nowInDialog, isPassword: false,
-                   el: el, value: value, actions: acts)
+                   el: el, value: value, actions: acts, externalUrl: extUrl)
         }
 
         var kids = n.children
@@ -2750,7 +3495,7 @@ final class AxTreeWalker {
         let nextSem = passThrough ? semDepth : semDepth + 1
         for child in kids {
             if exhausted() { break }
-            walk(child, rawDepth: rawDepth + 1, semDepth: nextSem, inDialog: nowInDialog)
+            walk(child, rawDepth: rawDepth + 1, semDepth: nextSem, inDialog: nowInDialog, webOriginHost: currentOriginHost)
         }
     }
 }
@@ -3074,8 +3819,10 @@ func captureScreenRegion(_ rect: CGRect, scale: CGFloat = 3.0) -> CGImage? {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let center = CGPoint(x: rect.midX, y: rect.midY)
             guard let display = content.displays.first(where: { $0.frame.contains(center) }) else { return }
+            let selfPid = ProcessInfo.processInfo.processIdentifier
             let excluded = content.windows.filter { win in
-                isProtectedCredentialApp(name: win.owningApplication?.applicationName, bundleId: win.owningApplication?.bundleIdentifier)
+                win.owningApplication?.processID == selfPid
+                    || isProtectedCredentialApp(name: win.owningApplication?.applicationName, bundleId: win.owningApplication?.bundleIdentifier)
             }
             let filter = SCContentFilter(display: display, excludingWindows: excluded)
             let local = rect.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
@@ -3282,17 +4029,22 @@ extension DesktopEngine {
     /// `AXPress`, then `AXPick`, then selecting the element or its enclosing
     /// row. Only falls back on `kAXErrorActionUnsupported` (-25206) so a busy
     /// app (`cannotComplete`) is never pressed twice.
-    func pressElementWithFallback(_ el: AXUIElement) -> (ok: Bool, status: Int32, via: String) {
-        let err = AXUIElementPerformAction(el, kAXPressAction as CFString)
-        if err == .success { return (true, 0, "AXPress") }
-        guard err == .actionUnsupported else { return (false, err.rawValue, "AXPress") }
-        if axActionNames(el).contains("AXPick") {
+    func pressElementWithFallback(_ el: AXUIElement, allowAncestorFallback: Bool = true) -> (ok: Bool, status: Int32, via: String) {
+        let supported = axActionNames(el)
+        if supported.isEmpty || supported.contains("AXPress") {
+            let err = AXUIElementPerformAction(el, kAXPressAction as CFString)
+            if err == .success { return (true, 0, "AXPress") }
+            guard err == .actionUnsupported else { return (false, err.rawValue, "AXPress") }
+        }
+        if supported.contains("AXPick") {
             let e2 = AXUIElementPerformAction(el, "AXPick" as CFString)
             if e2 == .success { return (true, 0, "AXPick") }
         }
-        let sel = selectElementFallback(el)
-        if sel.ok { return sel }
-        return (false, err.rawValue, "AXPress")
+        if allowAncestorFallback {
+            let sel = selectElementFallback(el)
+            if sel.ok { return sel }
+        }
+        return (false, AXError.actionUnsupported.rawValue, "AXPress")
     }
 
     /// Selects an `AXRow` the way a user click does: `AXSelectedRows` on the
@@ -3563,6 +4315,10 @@ func handleClient(clientFd: Int32, token: String, engine: DesktopEngine, fake: B
 
 func startServer(cfg: Config) {
     signal(SIGPIPE, SIG_IGN)
+    if !cfg.fake {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+    }
     let token = randomHexToken(byteCount: 32)
     let engine = DesktopEngine(fake: cfg.fake)
 

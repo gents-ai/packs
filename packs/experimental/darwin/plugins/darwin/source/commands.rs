@@ -356,6 +356,55 @@ fn parse_click_options(tokens: &[&str]) -> Result<(&'static str, u32), String> {
     Ok((button, count))
 }
 
+fn parse_label_element_command(
+    cleaned: &str,
+    verb: &str,
+    rest: &str,
+) -> Result<ParsedCommand, String> {
+    let (query, remainder) = parse_quoted_prefix(rest)
+        .map_err(|e| format!("{verb} label target needs a quoted string: {e}"))?;
+    let query = query.trim().to_owned();
+    if query.is_empty() || query.chars().count() > MAX_OCR_QUERY_CHARS {
+        return Err(format!(
+            "label target must be 1..={MAX_OCR_QUERY_CHARS} characters"
+        ));
+    }
+    if query.chars().any(char::is_control) {
+        return Err("label target cannot contain control characters".to_owned());
+    }
+    let mut role: Option<String> = None;
+    for tok in remainder.split_whitespace() {
+        if let Some(r) = tok.strip_prefix("role=") {
+            if role.is_some() {
+                return Err("duplicate role= option".to_owned());
+            }
+            if r.is_empty()
+                || r.len() > 48
+                || !r.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                return Err(format!("invalid role filter {r:?}"));
+            }
+            role = Some(r.to_owned());
+        } else {
+            return Err(format!("unexpected token {tok:?} after label target"));
+        }
+    }
+    let mut args = json!({"label_query": query});
+    if let Some(r) = role {
+        args["role"] = json!(r);
+    }
+    Ok(ParsedCommand {
+        raw: cleaned.to_owned(),
+        verb: verb.to_owned(),
+        class: VerbClass::ElementAct,
+        element_id: None,
+        text: None,
+        key_combo: None,
+        wait_ms: 0,
+        args,
+    })
+}
+
 fn ocr_click_command(raw: &str, target: Value, button: &str, count: u32) -> ParsedCommand {
     let mut args = target;
     args["button"] = json!(button);
@@ -566,6 +615,9 @@ pub fn parse_command_line(line: &str) -> Result<ParsedCommand, String> {
                     args: json!({"element_id": id}),
                 });
             }
+            if rest.starts_with('"') {
+                return parse_label_element_command(cleaned, "el_press", rest);
+            }
             let combo = normalize_key_combo(rest)?;
             Ok(ParsedCommand {
                 raw: cleaned.to_owned(),
@@ -578,6 +630,7 @@ pub fn parse_command_line(line: &str) -> Result<ParsedCommand, String> {
                 args: json!({"key": combo}),
             })
         }
+        "press_label" => parse_label_element_command(cleaned, "el_press", rest),
         "click_text" | "click_ocr" => {
             let (query, remainder) = parse_quoted_prefix(rest)
                 .map_err(|e| format!("click_text needs a quoted target text: {e}"))?;
@@ -593,9 +646,12 @@ pub fn parse_command_line(line: &str) -> Result<ParsedCommand, String> {
             Ok(ocr_click_command(cleaned, json!({"query": query}), button, count))
         }
         "select" => {
+            if rest.starts_with('"') {
+                return parse_label_element_command(cleaned, "el_select", rest);
+            }
             let toks: Vec<&str> = rest.split_whitespace().collect();
             if toks.len() != 1 {
-                return Err("select takes exactly #N".to_owned());
+                return Err("select takes #N or \"label\"".to_owned());
             }
             let id = parse_element_ref(toks[0])?;
             Ok(ParsedCommand {
@@ -628,9 +684,12 @@ pub fn parse_command_line(line: &str) -> Result<ParsedCommand, String> {
             })
         }
         "focus" => {
+            if rest.starts_with('"') {
+                return parse_label_element_command(cleaned, "el_focus", rest);
+            }
             let toks: Vec<&str> = rest.split_whitespace().collect();
             if toks.len() != 1 {
-                return Err("focus takes exactly #N".to_owned());
+                return Err("focus takes #N or \"label\"".to_owned());
             }
             let id = parse_element_ref(toks[0])?;
             Ok(ParsedCommand {

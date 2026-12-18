@@ -265,6 +265,9 @@ pub struct ElementMeta {
     /// OCR targets, the full recognized line. Context only: never part of the
     /// name floor (`combined_name`), so draft text cannot trip or clear it.
     pub value: String,
+    /// True when an `AXLink` points to a cross-origin/external URL or sensitive
+    /// action path (e.g. `/confirm`, `/verify`, `/unsubscribe`, `/checkout`).
+    pub external_url: bool,
 }
 
 impl ElementMeta {
@@ -281,6 +284,7 @@ impl ElementMeta {
         } else {
             v["value"].as_str().unwrap_or("").chars().take(240).collect()
         };
+        let external_url = v["external_url"].as_bool().unwrap_or(false);
         Self {
             role,
             title,
@@ -289,6 +293,7 @@ impl ElementMeta {
             is_password,
             frame,
             value,
+            external_url,
         }
     }
 
@@ -306,6 +311,7 @@ impl ElementMeta {
             is_password: false,
             frame: t.get("frame").filter(|f| f.is_object()).cloned(),
             value: line.chars().take(240).collect(),
+            external_url: false,
         }
     }
 
@@ -325,9 +331,16 @@ impl ElementMeta {
     }
 
     /// Benign non-button navigation controls (tabs, sidebar/list/tree rows,
-    /// disclosures) whose press/selection switches views rather than committing
-    /// an external side effect.
+    /// disclosures, in-app navigation links) whose press switches views rather
+    /// than committing an external side effect. URL-like link labels still
+    /// consult `gents/decision` via `text_has_url_scheme`.
     pub fn is_safe_navigation_control(&self) -> bool {
+        self.is_safe_selection_control() || self.role == "AXLink"
+    }
+
+    /// Selection-only controls where `select #N` will not walk up to press an
+    /// unassessed ancestor.
+    pub fn is_safe_selection_control(&self) -> bool {
         matches!(
             self.role.as_str(),
             "AXTab"
@@ -721,14 +734,15 @@ pub fn assess_static(
             FastPathKind::PointerNav,
         ),
         (VerbClass::ElementAct, Some(el)) => {
-            // Only grant ElementNav to `el_select` when the element itself is a
-            // safe navigation control so `selectElementFallback` cannot walk up
-            // ancestors and press an unassessed row/cell without decision gating.
+            // Only grant ElementNav to `el_select` on verified selection controls
+            // so `selectElementFallback` cannot walk up ancestors and press an
+            // unassessed row/cell without decision gating.
             let kind = if cmd.verb == "el_focus" {
                 FastPathKind::ElementNav
-            } else if matches!(cmd.verb.as_str(), "el_press" | "el_select")
-                && (el.is_safe_navigation_control()
-                    || (cmd.verb == "el_press" && el.is_safe_text_field()))
+            } else if cmd.verb == "el_select" && el.is_safe_selection_control() {
+                FastPathKind::ElementNav
+            } else if cmd.verb == "el_press"
+                && (el.is_safe_navigation_control() || el.is_safe_text_field())
             {
                 FastPathKind::ElementNav
             } else if cmd.verb == "el_type" && el.is_safe_text_field() {
@@ -736,8 +750,15 @@ pub fn assess_static(
             } else {
                 FastPathKind::Other
             };
-            let is_nav_or_url = el.is_navigation_or_command_field()
-                || cmd.text.as_deref().is_some_and(text_has_url_scheme);
+            // Address/URL/command-field exclusion protects typing (`el_type`)
+            // and external/raw URL links (`external_url` / `https://...`),
+            // without blocking switching to a benign tab whose title says "Terminal" or "Shell".
+            let is_nav_or_url = if cmd.verb == "el_type" {
+                el.is_navigation_or_command_field()
+                    || cmd.text.as_deref().is_some_and(text_has_url_scheme)
+            } else {
+                el.external_url || text_has_url_scheme(&name)
+            };
             let eligible = fast_path_eligible(
                 cmd.class,
                 kind,

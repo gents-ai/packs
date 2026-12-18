@@ -59,10 +59,22 @@ third-party packages.
   In `drive` mode, `click #o3` or `click_text "Leave Server"` clicks one of
   them; ambiguous/missing text returns `status: "ambiguous_target"` /
   `"unresolved_target"` and nothing runs.
-- Extra commands: `select #N` (background row/list selection), `paste "text"`
+- Extra commands: `press "label"` (optional `role=AXLink`), `focus "label"`,
+  and `select "label"` resolve live against the target app's current AX tree so
+  shifting `#N` numbers never hit a neighbour (failing closed on `ambiguous_target`
+  or `unresolved_target`). `select #N` (background row/list selection), `paste "text"`
   (drive; clipboard restored). Drive `type "text"` sends real keycodes for the
   current keyboard layout (Chromium/Electron need them) with a per-character
   unicode fallback.
+- Named-app capture & operator signals: passing `target_app` or `target_pid`
+  pins screen capture to that app's focused window (never leaking a window on top
+  of it). `observe` and `act` report `target_is_frontmost`, `operator_active`,
+  `operator_idle_secs`, and `external_change` when the target window's title
+  moved externally between calls.
+- Navigation fast path: `scroll`, `move`, `focus`, and benign non-dialog
+  `AXTab`/`AXRadioButton`/`AXRow`/`AXOutlineRow`/`AXTreeItem`/`AXDisclosureTriangle`/`AXLink`
+  (non-URL) presses fast-path without a decision call and work inside
+  `gents/script` loops.
 - `instant`: execute short phrases (`scroll down`, `next tab`, `zoom in`,
   `open Safari`, `press cmd+t`) through the same safety gate without planning.
 - `decide`: observe current state and ask `gents/decision` typed `questions`.

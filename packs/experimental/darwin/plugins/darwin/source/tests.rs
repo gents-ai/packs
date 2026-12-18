@@ -1292,3 +1292,152 @@ fn navigation_fast_path_skips_decision_while_buttons_and_risky_tabs_still_gate()
     .unwrap();
     assert_eq!(obs_body["compact"], true);
 }
+
+#[test]
+fn ax_link_channel_hop_and_terminal_tab_fast_path_while_url_links_still_gate() {
+    // 1. Benign sidebar channel link (`AXLink`) fast-paths even with `tool_calls: false`
+    //    (e.g. inside `gents/script` loops).
+    let link_inspect = json!({
+        "frame_seq": 40,
+        "target_pid": 6666,
+        "target_app": "ChatApp",
+        "elements": [
+            {"id": 1, "role": "AXLink", "title": "#general"},
+            {"id": 2, "role": "AXLink", "title": "https://example.test/verify/abc123"},
+            {"id": 3, "role": "AXRadioButton", "title": "Terminal — zsh"},
+            {"id": 4, "role": "AXLink", "title": "Continue", "external_url": true}
+        ]
+    })
+    .to_string();
+    let chan_out = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "lines": ["press #1"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": false,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": link_inspect}}
+    }))
+    .unwrap();
+    assert_eq!(chan_out["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
+    assert_eq!(chan_out["http_calls"]["state"]["safety_report"][0]["fast_path"], true);
+
+    // 2. Raw URL `AXLink` or external-URL `AXLink` ("Continue" -> external site) still consults `gents/decision`.
+    for line in ["press #2", "press #4"] {
+        let url_link = run(&json!({
+            "op": "act",
+            "mode": "background",
+            "lines": [line],
+            "service": service(),
+            "http_calls": true,
+            "tool_calls": true,
+            "state": {"phase": "inspecting"},
+            "http_results": {"worker": {"status": 200, "body": link_inspect}}
+        }))
+        .unwrap();
+        assert_eq!(url_link["tool_calls"]["requests"][0]["tool_name"], "decision", "{line} must consult decision");
+    }
+
+    // 3. A Terminal tab (`AXRadioButton` whose title says "Terminal") fast-paths cleanly.
+    let term_tab = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "lines": ["press #3"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": false,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": link_inspect}}
+    }))
+    .unwrap();
+    assert_eq!(term_tab["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
+    assert_eq!(term_tab["http_calls"]["state"]["safety_report"][0]["fast_path"], true);
+}
+
+#[test]
+fn press_by_label_resolves_live_fast_paths_or_fails_closed_on_ambiguity() {
+    // Round 1: `press "#general" role=AXLink` requests live label inspection on `/inspect_elements`.
+    let r1 = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "target_app": "ChatApp",
+        "lines": ["press \"#general\" role=AXLink"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": false
+    }))
+    .unwrap();
+    assert_eq!(r1["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/inspect_elements");
+    let r1_body: Value = serde_json::from_str(r1["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        r1_body["label_refs"],
+        json!([{"line_index": 0, "query": "#general", "verb": "el_press", "role": "AXLink"}])
+    );
+
+    // Round 2 (resolved unique AXLink): fast-paths straight to `/act` with the resolved fresh `element_id`!
+    let r2 = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "target_app": "ChatApp",
+        "lines": ["press \"#general\" role=AXLink"],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": false,
+        "state": {"phase": "inspecting"},
+        "http_results": {
+            "worker": {
+                "status": 200,
+                "body": json!({
+                    "frame_seq": 41,
+                    "target_pid": 6666,
+                    "target_app": "ChatApp",
+                    "elements": [],
+                    "label_targets": [{
+                        "line_index": 0,
+                        "status": "resolved",
+                        "element_id": 19,
+                        "frame_seq": 41,
+                        "element": {"id": 19, "role": "AXLink", "title": "#general"}
+                    }]
+                }).to_string()
+            }
+        }
+    }))
+    .unwrap();
+    assert_eq!(r2["http_calls"]["requests"][0]["url"], "http://127.0.0.1:18775/act");
+    let act_body: Value = serde_json::from_str(r2["http_calls"]["requests"][0]["body"].as_str().unwrap()).unwrap();
+    assert_eq!(act_body["commands"][0]["element_id"], 19);
+    assert_eq!(act_body["commands"][0]["args"]["element_id"], 19);
+
+    // Round 2 (ambiguous): fails closed with `ambiguous_target` and candidates.
+    let amb = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "target_app": "ChatApp",
+        "lines": ["press \"Server\""],
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": false,
+        "state": {"phase": "inspecting"},
+        "http_results": {
+            "worker": {
+                "status": 200,
+                "body": json!({
+                    "frame_seq": 42,
+                    "target_pid": 6666,
+                    "target_app": "ChatApp",
+                    "elements": [],
+                    "label_targets": [{
+                        "line_index": 0,
+                        "status": "ambiguous",
+                        "candidates": [{"id": 5, "role": "AXTreeItem", "title": "Server A"}, {"id": 6, "role": "AXTreeItem", "title": "Server B"}]
+                    }]
+                }).to_string()
+            }
+        }
+    }))
+    .unwrap();
+    assert_eq!(amb["ok"], false);
+    assert_eq!(amb["status"], "ambiguous_target");
+}
