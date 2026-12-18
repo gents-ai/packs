@@ -24,7 +24,9 @@ TimeoutStopSec=45
 # leaves it there): Environment=GENTS_DESKTOP_FOLLOW=0 keeps the agent silent.
 # Recordings (ffmpeg): Environment=GENTS_DESKTOP_RECORD_PILOT=1 records every
 # pilot batch as an audit trail; Environment=GENTS_DESKTOP_VIDEOS_DIR=/path
-# saves recordings there instead of $XDG_VIDEOS_DIR/gents/.
+# saves recordings there instead of $XDG_VIDEOS_DIR/gents/, and
+# Environment=GENTS_DESKTOP_PICTURES_DIR=/path screenshots instead of
+# $XDG_PICTURES_DIR/gents/.
 
 [Install]
 WantedBy=graphical-session.target

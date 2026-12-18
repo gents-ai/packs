@@ -17,8 +17,9 @@ use desktop_backend::{
 use desktop_core::protocol::{
     ActRequest, ActResponse, DaemonState, DoctorRequest, DoctorResponse, ErrorBody, ErrorCode,
     HelloRequest, HelloResponse, ObserveRequest, ObserveResponse, PROTOCOL_VERSION, RecordAction,
-    RecordRequest, RecordResponse, StatusRequest, StatusResponse, StopRequest, StopResponse,
-    WindowsRequest, WindowsResponse, check_protocol, paths,
+    RecordRequest, RecordResponse, ScreenshotRequest, ScreenshotResponse, StatusRequest,
+    StatusResponse, StopRequest, StopResponse, WindowsRequest, WindowsResponse, check_protocol,
+    paths,
 };
 use desktop_core::snapshot::StopLatch;
 use serde::Serialize;
@@ -56,6 +57,8 @@ pub struct AppState {
     pub view: crate::view::View,
     /// Screen recordings.
     pub recordings: crate::record::Recordings,
+    /// Saved screenshots.
+    pub screenshots: crate::screenshot::Screenshots,
     token: String,
     started_ms: u64,
 }
@@ -81,6 +84,7 @@ impl AppState {
             act_config: crate::act::ActConfig::default(),
             view: crate::view::View::default(),
             recordings: crate::record::Recordings::default(),
+            screenshots: crate::screenshot::Screenshots::default(),
             token,
             started_ms: now_ms(),
         }
@@ -130,6 +134,12 @@ impl AppState {
     /// Replaces the recorder.
     pub fn with_recordings(mut self, recordings: crate::record::Recordings) -> Self {
         self.recordings = recordings;
+        self
+    }
+
+    /// Replaces the screenshot saver.
+    pub fn with_screenshots(mut self, screenshots: crate::screenshot::Screenshots) -> Self {
+        self.screenshots = screenshots;
         self
     }
 
@@ -254,6 +264,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(paths::OBSERVE, post(observe))
         .route(paths::ACT, post(act))
         .route(paths::RECORD, post(record))
+        .route(paths::SCREENSHOT, post(screenshot))
         .fallback(|| async {
             ApiError::new(
                 StatusCode::NOT_FOUND,
@@ -317,6 +328,7 @@ async fn doctor(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<Doct
     checks.push(view_check(&st.view));
     checks.extend(session);
     checks.push(recording);
+    checks.push(st.screenshots.doctor());
     Ok(Json(DoctorResponse {
         daemon_version: DAEMON_VERSION.to_owned(),
         backend: st.compositor.name().to_owned(),
@@ -561,6 +573,45 @@ async fn record(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<Reco
             }
         }
     }
+}
+
+async fn screenshot(
+    State(st): State<Arc<AppState>>,
+    bytes: Bytes,
+) -> ApiResult<ScreenshotResponse> {
+    let req: ScreenshotRequest = body(&bytes)?;
+    if st.locked().await {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            ErrorCode::Locked,
+            "the session is locked; nothing is captured while it is",
+        ));
+    }
+    // Own task, like record: a disconnect during the prompt cancels nothing half-way.
+    let task = tokio::spawn(async move {
+        let prompt = crate::record::PromptCtx {
+            prompt: st.prompt.as_deref(),
+            activity: &st.activity,
+            timeout: st.act_config.prompt_timeout,
+            now_ms,
+        };
+        st.screenshots
+            .take(
+                &st.record_watch(),
+                Some(&prompt),
+                st.view.agent(),
+                req.target.unwrap_or_default(),
+            )
+            .await
+    });
+    let resp = task.await.map_err(|e| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::Internal,
+            format!("screenshot failed: {e}"),
+        )
+    })??;
+    Ok(Json(resp))
 }
 
 /// Serializes `v` as one compact JSON line (for the CLI).

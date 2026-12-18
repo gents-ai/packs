@@ -41,6 +41,8 @@ pub mod paths {
     pub const STATUS: &str = "/v1/status";
     /// Start, stop or query a screen recording.
     pub const RECORD: &str = "/v1/record";
+    /// Save a full-resolution screenshot.
+    pub const SCREENSHOT: &str = "/v1/screenshot";
 }
 
 /// Error parsing a `wN` / `#N` reference.
@@ -1111,6 +1113,34 @@ pub struct RecordResult {
     pub error: Option<String>,
 }
 
+/// `POST /v1/screenshot`: save one full-resolution PNG of a window or output.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenshotRequest {
+    /// Default `{"window": "agent"}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<RecordTarget>,
+}
+
+/// Reply to `/v1/screenshot`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenshotResponse {
+    /// The saved PNG.
+    pub path: String,
+    /// Width in pixels (native resolution).
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// File size.
+    pub bytes: u64,
+    /// What was captured, e.g. `w3 (chromium)` or `output eDP-1`.
+    #[serde(default)]
+    pub target: String,
+    /// A downscaled JPEG preview (at most 1280 px wide) for the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ImagePayload>,
+}
+
 /// Reply to `/v1/record`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RecordResponse {
@@ -1391,6 +1421,15 @@ mod tests {
             let r: RecordRequest = serde_json::from_value(bad).unwrap();
             assert!(r.validate().unwrap_err().contains(why));
         }
+        let s: ScreenshotRequest = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(s.target, None);
+        let s: ScreenshotRequest =
+            serde_json::from_value(json!({"target": {"output": "eDP-1"}})).unwrap();
+        assert_eq!(
+            s.target,
+            Some(RecordTarget::Output(OutputTarget::Named("eDP-1".into())))
+        );
+        assert!(serde_json::from_value::<ScreenshotRequest>(json!({"fps": 1})).is_err());
         // Additive pilot field.
         let p: PilotReport = serde_json::from_value(
             json!({"borrowed_focus": false, "restored": true, "detail": ""}),

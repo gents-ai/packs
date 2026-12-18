@@ -13,10 +13,10 @@ use recorder::testing::{CountingSink, FakeSource};
 
 use super::*;
 
-struct FakeComp {
-    desktop: Mutex<Desktop>,
-    locked: AtomicBool,
-    notes: Mutex<Vec<String>>,
+pub(crate) struct FakeComp {
+    pub(crate) desktop: Mutex<Desktop>,
+    pub(crate) locked: AtomicBool,
+    pub(crate) notes: Mutex<Vec<String>>,
 }
 
 #[async_trait]
@@ -52,7 +52,7 @@ impl Compositor for FakeComp {
     }
 }
 
-struct NoSession;
+pub(crate) struct NoSession;
 #[async_trait]
 impl SessionProbe for NoSession {
     async fn locked(&self) -> Option<bool> {
@@ -63,9 +63,9 @@ impl SessionProbe for NoSession {
     }
 }
 
-struct FakePrompt {
-    answer: PromptOutcome,
-    asked: Mutex<Vec<PromptRequest>>,
+pub(crate) struct FakePrompt {
+    pub(crate) answer: PromptOutcome,
+    pub(crate) asked: Mutex<Vec<PromptRequest>>,
 }
 
 #[async_trait]
@@ -118,7 +118,7 @@ impl EncoderFactory for FakeEncoder {
     }
 }
 
-fn win(n: u32, ws: &str, class: &str, focused: bool) -> WindowInfo {
+pub(crate) fn win(n: u32, ws: &str, class: &str, focused: bool) -> WindowInfo {
     WindowInfo {
         id: WindowRef::new(n).unwrap(),
         address: format!("0x{n}"),
@@ -137,7 +137,7 @@ fn win(n: u32, ws: &str, class: &str, focused: bool) -> WindowInfo {
 
 /// Operator on workspace 4 (foot, focused); the agent's chromium on the
 /// hidden `gents`; KeePassXC on workspace 5 (not in view).
-fn desktop() -> Desktop {
+pub(crate) fn desktop() -> Desktop {
     Desktop {
         monitors: vec![MonitorInfo {
             name: "eDP-1".into(),
@@ -262,11 +262,11 @@ impl Env {
     }
 }
 
-fn window(t: &str) -> RecordTarget {
+pub(crate) fn window(t: &str) -> RecordTarget {
     RecordTarget::Window(t.parse().unwrap())
 }
 
-fn code(e: &ApiError) -> ErrorCode {
+pub(crate) fn code(e: &ApiError) -> ErrorCode {
     e.body().code
 }
 

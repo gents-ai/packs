@@ -34,7 +34,7 @@ use desktop_backend::{
     BackendError, Compositor, ConfirmPrompt, Desktop, PromptOutcome, PromptRequest, SessionProbe,
 };
 use desktop_core::AgentWorkspace;
-use desktop_core::policy::{self, RecordSubject, Verdict, WindowMeta};
+use desktop_core::policy::{self, CaptureKind, RecordSubject, Verdict, WindowMeta};
 use desktop_core::protocol::{
     ErrorCode, ImagePayload, Mode, OutputTarget, RecordResult, RecordTarget, RecordTimings,
     RecordingStatus, WindowInfo, WindowTarget,
@@ -299,18 +299,49 @@ pub struct Recordings {
     slot: Arc<Mutex<Slot>>,
 }
 
-/// A target resolved against the live desktop.
+/// A target resolved against the live desktop (recordings and screenshots).
 #[derive(Debug, Clone)]
-struct Resolved {
-    label: String,
-    file_label: String,
-    subject: CaptureSubject,
-    window: Option<WindowInfo>,
-    output: Option<String>,
-    verdict: Verdict,
+pub(crate) struct Resolved {
+    /// For people and logs, e.g. `w3 (chromium)` or `output eDP-1`.
+    pub(crate) label: String,
+    /// For file names, e.g. `w3-chromium`.
+    pub(crate) file_label: String,
+    /// What the capture backend captures.
+    pub(crate) subject: CaptureSubject,
+    /// The window, for window targets.
+    pub(crate) window: Option<WindowInfo>,
+    /// The monitor, for output targets.
+    pub(crate) output: Option<String>,
+    /// The policy verdict.
+    pub(crate) verdict: Verdict,
 }
 
-fn err(status: StatusCode, code: ErrorCode, msg: impl Into<String>) -> ApiError {
+impl Resolved {
+    /// What the desktop prompt shows for `line`.
+    pub(crate) fn prompt(&self, line: String) -> PromptRequest {
+        PromptRequest {
+            line,
+            window_class: self.window.as_ref().map(|w| w.class.clone()),
+            window_title: self.window.as_ref().map(|w| w.title.clone()),
+            target: self
+                .output
+                .as_ref()
+                .map(|o| format!("the whole screen {o}")),
+            reason: String::new(),
+        }
+    }
+}
+
+/// Words for one kind of capture in replies and logs.
+const fn words(kind: CaptureKind) -> (&'static str, &'static str, &'static str) {
+    match kind {
+        // (noun, past participle, verb phrase)
+        CaptureKind::Recording => ("recording", "recorded", "record it"),
+        CaptureKind::Screenshot => ("screenshot", "captured", "take it"),
+    }
+}
+
+pub(crate) fn err(status: StatusCode, code: ErrorCode, msg: impl Into<String>) -> ApiError {
     ApiError::new(status, code, msg)
 }
 
@@ -335,15 +366,18 @@ pub fn denied_window_on(d: &Desktop, name: &str) -> bool {
     })
 }
 
-fn resolve(
+/// Resolves `target` on the live desktop and applies the policy for `kind`.
+pub(crate) fn resolve(
     d: &Desktop,
     target: &RecordTarget,
     agent: &AgentWorkspace,
+    kind: CaptureKind,
 ) -> Result<Resolved, ApiError> {
     match target {
         RecordTarget::Window(t) => {
             let w = crate::observe::pick_window(&d.windows, *t, agent)?;
-            let verdict = policy::record_verdict(
+            let verdict = policy::capture_verdict(
+                kind,
                 RecordSubject::Window(WindowMeta {
                     class: &w.class,
                     title: &w.title,
@@ -391,7 +425,8 @@ fn resolve(
                         )
                     })?,
             };
-            let verdict = policy::record_verdict(
+            let verdict = policy::capture_verdict(
+                kind,
                 RecordSubject::Output {
                     denied_window_visible: denied_window_on(d, &name),
                 },
@@ -409,9 +444,10 @@ fn resolve(
     }
 }
 
-/// Applies a record verdict: refuses while locked, refuses denies, asks the
+/// Applies a capture verdict: refuses while locked, refuses denies, asks the
 /// operator for confirms (`prompt: None` = no prompt can be shown).
 pub async fn authorize(
+    kind: CaptureKind,
     verdict: Verdict,
     locked: bool,
     prompt: Option<&PromptCtx<'_>>,
@@ -422,7 +458,10 @@ pub async fn authorize(
         return Err(err(
             StatusCode::CONFLICT,
             ErrorCode::Locked,
-            "the session is locked; nothing is recorded while it is",
+            format!(
+                "the session is locked; nothing is {} while it is",
+                words(kind).1
+            ),
         ));
     }
     let reason = match verdict {
@@ -431,7 +470,12 @@ pub async fn authorize(
             return Err(err(
                 StatusCode::FORBIDDEN,
                 ErrorCode::Denied,
-                format!("{}: {}; never recorded", reason.code(), reason.message()),
+                format!(
+                    "{}: {}; never {}",
+                    reason.code(),
+                    reason.message(),
+                    words(kind).1
+                ),
             ));
         }
         Verdict::Confirm { reason } => reason,
@@ -440,7 +484,10 @@ pub async fn authorize(
         err(
             StatusCode::CONFLICT,
             ErrorCode::NeedsConfirmation,
-            format!("prompt_unavailable: {m}; ask the operator to record it themselves"),
+            format!(
+                "prompt_unavailable: {m}; ask the operator to {} themselves",
+                words(kind).2
+            ),
         )
     };
     let Some(ctx) = prompt else {
@@ -464,13 +511,16 @@ pub async fn authorize(
         ..req.clone()
     };
     let outcome = p.confirm(&req, ctx.timeout, cancelled).await;
-    tracing::info!(?outcome, "recording confirmation");
+    tracing::info!(?outcome, kind = words(kind).0, "capture confirmation");
     match outcome {
         PromptOutcome::Allow => Ok(()),
         PromptOutcome::Deny | PromptOutcome::Closed => Err(err(
             StatusCode::FORBIDDEN,
             ErrorCode::Denied,
-            "denied_by_operator: the operator denied this recording",
+            format!(
+                "denied_by_operator: the operator denied this {}",
+                words(kind).0
+            ),
         )),
         PromptOutcome::Cancelled => Err(err(
             StatusCode::CONFLICT,
@@ -684,22 +734,24 @@ impl Recordings {
         let stopped = || watch.latch.current() != generation;
 
         let desktop = watch.compositor.desktop().await?;
-        let mut r = resolve(&desktop, &req.target, agent)?;
+        let mut r = resolve(&desktop, &req.target, agent, CaptureKind::Recording)?;
         if req.pilot && matches!(r.verdict, Verdict::Confirm { .. }) {
             // The operator opted into pilot audit recordings.
             r.verdict = Verdict::Allow;
         }
-        let what = PromptRequest {
-            line: format!(
-                "record {} at {} fps for up to {} s",
-                r.label, req.fps, req.max_secs
-            ),
-            window_class: r.window.as_ref().map(|w| w.class.clone()),
-            window_title: r.window.as_ref().map(|w| w.title.clone()),
-            target: r.output.as_ref().map(|o| format!("the whole screen {o}")),
-            reason: String::new(),
-        };
-        authorize(r.verdict, watch.locked().await, prompt, &what, &stopped).await?;
+        let what = r.prompt(format!(
+            "record {} at {} fps for up to {} s",
+            r.label, req.fps, req.max_secs
+        ));
+        authorize(
+            CaptureKind::Recording,
+            r.verdict,
+            watch.locked().await,
+            prompt,
+            &what,
+            &stopped,
+        )
+        .await?;
         if stopped() {
             return Err(err(
                 StatusCode::CONFLICT,
@@ -1021,4 +1073,4 @@ pub fn pilot_target(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

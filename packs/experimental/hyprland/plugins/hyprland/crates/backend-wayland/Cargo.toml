@@ -18,11 +18,11 @@ wayland-protocols-misc = { version = "0.3", features = ["client"] }
 # Pure-Rust XKB (MIT OR Apache-2.0): parses the seat keymap for text/chord mapping.
 kbvm = { version = "0.2", default-features = false }
 rustix = { version = "1", default-features = false, features = ["std", "fs", "event", "process"] }
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 fast_image_resize = { version = "5", default-features = false }
 
 [dev-dependencies]
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 # The workspace forbids `unsafe`; this crate keeps the same policy (no unsafe at
 # all: captured pixels are read from the memfd with `pread` instead of `mmap`).

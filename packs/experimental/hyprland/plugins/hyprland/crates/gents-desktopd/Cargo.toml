@@ -1,6 +1,6 @@
 [package]
 name = "gents-desktopd"
-description = "gents-desktop daemon: loopback HTTP API over the Hyprland backend (observe, act, pilot, record), plus its CLI (run, attach, status, stop, doctor, windows)."
+description = "gents-desktop daemon: loopback HTTP API over the Hyprland backend (observe, act, pilot, record, screenshot), plus its CLI (run, attach, status, stop, doctor, windows)."
 version.workspace = true
 edition.workspace = true
 # backend-wayland (kbvm 0.2) needs Rust 1.95.
@@ -43,6 +43,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
 tokio = { workspace = true, features = ["process"] }
 
 [lints]

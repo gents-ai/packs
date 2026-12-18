@@ -12,6 +12,8 @@
 //! - [`pilot_input`]: the Wayland virtual pointer/keyboard adapter for pilot.
 //! - [`record`]: `/v1/record`, screen recordings of a window or output
 //!   (capture stream → ffmpeg), the recording policy and pilot audit recordings.
+//! - [`screenshot`]: `/v1/screenshot`, saved full-resolution PNGs (same
+//!   targets, policy and prompt as recordings).
 //! - [`apps`]: `.desktop` entries for `launch`.
 //! - [`view`]: the agent workspace and follow view.
 //! - [`client`]: HTTP client used by the CLI and `attach`.
@@ -25,6 +27,7 @@ pub mod observe;
 pub mod pilot_input;
 pub mod record;
 pub mod runtime;
+pub mod screenshot;
 pub mod server;
 pub mod session;
 pub mod view;

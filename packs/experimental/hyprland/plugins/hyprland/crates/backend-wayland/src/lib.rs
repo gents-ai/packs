@@ -23,7 +23,9 @@ pub use capture::{
     CaptureError, CaptureStream, CaptureTarget, Capturer, OutputInfo, StreamFrame, ToplevelInfo,
 };
 pub use discovery::{DiscoveryError, find_socket};
-pub use encode::{CaptureOpts, CaptureTimings, CapturedImage, PixelFormat, RawImage, Transform};
+pub use encode::{
+    CaptureOpts, CaptureTimings, CapturedImage, EncodedPng, PixelFormat, RawImage, Transform,
+};
 pub use input::{
     ChordMods, InputError, InputOptions, KeyStroke, KeymapError, KeymapIndex, LayoutBox,
     PointerButton, SeatInput, SeatKeymap, VirtualKeyboard, VirtualPointer,

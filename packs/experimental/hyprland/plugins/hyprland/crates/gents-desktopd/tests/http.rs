@@ -166,7 +166,11 @@ async fn hello_doctor_and_windows() {
         .await
         .unwrap();
     let names: Vec<_> = d.checks.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, ["fake", "agent_view", "a11y", "recording"]);
+    assert_eq!(
+        names,
+        ["fake", "agent_view", "a11y", "recording", "screenshots"]
+    );
+    assert_eq!(d.checks[4].status, CheckStatus::Skipped);
     assert_eq!(
         d.checks[3].status,
         CheckStatus::Skipped,
@@ -285,6 +289,24 @@ async fn record_validates_and_is_refused_while_locked() {
         .await
         .unwrap_err();
     assert_eq!(api_err(e), (StatusCode::CONFLICT, ErrorCode::Locked));
+    let e = post::<_, serde_json::Value>(&url, paths::SCREENSHOT, TOKEN, &serde_json::json!({}), T)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        api_err(e),
+        (StatusCode::CONFLICT, ErrorCode::Locked),
+        "screenshot"
+    );
+    let e = post::<_, serde_json::Value>(
+        &url,
+        paths::SCREENSHOT,
+        TOKEN,
+        &serde_json::json!({"target": {"window": "w2"}, "fps": 1}),
+        T,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(api_err(e), (StatusCode::BAD_REQUEST, ErrorCode::BadRequest));
     let stop = serde_json::json!({"action": "stop"});
     let e = post::<_, RecordResponse>(&url, paths::RECORD, TOKEN, &stop, T)
         .await

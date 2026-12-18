@@ -212,6 +212,9 @@ pub enum Reason {
     NonDesktopLaunch,
     /// Confirm: recording a window outside the agent workspace, or a whole output.
     RecordOutsideAgentWorkspace,
+    /// Confirm: saving a screenshot of a window outside the agent workspace,
+    /// or of a whole output.
+    ScreenshotOutsideAgentWorkspace,
 }
 
 impl Reason {
@@ -232,6 +235,7 @@ impl Reason {
             Self::MultilineTerminalText => "multiline_terminal_text",
             Self::NonDesktopLaunch => "non_desktop_launch",
             Self::RecordOutsideAgentWorkspace => "record_outside_agent_workspace",
+            Self::ScreenshotOutsideAgentWorkspace => "screenshot_outside_agent_workspace",
         }
     }
 
@@ -259,6 +263,7 @@ impl Reason {
                 | Self::MultilineTerminalText
                 | Self::NonDesktopLaunch
                 | Self::RecordOutsideAgentWorkspace
+                | Self::ScreenshotOutsideAgentWorkspace
         )
     }
 
@@ -284,6 +289,9 @@ impl Reason {
             }
             Self::RecordOutsideAgentWorkspace => {
                 "recording a window outside the agent workspace, or a whole screen, needs confirmation"
+            }
+            Self::ScreenshotOutsideAgentWorkspace => {
+                "saving a screenshot of a window outside the agent workspace, or of a whole screen, needs confirmation"
             }
         }
     }
@@ -474,7 +482,26 @@ pub fn findings(cmd: &Command, ctx: &Context<'_>) -> Vec<Verdict> {
     out
 }
 
-/// What a screen recording would capture.
+/// What is being saved: a video or a still image (same rules, own reason).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CaptureKind {
+    /// A screen recording.
+    Recording,
+    /// A saved screenshot.
+    Screenshot,
+}
+
+impl CaptureKind {
+    /// The reason a capture outside the agent workspace asks with.
+    pub const fn outside_reason(self) -> Reason {
+        match self {
+            Self::Recording => Reason::RecordOutsideAgentWorkspace,
+            Self::Screenshot => Reason::ScreenshotOutsideAgentWorkspace,
+        }
+    }
+}
+
+/// What a screen recording or saved screenshot would capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordSubject<'a> {
     /// One window.
@@ -493,8 +520,18 @@ pub enum RecordSubject<'a> {
 /// every output ask the operator first. The lock state is the caller's
 /// (recording is refused while locked).
 pub fn record_verdict(subject: RecordSubject<'_>, agent_workspace: &str) -> Verdict {
+    capture_verdict(CaptureKind::Recording, subject, agent_workspace)
+}
+
+/// [`record_verdict`]'s rules for either kind of capture; only the confirm
+/// reason differs (`screenshot_outside_agent_workspace` for screenshots).
+pub fn capture_verdict(
+    kind: CaptureKind,
+    subject: RecordSubject<'_>,
+    agent_workspace: &str,
+) -> Verdict {
     let confirm = Verdict::Confirm {
-        reason: Reason::RecordOutsideAgentWorkspace,
+        reason: kind.outside_reason(),
     };
     match subject {
         RecordSubject::Window(w) if is_own_prompt(w.class) => Verdict::Deny {
@@ -1180,6 +1217,31 @@ mod tests {
             }
         );
         assert!(Reason::RecordOutsideAgentWorkspace.is_confirm());
+        // Screenshots: the same branches, their own reason.
+        let shot = |s| capture_verdict(CaptureKind::Screenshot, s, "gents");
+        let shot_confirm = Verdict::Confirm {
+            reason: Reason::ScreenshotOutsideAgentWorkspace,
+        };
+        assert_eq!(shot(w("chromium", "gents")), Verdict::Allow);
+        assert_eq!(shot(w("chromium", "4")), shot_confirm);
+        assert_eq!(shot(out(false)), shot_confirm);
+        assert_eq!(
+            shot(out(true)),
+            Verdict::Deny {
+                reason: Reason::DeniedWindowClass
+            }
+        );
+        assert_eq!(
+            shot(w("Bitwarden", "gents")),
+            Verdict::Deny {
+                reason: Reason::DeniedWindowClass
+            }
+        );
+        assert_eq!(
+            Reason::ScreenshotOutsideAgentWorkspace.code(),
+            "screenshot_outside_agent_workspace"
+        );
+        assert!(Reason::ScreenshotOutsideAgentWorkspace.is_confirm());
         assert_eq!(
             Reason::RecordOutsideAgentWorkspace.code(),
             "record_outside_agent_workspace"

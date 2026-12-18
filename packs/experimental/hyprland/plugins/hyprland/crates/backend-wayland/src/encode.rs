@@ -8,6 +8,7 @@
 use std::time::{Duration, Instant};
 
 use fast_image_resize as fir;
+use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
 use image::{ExtendedColorType, ImageEncoder, RgbImage, codecs::jpeg::JpegEncoder, imageops};
 use thiserror::Error;
 
@@ -296,9 +297,60 @@ pub fn encode(raw: &RawImage, opts: &CaptureOpts) -> Result<CapturedImage, Encod
     })
 }
 
+/// A full-resolution PNG (saved screenshots).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodedPng {
+    /// PNG bytes.
+    pub png: Vec<u8>,
+    /// Upright width (native pixels, never downscaled).
+    pub width: u32,
+    /// Upright height.
+    pub height: u32,
+}
+
+/// Encodes `raw` as an upright RGB PNG at native resolution (fast
+/// compression; screenshots are mostly flat UI).
+pub fn encode_png(raw: &RawImage) -> Result<EncodedPng, EncodeError> {
+    let src = packed(raw)?;
+    let rgb = to_rgb(&src, raw.format.red_first());
+    let img = RgbImage::from_raw(raw.width, raw.height, rgb).ok_or(EncodeError::BadBuffer {
+        width: raw.width,
+        height: raw.height,
+        stride: raw.stride,
+        got: raw.data.len(),
+    })?;
+    let img = untransform(img, raw.transform);
+    let (width, height) = img.dimensions();
+    let mut png = Vec::with_capacity((width * height) as usize);
+    PngEncoder::new_with_quality(&mut png, CompressionType::Fast, PngFilter::Adaptive)
+        .write_image(img.as_raw(), width, height, ExtendedColorType::Rgb8)?;
+    Ok(EncodedPng { png, width, height })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn png_is_full_resolution_upright_and_lossless() {
+        let mut r = raw(300, 200, 300 * 4 + 16, Transform::Normal);
+        // One red pixel (BGRX) at (7, 3).
+        let i = (3 * r.stride + 7 * 4) as usize;
+        r.data[i..i + 4].copy_from_slice(&[0, 0, 255, 0]);
+        let p = encode_png(&r).unwrap();
+        assert_eq!((p.width, p.height), (300, 200));
+        assert!(p.png.starts_with(b"\x89PNG"));
+        let back = image::load_from_memory(&p.png).unwrap().to_rgb8();
+        assert_eq!(back.dimensions(), (300, 200));
+        assert_eq!(back.get_pixel(7, 3).0, [255, 0, 0]);
+        assert_eq!(back.get_pixel(8, 3).0, [10, 50, 200], "exact colours");
+        // Rotated buffers come out upright; nothing is downscaled.
+        let p = encode_png(&raw(200, 3000, 800, Transform::Rotate90)).unwrap();
+        assert_eq!((p.width, p.height), (3000, 200));
+        let mut short = raw(10, 10, 40, Transform::Normal);
+        short.data.truncate(10);
+        assert!(encode_png(&short).is_err());
+    }
 
     #[test]
     fn target_sizes() {

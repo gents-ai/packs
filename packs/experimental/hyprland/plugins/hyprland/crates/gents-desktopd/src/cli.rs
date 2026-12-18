@@ -53,14 +53,19 @@ pub async fn shutdown_signal() {
     }
 }
 
+/// Where `run` saves files.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SaveDirs {
+    /// Recordings instead of `$XDG_VIDEOS_DIR/gents/`.
+    pub videos: Option<std::path::PathBuf>,
+    /// Screenshots instead of `$XDG_PICTURES_DIR/gents/`.
+    pub pictures: Option<std::path::PathBuf>,
+}
+
 /// `gents-desktopd run`: serve the API until SIGTERM/SIGINT; a running
-/// recording is finalised before it exits. `videos_dir` overrides where
-/// recordings go.
-pub async fn run(
-    rt: &RuntimeDir,
-    port: u16,
-    videos_dir: Option<std::path::PathBuf>,
-) -> anyhow::Result<()> {
+/// recording is finalised before it exits. `dirs` overrides where recordings
+/// and screenshots go.
+pub async fn run(rt: &RuntimeDir, port: u16, dirs: SaveDirs) -> anyhow::Result<()> {
     rt.create()
         .with_context(|| format!("cannot create runtime dir {}", rt.path().display()))?;
     let token = rt
@@ -88,15 +93,16 @@ pub async fn run(
     let capture: Arc<dyn desktop_backend::WindowCapture> = wayland.clone();
     // Recordings share the capture connection; ffmpeg is probed on first use.
     let record_settings =
-        crate::record::RecordSettings::from_env(|k| std::env::var(k).ok(), videos_dir)
+        crate::record::RecordSettings::from_env(|k| std::env::var(k).ok(), dirs.videos)
             .map_err(|e| anyhow::anyhow!(e))?;
     let recordings = crate::record::Recordings::new(
         record_settings,
         Some(crate::record::RecordBackends {
-            opener: wayland,
+            opener: wayland.clone(),
             encoder: Arc::new(crate::record::Ffmpeg::default()),
         }),
     );
+    let screenshots = crate::screenshot::Screenshots::new(dirs.pictures, Some(wayland));
     let a11y: Arc<dyn desktop_backend::Accessibility> =
         Arc::new(crate::observe::AtspiAccessibility::default());
     let prompt: Arc<dyn desktop_backend::ConfirmPrompt> =
@@ -112,7 +118,8 @@ pub async fn run(
             .with_prompt(Some(prompt))
             .with_input(Some(input))
             .with_view(view)
-            .with_recordings(recordings),
+            .with_recordings(recordings)
+            .with_screenshots(screenshots),
     );
     tokio::spawn(follow_events(locator, hypr));
 

@@ -1,5 +1,6 @@
-//! Where recordings go: `$XDG_VIDEOS_DIR/gents/` (from the environment or
-//! `user-dirs.dirs`), else `~/Videos/gents/`; files are
+//! Where recordings and screenshots go: `$XDG_VIDEOS_DIR/gents/` and
+//! `$XDG_PICTURES_DIR/gents/` (from the environment or `user-dirs.dirs`),
+//! else `~/Videos/gents/` and `~/Pictures/gents/`; files are
 //! `gents-YYYYmmdd-HHMMSS-<target>.<ext>`, created `0600` (a new directory
 //! `0700`).
 
@@ -14,9 +15,43 @@ pub const SUBDIR: &str = "gents";
 /// Reads `XDG_VIDEOS_DIR` from a `user-dirs.dirs` text (`$HOME` expanded;
 /// only absolute results count).
 pub fn parse_user_dirs(text: &str, home: &Path) -> Option<PathBuf> {
+    parse_user_dir(UserDir::Videos, text, home)
+}
+
+/// An XDG user directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserDir {
+    /// `XDG_VIDEOS_DIR`, default `~/Videos` (recordings).
+    Videos,
+    /// `XDG_PICTURES_DIR`, default `~/Pictures` (screenshots).
+    Pictures,
+}
+
+impl UserDir {
+    /// The variable name, e.g. `XDG_VIDEOS_DIR`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Videos => "XDG_VIDEOS_DIR",
+            Self::Pictures => "XDG_PICTURES_DIR",
+        }
+    }
+
+    /// The fallback below `$HOME`.
+    pub const fn fallback(self) -> &'static str {
+        match self {
+            Self::Videos => "Videos",
+            Self::Pictures => "Pictures",
+        }
+    }
+}
+
+/// Reads `dir`'s variable from a `user-dirs.dirs` text (`$HOME` expanded;
+/// only absolute results count).
+pub fn parse_user_dir(dir: UserDir, text: &str, home: &Path) -> Option<PathBuf> {
+    let prefix = format!("{}=", dir.key());
     for line in text.lines() {
         let line = line.trim();
-        let Some(v) = line.strip_prefix("XDG_VIDEOS_DIR=") else {
+        let Some(v) = line.strip_prefix(prefix.as_str()) else {
             continue;
         };
         let v = v.trim().trim_matches('"');
@@ -36,8 +71,17 @@ pub fn videos_dir(
     get: impl Fn(&str) -> Option<String>,
     read: impl Fn(&Path) -> Option<String>,
 ) -> Option<PathBuf> {
+    user_dir(UserDir::Videos, get, read)
+}
+
+/// [`videos_dir`] for any [`UserDir`].
+pub fn user_dir(
+    dir: UserDir,
+    get: impl Fn(&str) -> Option<String>,
+    read: impl Fn(&Path) -> Option<String>,
+) -> Option<PathBuf> {
     let home = PathBuf::from(get("HOME").filter(|h| h.starts_with('/'))?);
-    if let Some(v) = get("XDG_VIDEOS_DIR")
+    if let Some(v) = get(dir.key())
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
     {
@@ -47,19 +91,32 @@ pub fn videos_dir(
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| home.join(".config"));
-    if let Some(v) = read(&config.join("user-dirs.dirs")).and_then(|t| parse_user_dirs(&t, &home)) {
+    if let Some(v) =
+        read(&config.join("user-dirs.dirs")).and_then(|t| parse_user_dir(dir, &t, &home))
+    {
         return Some(v);
     }
-    Some(home.join("Videos"))
+    Some(home.join(dir.fallback()))
 }
 
 /// The recordings directory: `override_dir` as given, else
 /// [`videos_dir`]`/gents`.
 pub fn recordings_dir(override_dir: Option<&Path>) -> Option<PathBuf> {
+    gents_dir(UserDir::Videos, override_dir)
+}
+
+/// The screenshots directory: `override_dir` as given, else
+/// `$XDG_PICTURES_DIR/gents` (default `~/Pictures/gents`).
+pub fn screenshots_dir(override_dir: Option<&Path>) -> Option<PathBuf> {
+    gents_dir(UserDir::Pictures, override_dir)
+}
+
+fn gents_dir(dir: UserDir, override_dir: Option<&Path>) -> Option<PathBuf> {
     if let Some(d) = override_dir {
         return Some(d.to_path_buf());
     }
-    videos_dir(
+    user_dir(
+        dir,
         |k| std::env::var(k).ok(),
         |p| std::fs::read_to_string(p).ok(),
     )
@@ -186,6 +243,40 @@ mod tests {
         assert_eq!(
             recordings_dir(Some(Path::new("/tmp/rec"))),
             Some(PathBuf::from("/tmp/rec"))
+        );
+        assert_eq!(
+            screenshots_dir(Some(Path::new("/tmp/shots"))),
+            Some(PathBuf::from("/tmp/shots"))
+        );
+        // Pictures: same lookup, its own key and fallback.
+        let both = |p: &Path| {
+            (p == Path::new("/home/op/.config/user-dirs.dirs")).then(|| {
+                "XDG_VIDEOS_DIR=\"$HOME/Vids\"\nXDG_PICTURES_DIR=\"$HOME/Pics\"".to_owned()
+            })
+        };
+        assert_eq!(
+            user_dir(UserDir::Pictures, env(&[("HOME", "/home/op")]), both),
+            Some(PathBuf::from("/home/op/Pics"))
+        );
+        assert_eq!(
+            user_dir(UserDir::Videos, env(&[("HOME", "/home/op")]), both),
+            Some(PathBuf::from("/home/op/Vids"))
+        );
+        assert_eq!(
+            user_dir(UserDir::Pictures, env(&[("HOME", "/home/op")]), none),
+            Some(PathBuf::from("/home/op/Pictures"))
+        );
+        assert_eq!(
+            user_dir(
+                UserDir::Pictures,
+                env(&[("HOME", "/home/op"), ("XDG_PICTURES_DIR", "/p")]),
+                both
+            ),
+            Some(PathBuf::from("/p"))
+        );
+        assert_eq!(
+            file_name("20261218-031500", "w5-chromium", "png"),
+            "gents-20261218-031500-w5-chromium.png"
         );
     }
 
