@@ -429,6 +429,7 @@ async fn status(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<Stat
         since_ms,
         locked: st.locked().await,
         daemon_version: DAEMON_VERSION.to_owned(),
+        recording: None,
     }))
 }
 

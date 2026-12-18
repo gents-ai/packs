@@ -210,6 +210,8 @@ pub enum Reason {
     MultilineTerminalText,
     /// Confirm: launch of something that is not a `.desktop` entry.
     NonDesktopLaunch,
+    /// Confirm: recording a window outside the agent workspace, or a whole output.
+    RecordOutsideAgentWorkspace,
 }
 
 impl Reason {
@@ -229,6 +231,7 @@ impl Reason {
             Self::DestructiveAction => "destructive_action",
             Self::MultilineTerminalText => "multiline_terminal_text",
             Self::NonDesktopLaunch => "non_desktop_launch",
+            Self::RecordOutsideAgentWorkspace => "record_outside_agent_workspace",
         }
     }
 
@@ -255,6 +258,7 @@ impl Reason {
                 | Self::DestructiveAction
                 | Self::MultilineTerminalText
                 | Self::NonDesktopLaunch
+                | Self::RecordOutsideAgentWorkspace
         )
     }
 
@@ -277,6 +281,9 @@ impl Reason {
             Self::MultilineTerminalText => "multi-line text into a terminal needs confirmation",
             Self::NonDesktopLaunch => {
                 "launching something that is not a .desktop entry needs confirmation"
+            }
+            Self::RecordOutsideAgentWorkspace => {
+                "recording a window outside the agent workspace, or a whole screen, needs confirmation"
             }
         }
     }
@@ -465,6 +472,48 @@ pub fn findings(cmd: &Command, ctx: &Context<'_>) -> Vec<Verdict> {
         confirm(Reason::NonDesktopLaunch);
     }
     out
+}
+
+/// What a screen recording would capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordSubject<'a> {
+    /// One window.
+    Window(WindowMeta<'a>),
+    /// A whole output (monitor).
+    Output {
+        /// A deny-listed window (password manager, …) is visible on it now.
+        denied_window_visible: bool,
+    },
+}
+
+/// The verdict for starting a screen recording. A deny-listed window (or the
+/// daemon's own prompt) is never recorded, and neither is an output showing
+/// one; a window on the agent workspace (`agent_workspace` as `j/clients`
+/// names it; empty: unknown) records without asking; any other window and
+/// every output ask the operator first. The lock state is the caller's
+/// (recording is refused while locked).
+pub fn record_verdict(subject: RecordSubject<'_>, agent_workspace: &str) -> Verdict {
+    let confirm = Verdict::Confirm {
+        reason: Reason::RecordOutsideAgentWorkspace,
+    };
+    match subject {
+        RecordSubject::Window(w) if is_own_prompt(w.class) => Verdict::Deny {
+            reason: Reason::OwnPrompt,
+        },
+        RecordSubject::Window(w) if is_denied_class(w.class) => Verdict::Deny {
+            reason: Reason::DeniedWindowClass,
+        },
+        RecordSubject::Window(w) if !agent_workspace.is_empty() && w.workspace == agent_workspace => {
+            Verdict::Allow
+        }
+        RecordSubject::Window(_) => confirm,
+        RecordSubject::Output {
+            denied_window_visible: true,
+        } => Verdict::Deny {
+            reason: Reason::DeniedWindowClass,
+        },
+        RecordSubject::Output { .. } => confirm,
+    }
 }
 
 /// The verdict for `cmd`: the most severe of its [`findings`], else `Allow`.
@@ -1082,6 +1131,50 @@ mod tests {
         assert_eq!(reason("key space to w1", &ctx), confirm);
         assert_eq!(reason("key ctrl+Return", &ctx), None);
         assert_eq!(reason("focus #1", &ctx), None);
+    }
+
+    #[test]
+    fn record_verdicts() {
+        let w = |class, workspace| {
+            RecordSubject::Window(WindowMeta {
+                class,
+                title: "t",
+                workspace,
+            })
+        };
+        let confirm = Verdict::Confirm {
+            reason: Reason::RecordOutsideAgentWorkspace,
+        };
+        assert_eq!(record_verdict(w("chromium", "gents"), "gents"), Verdict::Allow);
+        assert_eq!(record_verdict(w("chromium", "4"), "gents"), confirm);
+        assert_eq!(record_verdict(w("chromium", "gents"), ""), confirm, "unknown agent workspace");
+        assert_eq!(
+            record_verdict(w("org.keepassxc.KeePassXC", "gents"), "gents"),
+            Verdict::Deny {
+                reason: Reason::DeniedWindowClass
+            }
+        );
+        assert_eq!(
+            record_verdict(w("gents-desktop-prompt", "gents"), "gents"),
+            Verdict::Deny {
+                reason: Reason::OwnPrompt
+            }
+        );
+        let out = |denied| RecordSubject::Output {
+            denied_window_visible: denied,
+        };
+        assert_eq!(record_verdict(out(false), "gents"), confirm);
+        assert_eq!(
+            record_verdict(out(true), "gents"),
+            Verdict::Deny {
+                reason: Reason::DeniedWindowClass
+            }
+        );
+        assert!(Reason::RecordOutsideAgentWorkspace.is_confirm());
+        assert_eq!(
+            Reason::RecordOutsideAgentWorkspace.code(),
+            "record_outside_agent_workspace"
+        );
     }
 
     #[test]

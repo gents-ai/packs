@@ -39,6 +39,8 @@ pub mod paths {
     pub const STOP: &str = "/v1/stop";
     /// Read-only daemon state.
     pub const STATUS: &str = "/v1/status";
+    /// Start, stop or query a screen recording.
+    pub const RECORD: &str = "/v1/record";
 }
 
 /// Error parsing a `wN` / `#N` reference.
@@ -176,6 +178,11 @@ pub enum ErrorCode {
     Internal,
     /// Another `act` holds the pilot lease (one pilot batch at a time).
     PilotBusy,
+    /// A recording is already running (one at a time).
+    RecordingBusy,
+    /// The operator did not answer the confirmation prompt, or no prompt
+    /// could be shown; nothing was done.
+    NeedsConfirmation,
 }
 
 /// Body of every error response.
@@ -827,6 +834,10 @@ pub struct PilotReport {
     pub ended_by: Option<String>,
     /// Restore and indicator notes for the agent.
     pub detail: String,
+    /// Path of the audit recording of this batch (`GENTS_DESKTOP_RECORD_PILOT=1`;
+    /// additive, omitted otherwise).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<String>,
 }
 
 // ---------------------------------------------------------------- stop / status
@@ -885,6 +896,233 @@ pub struct StatusResponse {
     pub locked: bool,
     /// Daemon package version.
     pub daemon_version: String,
+    /// The running screen recording, if any (additive).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<RecordingStatus>,
+}
+
+// ---------------------------------------------------------------- record
+
+/// Default `record.fps`.
+pub const DEFAULT_RECORD_FPS: u32 = 10;
+/// Upper bound of `record.fps`.
+pub const MAX_RECORD_FPS: u32 = 30;
+/// Default `record.max_secs`.
+pub const DEFAULT_RECORD_SECS: u32 = 60;
+/// Upper bound of `record.max_secs`.
+pub const MAX_RECORD_SECS: u32 = 600;
+
+/// What `POST /v1/record` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordAction {
+    /// Start a recording (one at a time).
+    Start,
+    /// Stop the recording and return its result and contact sheet (also
+    /// returns the result of a recording that already ended on its own).
+    Stop,
+    /// Report the running recording and the last result (no image).
+    #[default]
+    Status,
+}
+
+/// Which monitor an output recording captures; on the wire `"agent"` (the
+/// monitor showing the agent workspace) or a connector name like `"eDP-1"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OutputTarget {
+    /// The monitor currently showing the agent workspace.
+    Agent,
+    /// A monitor by connector name.
+    Named(String),
+}
+
+impl fmt::Display for OutputTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Agent => f.write_str("agent"),
+            Self::Named(n) => f.write_str(n),
+        }
+    }
+}
+
+impl Serialize for OutputTarget {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for OutputTarget {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        if s.is_empty() || s.len() > 64 || s.chars().any(char::is_control) {
+            return Err(serde::de::Error::custom(
+                "output must be \"agent\" or a monitor name such as \"eDP-1\"",
+            ));
+        }
+        Ok(if s == "agent" {
+            Self::Agent
+        } else {
+            Self::Named(s)
+        })
+    }
+}
+
+/// What a recording captures: `{"window": "agent"|"focused"|"wN"}` or
+/// `{"output": "agent"|"<name>"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum RecordTarget {
+    /// One window (works on hidden workspaces; never switches the view).
+    Window(WindowTarget),
+    /// A whole monitor (always asks the operator first).
+    Output(OutputTarget),
+}
+
+impl Default for RecordTarget {
+    fn default() -> Self {
+        Self::Window(WindowTarget::Agent)
+    }
+}
+
+/// `POST /v1/record`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordRequest {
+    /// `start`, `stop` or `status` (default).
+    #[serde(default)]
+    pub action: RecordAction,
+    /// `start` only; default `{"window": "agent"}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<RecordTarget>,
+    /// `start` only: frames per second, 1..=30 (default 10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fps: Option<u32>,
+    /// `start` only: auto-stop after this many seconds, 1..=600 (default 60).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_secs: Option<u32>,
+}
+
+impl RecordRequest {
+    /// Checks the bounds and that start-only fields come with `start`.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.action != RecordAction::Start
+            && (self.target.is_some() || self.fps.is_some() || self.max_secs.is_some())
+        {
+            return Err("target, fps and max_secs only go with action \"start\"".into());
+        }
+        if self.fps.is_some_and(|f| !(1..=MAX_RECORD_FPS).contains(&f)) {
+            return Err(format!("fps must be within 1..={MAX_RECORD_FPS}"));
+        }
+        if self
+            .max_secs
+            .is_some_and(|s| !(1..=MAX_RECORD_SECS).contains(&s))
+        {
+            return Err(format!("max_secs must be within 1..={MAX_RECORD_SECS}"));
+        }
+        Ok(())
+    }
+
+    /// Frames per second with the default applied.
+    pub fn fps_or_default(&self) -> u32 {
+        self.fps.unwrap_or(DEFAULT_RECORD_FPS)
+    }
+
+    /// Auto-stop seconds with the default applied.
+    pub fn max_secs_or_default(&self) -> u32 {
+        self.max_secs.unwrap_or(DEFAULT_RECORD_SECS)
+    }
+}
+
+/// The running recording (`/v1/status` and `/v1/record`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordingStatus {
+    /// What is recorded, e.g. `w3 (chromium)` or `output eDP-1`.
+    pub target: String,
+    /// Start time, ms since the Unix epoch.
+    pub since_ms: u64,
+    /// The video file being written.
+    pub path: String,
+    /// Frames per second.
+    #[serde(default)]
+    pub fps: u32,
+    /// Auto-stop after this many seconds.
+    #[serde(default)]
+    pub max_secs: u32,
+    /// Started by a pilot batch (`GENTS_DESKTOP_RECORD_PILOT=1`).
+    #[serde(default)]
+    pub pilot: bool,
+}
+
+/// Where the time per frame went (milliseconds).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct RecordTimings {
+    /// Average request → ready of a new frame (includes waiting for damage).
+    pub capture_avg_ms: f64,
+    /// Slowest capture.
+    pub capture_max_ms: f64,
+    /// Average scale/convert of a frame for the encoder.
+    pub render_avg_ms: f64,
+    /// Average time ffmpeg took to accept one frame.
+    pub write_avg_ms: f64,
+    /// Slowest frame write.
+    pub write_max_ms: f64,
+    /// Frames with new content (the rest repeat the previous frame).
+    pub fresh_frames: u64,
+}
+
+/// How a recording ended and what it produced.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecordResult {
+    /// What was recorded.
+    pub target: String,
+    /// The video file.
+    pub path: String,
+    /// Wall-clock length of the recording.
+    pub duration_ms: u64,
+    /// Frames written.
+    pub frames: u64,
+    /// Frame slots lost because capture or the encoder fell behind.
+    pub dropped: u64,
+    /// Video width.
+    pub width: u32,
+    /// Video height.
+    pub height: u32,
+    /// Encoder, e.g. `h264` or `vp9`.
+    pub codec: String,
+    /// Why it ended: `stop_requested`, `stopped`, `locked`, `window_closed`,
+    /// `max_secs`, `shutdown`, `denied_window`, `pilot_finished`,
+    /// `capture_failed` or `encoder_failed`.
+    pub ended_by: String,
+    /// File size after finalising.
+    #[serde(default)]
+    pub size_bytes: u64,
+    /// Frames per second.
+    #[serde(default)]
+    pub fps: u32,
+    /// Per-frame timings.
+    #[serde(default)]
+    pub timings: RecordTimings,
+    /// Time (ms from the start) of each contact-sheet tile, left to right,
+    /// top to bottom.
+    #[serde(default)]
+    pub sheet_ms: Vec<u64>,
+    /// What went wrong, if finalising or capture failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Reply to `/v1/record`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RecordResponse {
+    /// The recording running after this call (start, status).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<RecordingStatus>,
+    /// The finished recording (stop; status: the last one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<RecordResult>,
+    /// Contact sheet: up to 6 evenly spaced frames in one JPEG (stop only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<ImagePayload>,
 }
 
 #[cfg(test)]
@@ -1080,7 +1318,10 @@ mod tests {
             since_ms: None,
             locked: false,
             daemon_version: "0.1.0".into(),
+            recording: None,
         };
+        // Additive: the field is absent when nothing records.
+        assert!(serde_json::to_value(&status).unwrap().get("recording").is_none());
         let v = serde_json::to_value(&status).unwrap();
         assert_eq!(v["state"], json!("prompt_pending"));
         assert_eq!(serde_json::from_value::<StatusResponse>(v).unwrap(), status);
@@ -1091,6 +1332,66 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&err).unwrap()["code"],
             json!("stale_snapshot")
+        );
+    }
+
+    #[test]
+    fn record_request_wire_form_and_bounds() {
+        let r: RecordRequest = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(r.action, RecordAction::Status);
+        assert!(r.validate().is_ok());
+        let r: RecordRequest = serde_json::from_value(json!({
+            "action": "start", "target": {"window": "w3"}, "fps": 30, "max_secs": 600
+        }))
+        .unwrap();
+        assert_eq!(
+            r.target,
+            Some(RecordTarget::Window(WindowTarget::Window(
+                WindowRef::new(3).unwrap()
+            )))
+        );
+        assert!(r.validate().is_ok());
+        assert_eq!((r.fps_or_default(), r.max_secs_or_default()), (30, 600));
+        let r: RecordRequest =
+            serde_json::from_value(json!({"action": "start", "target": {"output": "agent"}}))
+                .unwrap();
+        assert_eq!(r.target, Some(RecordTarget::Output(OutputTarget::Agent)));
+        assert_eq!((r.fps_or_default(), r.max_secs_or_default()), (10, 60));
+        let r: RecordRequest =
+            serde_json::from_value(json!({"action": "start", "target": {"output": "eDP-1"}}))
+                .unwrap();
+        assert_eq!(
+            serde_json::to_value(&r).unwrap()["target"],
+            json!({"output": "eDP-1"})
+        );
+        for bad in [
+            json!({"action": "begin"}),
+            json!({"action": "start", "target": {"screen": "x"}}),
+            json!({"action": "start", "target": {"window": "front"}}),
+            json!({"action": "start", "target": {"output": ""}}),
+            json!({"action": "start", "extra": 1}),
+        ] {
+            assert!(serde_json::from_value::<RecordRequest>(bad.clone()).is_err(), "{bad}");
+        }
+        for (bad, why) in [
+            (json!({"action": "start", "fps": 0}), "fps"),
+            (json!({"action": "start", "fps": 31}), "fps"),
+            (json!({"action": "start", "max_secs": 601}), "max_secs"),
+            (json!({"action": "stop", "fps": 5}), "only go with"),
+            (json!({"target": {"window": "agent"}}), "only go with"),
+        ] {
+            let r: RecordRequest = serde_json::from_value(bad).unwrap();
+            assert!(r.validate().unwrap_err().contains(why));
+        }
+        // Additive pilot field.
+        let p: PilotReport = serde_json::from_value(
+            json!({"borrowed_focus": false, "restored": true, "detail": ""}),
+        )
+        .unwrap();
+        assert_eq!(p.recording, None);
+        assert_eq!(
+            serde_json::to_value(ErrorCode::RecordingBusy).unwrap(),
+            json!("recording_busy")
         );
     }
 }

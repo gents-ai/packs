@@ -325,6 +325,7 @@ mod tests {
             since_ms: None,
             locked: true,
             daemon_version: "0.1.0".into(),
+            recording: None,
         };
         assert_eq!(
             format_status(&s),

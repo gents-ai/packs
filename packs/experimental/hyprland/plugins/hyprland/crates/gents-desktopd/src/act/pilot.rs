@@ -998,6 +998,7 @@ impl Pilot {
             } else {
                 notes.join("; ")
             },
+            recording: None,
         }
     }
 }
