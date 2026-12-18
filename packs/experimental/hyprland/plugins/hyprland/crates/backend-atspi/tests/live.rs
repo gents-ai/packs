@@ -1,7 +1,7 @@
 //! Live tests against the session's a11y bus. Run with:
 //! `cargo test -p backend-atspi --test live -- --ignored --nocapture --test-threads 1`
 //!
-//! They target only the test apps the M0 spikes left in `special:gents`
+//! They target only the test apps the M0 spikes left in the agent workspace (`gents`, formerly `special:gents`)
 //! (Papers and the throwaway Chromium profile) and never send input.
 //! Window positions are not needed here, so bounds are window-relative (`at = 0,0`).
 
@@ -59,7 +59,7 @@ async fn status_and_apps() {
 }
 
 #[tokio::test]
-#[ignore = "needs Papers in special:gents"]
+#[ignore = "needs Papers in the agent workspace gents"]
 async fn papers_walk_and_main_menu() {
     let a = A11y::connect().await.expect("connect");
     let papers = app(&a, "papers").await;
@@ -103,7 +103,7 @@ async fn papers_walk_and_main_menu() {
 }
 
 #[tokio::test]
-#[ignore = "needs the Chromium test profile in special:gents"]
+#[ignore = "needs the Chromium test profile in the agent workspace gents"]
 async fn chromium_walk_and_needs_pilot() {
     let a = A11y::connect().await.expect("connect");
     let chromium = app(&a, "chromium").await;

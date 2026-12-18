@@ -52,6 +52,8 @@ pub struct AppState {
     pub apps: crate::apps::Apps,
     /// `act` timing.
     pub act_config: crate::act::ActConfig,
+    /// The agent workspace and follow view.
+    pub view: crate::view::View,
     token: String,
     started_ms: u64,
 }
@@ -75,6 +77,7 @@ impl AppState {
             activity: crate::act::Activity::default(),
             apps: crate::apps::Apps::from_env(),
             act_config: crate::act::ActConfig::default(),
+            view: crate::view::View::default(),
             token,
             started_ms: now_ms(),
         }
@@ -112,6 +115,12 @@ impl AppState {
     /// Replaces the `act` timing.
     pub fn with_act_config(mut self, config: crate::act::ActConfig) -> Self {
         self.act_config = config;
+        self
+    }
+
+    /// Replaces the agent workspace and follow setting.
+    pub fn with_view(mut self, view: crate::view::View) -> Self {
+        self.view = view;
         self
     }
 
@@ -281,12 +290,41 @@ async fn hello(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<Hello
 async fn doctor(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<DoctorResponse> {
     let DoctorRequest {} = body(&bytes)?;
     let (mut checks, session) = tokio::join!(st.compositor.doctor(), st.session.doctor());
+    checks.push(view_check(&st.view));
     checks.extend(session);
     Ok(Json(DoctorResponse {
         daemon_version: DAEMON_VERSION.to_owned(),
         backend: st.compositor.name().to_owned(),
         checks,
     }))
+}
+
+/// Doctor line for the agent workspace and follow setting.
+fn view_check(v: &crate::view::View) -> desktop_core::protocol::DoctorCheck {
+    let agent = v.agent();
+    let detail = match (agent.is_special(), v.follow()) {
+        (false, true) => format!(
+            "agent workspace {agent} is a normal workspace in the bar; act switches the operator's view to it and leaves it there ({} to change, {}=0 to stay silent)",
+            crate::view::ENV_AGENT_WORKSPACE,
+            crate::view::ENV_FOLLOW
+        ),
+        (false, false) => format!(
+            "agent workspace {agent} is a normal workspace in the bar; follow is off ({}=0), so the agent works there without switching the operator's view",
+            crate::view::ENV_FOLLOW
+        ),
+        (true, true) => format!(
+            "agent workspace {agent} is hidden; act shows it and leaves it shown ({}=0 to keep it hidden)",
+            crate::view::ENV_FOLLOW
+        ),
+        (true, false) => format!(
+            "agent workspace {agent} is hidden and follow is off: the agent works silently (SUPER+CTRL+ALT+G shows it with the snippet)"
+        ),
+    };
+    desktop_backend::check(
+        "agent_view",
+        desktop_core::protocol::CheckStatus::Ok,
+        detail,
+    )
 }
 
 async fn windows(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<WindowsResponse> {
@@ -316,7 +354,7 @@ async fn observe(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<Obs
     }
     let generation = st.latch.current();
     let desktop = st.compositor.desktop().await?;
-    let window = crate::observe::pick_window(&desktop.windows, req.window)?;
+    let window = crate::observe::pick_window(&desktop.windows, req.window, st.view.agent())?;
     crate::observe::check_observable(&window)?;
     let scale = desktop
         .monitors
@@ -361,6 +399,7 @@ async fn act(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<ActResp
             latch: &st.latch,
             activity: &st.activity,
             apps: &st.apps,
+            view: &st.view,
             config: st.act_config,
             now_ms,
         };

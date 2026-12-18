@@ -51,7 +51,7 @@ impl Compositor for FakeCompositor {
         Ok(Desktop {
             monitors: vec![],
             workspaces: vec![],
-            windows: vec![win(1, "1"), win(2, "special:gents")],
+            windows: vec![win(1, "1"), win(2, "gents")],
         })
     }
     async fn binds(&self) -> Result<Vec<Chord>, BackendError> {
@@ -166,7 +166,13 @@ async fn hello_doctor_and_windows() {
         .await
         .unwrap();
     let names: Vec<_> = d.checks.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, ["fake", "a11y"]);
+    assert_eq!(names, ["fake", "agent_view", "a11y"]);
+    let view = &d.checks[1].detail;
+    assert!(
+        view.contains("agent workspace gents is a normal workspace in the bar")
+            && view.contains("GENTS_DESKTOP_FOLLOW=0"),
+        "{view}"
+    );
 
     let w: WindowsResponse = post(&url, paths::WINDOWS, TOKEN, &WindowsRequest::default(), T)
         .await
@@ -177,7 +183,7 @@ async fn hello_doctor_and_windows() {
         paths::WINDOWS,
         TOKEN,
         &WindowsRequest {
-            workspace: Some("special:gents".into()),
+            workspace: Some("gents".into()),
         },
         T,
     )

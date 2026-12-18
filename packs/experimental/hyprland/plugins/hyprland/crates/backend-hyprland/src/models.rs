@@ -12,7 +12,7 @@ pub struct WorkspaceRef {
     /// Workspace id (negative for special workspaces).
     #[serde(default)]
     pub id: i64,
-    /// Workspace name, e.g. `4` or `special:gents`.
+    /// Workspace name, e.g. `4`, `gents` or `special:scratch`.
     #[serde(default)]
     pub name: String,
 }

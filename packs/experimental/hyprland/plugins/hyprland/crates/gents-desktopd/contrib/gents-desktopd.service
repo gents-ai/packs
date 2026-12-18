@@ -14,6 +14,10 @@ ExecStart=/usr/bin/gents-desktopd run
 Restart=on-failure
 RestartSec=2
 # Port override: systemctl --user edit gents-desktopd → Environment=GENTS_DESKTOP_PORT=18777
+# Agent workspace (default: the visible named workspace `gents`; a number, or
+# special:<name> for a hidden one): Environment=GENTS_DESKTOP_AGENT_WORKSPACE=gents
+# Follow view (default on: act switches your view to the agent workspace and
+# leaves it there): Environment=GENTS_DESKTOP_FOLLOW=0 keeps the agent silent.
 
 [Install]
 WantedBy=graphical-session.target

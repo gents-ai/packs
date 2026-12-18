@@ -11,6 +11,7 @@
 //!   prompts, the pilot lease with borrow focus and takeover detection.
 //! - [`pilot_input`]: the Wayland virtual pointer/keyboard adapter for pilot.
 //! - [`apps`]: `.desktop` entries for `launch`.
+//! - [`view`]: the agent workspace and follow view.
 //! - [`client`]: HTTP client used by the CLI and `attach`.
 //! - [`cli`]: subcommand implementations.
 
@@ -23,3 +24,4 @@ pub mod pilot_input;
 pub mod runtime;
 pub mod server;
 pub mod session;
+pub mod view;

@@ -7,7 +7,7 @@
 //! hyprctl -j clients | cargo run --release -p backend-atspi --example a11y -- press CLASS TITLE ROLE NAME
 //! hyprctl -j clients | cargo run --release -p backend-atspi --example a11y -- set CLASS TITLE ROLE NAME TEXT
 //! ```
-//! `TITLE` may be `-` (first window of the class). Only the `special:gents` test
+//! `TITLE` may be `-` (first window of the class). Only the agent-workspace (`gents`) test
 //! windows should be targeted by `press`/`set`.
 
 use std::io::Read;

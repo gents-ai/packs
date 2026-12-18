@@ -2,7 +2,7 @@
 //! `cargo test -p backend-wayland --test live -- --ignored --nocapture`
 //!
 //! They never send input or dispatch compositor commands. The capture tests
-//! pick the test apps the M0 spikes left in `special:gents` (Papers,
+//! pick the test apps the M0 spikes left in the agent workspace (`gents`, formerly `special:gents`) (Papers,
 //! Chromium); the input test only reads the seat keymap and creates, then
 //! destroys, a virtual pointer without sending any event.
 

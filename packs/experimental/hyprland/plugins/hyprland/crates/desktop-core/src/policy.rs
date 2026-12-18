@@ -10,7 +10,6 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::AGENT_WORKSPACE;
 use crate::grammar::{Chord, Command, Destination, mode_allows};
 use crate::protocol::Mode;
 
@@ -379,6 +378,9 @@ pub struct Context<'a> {
     pub compositor_binds: &'a [Chord],
     /// True when a `launch` target resolved to an installed `.desktop` entry.
     pub desktop_entry: bool,
+    /// The agent workspace as `j/clients` names it (e.g. `gents`); empty
+    /// means unknown, so no window counts as being on it.
+    pub agent_workspace: &'a str,
 }
 
 // ---------------------------------------------------------------- evaluation
@@ -399,7 +401,9 @@ pub fn findings(cmd: &Command, ctx: &Context<'_>) -> Vec<Verdict> {
                 ..
             }
         )
-        && ctx.window.is_none_or(|w| w.workspace != AGENT_WORKSPACE)
+        && ctx
+            .window
+            .is_none_or(|w| ctx.agent_workspace.is_empty() || w.workspace != ctx.agent_workspace)
     {
         deny(Reason::AgentWorkspaceOnly);
     }
@@ -769,9 +773,10 @@ mod tests {
     #[test]
     fn allows_plain_commands() {
         let ctx = Context {
-            window: win("firefox", "special:gents"),
+            window: win("firefox", "gents"),
             element: elem("push button", "Open"),
             desktop_entry: true,
+            agent_workspace: "gents",
             ..Default::default()
         };
         for l in [
@@ -1176,7 +1181,7 @@ mod tests {
         "org.gnome.Nautilus",
         "kitty",
     ];
-    const WORKSPACES: &[&str] = &["1", "special:gents", "name:mail"];
+    const WORKSPACES: &[&str] = &["1", "gents", "special:gents", "mail"];
     const ROLES: &[&str] = &["push button", "password text", "text", "check box"];
     const NAMES: &[&str] = &[
         "Send", "Cancel", "Password", "Open", "Delete", "PIN", "Search", "Sign in",
@@ -1211,6 +1216,7 @@ mod tests {
                 element: self.element.map(|(role, name)| ElementMeta { role, name }),
                 compositor_binds: &self.binds,
                 desktop_entry: self.desktop_entry,
+                agent_workspace: "gents",
             }
         }
     }

@@ -12,13 +12,14 @@ use desktop_backend::{
     PromptOutcome, PromptRequest, SessionProbe,
 };
 use desktop_core::grammar::Chord;
+use desktop_core::protocol::WorkspaceInfo;
 use desktop_core::protocol::{
     ActRequest, ActResponse, ActStatus, DaemonState, DoctorCheck, Element, ElementRef, ErrorCode,
     LineStatus, Mode, Snapshot, StatusRequest, StatusResponse, StopRequest, StopResponse,
     WindowInfo, codes, paths,
 };
 use desktop_core::snapshot::{ElementIdentity, StoredSnapshot};
-use desktop_core::{AGENT_WORKSPACE, Rect, WindowRef};
+use desktop_core::{Rect, WindowRef};
 use gents_desktopd::act::ActConfig;
 use gents_desktopd::apps::Apps;
 use gents_desktopd::client::{ClientError, post};
@@ -40,7 +41,8 @@ fn window() -> WindowInfo {
         pid: 102,
         class: "org.gnome.Papers".into(),
         title: "Document Viewer".into(),
-        workspace: AGENT_WORKSPACE.into(),
+        // The default agent workspace (named, visible: the operator watches).
+        workspace: "gents".into(),
         monitor: "eDP-1".into(),
         geometry: Rect::new(0, 0, 875, 600),
         focused: false,
@@ -77,6 +79,12 @@ impl Compositor for Comp {
     }
     async fn desktop(&self) -> Result<Desktop, BackendError> {
         Ok(Desktop {
+            workspaces: vec![WorkspaceInfo {
+                name: "gents".into(),
+                monitor: "eDP-1".into(),
+                windows: 1,
+                visible: true,
+            }],
             windows: vec![window()],
             ..Desktop::default()
         })
@@ -308,6 +316,9 @@ async fn act_validation_dry_run_and_assist() {
     assert_eq!(r.status, ActStatus::Done, "{r:?}");
     assert_eq!(*s.a11y.performed.lock().unwrap(), ["press #1"]);
     assert_eq!(r.snapshot.as_deref(), snap);
+    // Follow view (default): the agent workspace is already in view.
+    let view = r.view.as_ref().unwrap();
+    assert_eq!((view.switched, view.workspace.as_str()), (false, "gents"));
 
     // JSON wire shape.
     let v: serde_json::Value = post(
@@ -324,6 +335,8 @@ async fn act_validation_dry_run_and_assist() {
     assert_eq!(v["results"][0]["status"], "denied");
     assert_eq!(v["results"][0]["code"], "mode_not_allowed");
     assert_eq!(v["results"][0]["command"], "key ctrl+a");
+    // `key` is not allowed in assist, so the batch does not follow.
+    assert!(v.get("view").is_none(), "{v}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

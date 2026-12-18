@@ -138,18 +138,18 @@ pub enum Dispatch {
     /// Does nothing; used by `doctor` to prove dispatch works.
     NoOp,
     /// Run a command from the compositor, optionally on a workspace
-    /// (e.g. `special:gents silent`).
+    /// (e.g. `name:gents silent`).
     ExecCmd {
         /// Command line (interpreted by the compositor's shell).
         cmd: String,
-        /// Workspace rule, e.g. `special:gents silent`.
+        /// Workspace rule, e.g. `name:gents silent`.
         workspace: Option<String>,
     },
     /// Move a window to a workspace.
     MoveWindow {
         /// Window.
         window: Address,
-        /// Target workspace, e.g. `special:gents` or `3`.
+        /// Target workspace, e.g. `name:gents` or `3`.
         workspace: String,
         /// Whether the view follows the window.
         follow: bool,
@@ -604,6 +604,37 @@ mod tests {
             .render(Syntax::Lua)
             .is_err()
         );
+        // Follow view: switch to the named agent workspace, and the snippet's
+        // way back.
+        assert_eq!(
+            r(Dispatch::FocusWorkspace {
+                workspace: "name:gents".into()
+            }),
+            r#"dispatch hl.dsp.focus({ workspace = "name:gents" })"#
+        );
+        assert_eq!(
+            r(Dispatch::FocusWorkspace {
+                workspace: "previous".into()
+            }),
+            r#"dispatch hl.dsp.focus({ workspace = "previous" })"#
+        );
+        // Launch into the visible named agent workspace without switching
+        // (the daemon switches the view itself, before the batch).
+        assert_eq!(
+            r(Dispatch::ExecCmd {
+                cmd: "papers".into(),
+                workspace: Some("name:gents silent".into())
+            }),
+            r#"dispatch hl.dsp.exec_cmd("papers", { workspace = "name:gents silent" })"#
+        );
+        assert_eq!(
+            r(Dispatch::MoveWindow {
+                window: addr(),
+                workspace: "name:gents".into(),
+                follow: false
+            }),
+            r#"dispatch hl.dsp.window.move({ workspace = "name:gents", window = "address:0xaaab40d68810", follow = false })"#
+        );
         // Classic: workspace and setprop only; notifications have no classic form.
         let c = |d: &Dispatch| d.render(Syntax::Classic);
         assert_eq!(
@@ -824,6 +855,17 @@ mod tests {
             let rest = rest.strip_prefix(&format!(", timeout = {ms}, color = ")).unwrap();
             let (b, rest) = decode(rest).unwrap();
             prop_assert_eq!((a, b, rest), (text, color, " }) end"));
+        }
+
+        /// A workspace switch (follow view) carries exactly one literal,
+        /// whatever the configured workspace name is.
+        #[test]
+        fn focus_workspace_has_exactly_one_literal(ws in "[^\u{0}]{1,40}") {
+            let src = Dispatch::FocusWorkspace { workspace: ws.clone() }.to_lua().unwrap();
+            prop_assert!(!src.contains('\n'));
+            let rest = src.strip_prefix("hl.dsp.focus({ workspace = ").unwrap();
+            let (a, rest) = decode(rest).unwrap();
+            prop_assert_eq!((a, rest), (ws, " })"));
         }
 
         /// Dispatches built from arbitrary values render to a single line whose

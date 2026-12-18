@@ -68,10 +68,13 @@ pub async fn run(rt: &RuntimeDir, port: u16) -> anyhow::Result<()> {
     let port = listener.local_addr()?.port();
     let url = format!("http://127.0.0.1:{port}");
 
+    let view =
+        crate::view::View::from_env(|k| std::env::var(k).ok()).map_err(|e| anyhow::anyhow!(e))?;
     let locator = Arc::new(Locator::from_env());
-    let hypr = Arc::new(Hyprland::new(backend_hyprland::HyprClient::new(
-        locator.clone(),
-    )));
+    let hypr = Arc::new(
+        Hyprland::new(backend_hyprland::HyprClient::new(locator.clone()))
+            .with_agent_workspace(view.agent().clone()),
+    );
     let session = Arc::new(DbusSession::new(discovery::runtime_dir()));
     // Capture and a11y connect lazily on first use, so the daemon starts (and
     // doctor works) even before the Wayland session or a11y bus is up.
@@ -90,7 +93,8 @@ pub async fn run(rt: &RuntimeDir, port: u16) -> anyhow::Result<()> {
         AppState::new(hypr.clone(), session, token)
             .with_observe(Some(capture), Some(a11y))
             .with_prompt(Some(prompt))
-            .with_input(Some(input)),
+            .with_input(Some(input))
+            .with_view(view),
     );
     tokio::spawn(follow_events(locator, hypr));
 
@@ -103,7 +107,7 @@ pub async fn run(rt: &RuntimeDir, port: u16) -> anyhow::Result<()> {
         version: DAEMON_VERSION.to_owned(),
     })
     .with_context(|| format!("cannot write {}", rt.endpoint_path().display()))?;
-    tracing::info!(%url, runtime_dir = %rt.path().display(), "gents-desktopd {DAEMON_VERSION} listening");
+    tracing::info!(%url, runtime_dir = %rt.path().display(), agent_workspace = %state.view.agent().dispatch(), follow = state.view.follow(), "gents-desktopd {DAEMON_VERSION} listening");
 
     let served = axum::serve(listener, router(state))
         .with_graceful_shutdown(shutdown_signal())

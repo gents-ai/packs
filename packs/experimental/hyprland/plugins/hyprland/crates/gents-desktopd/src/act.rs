@@ -19,6 +19,12 @@
 //! (the rest are `skipped: not_reached`, or carry the abort code: `stopped`,
 //! `deadline`, `operator_took_over`, `focus_lost`); a dry run reports every
 //! line.
+//!
+//! **Follow view** ([`crate::view`]): with follow on, a batch that works on
+//! the agent workspace (launch, a line whose target window is there, a move
+//! into it) first switches the operator's view to it, once, before the first
+//! line, unless it is already in view; never in a dry run. It is reported in
+//! `view` and in the first line's detail, and never switched back.
 
 mod pilot;
 
@@ -35,22 +41,21 @@ use desktop_core::grammar::{Chord, Command, Destination, WaitFor, mode_allows};
 use desktop_core::policy::{self, Context, ElementMeta, Reason, Verdict, WindowMeta, text_hazard};
 use desktop_core::protocol::{
     ActRequest, ActResponse, ActStatus, DaemonState, Element, ErrorCode, LineResult, LineStatus,
-    Mode, WindowInfo, codes,
+    Mode, ViewReport, WindowInfo, codes,
 };
 use desktop_core::snapshot::{StopLatch, StoredSnapshot, verify_target};
-use desktop_core::{AGENT_WORKSPACE, ElementRef};
+use desktop_core::workspace::selector_for;
+use desktop_core::{AgentWorkspace, ElementRef};
 use futures_util::FutureExt;
 
 use crate::apps::{Apps, DesktopEntry, exec_argv, program_name};
 use crate::observe::Snapshots;
 use crate::server::ApiError;
+use crate::view::View;
 
 /// How long `launch` keeps following events after a window of the app
 /// landed in the agent workspace.
 const LANDED_GRACE: Duration = Duration::from_millis(1500);
-
-/// Name of the agent special workspace without `special:`.
-const AGENT_SPECIAL_NAME: &str = "gents";
 
 /// Timing knobs (tests shrink them).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,6 +234,8 @@ pub struct ActDeps<'a> {
     pub activity: &'a Activity,
     /// Installed applications.
     pub apps: &'a Apps,
+    /// The agent workspace and follow view.
+    pub view: &'a View,
     /// Timing.
     pub config: ActConfig,
     /// Wall clock (ms since the epoch).
@@ -255,7 +262,17 @@ const ABORT_CODES: &[&str] = &[
 /// line, stop, takeover, and a panic inside a line (caught here and turned
 /// into a 500 after the guard ran).
 pub async fn act(deps: &ActDeps<'_>, req: &ActRequest) -> Result<ActResponse, ApiError> {
-    let cmds = req.commands().map_err(|e| bad_request(e.to_string()))?;
+    let mut cmds = req.commands().map_err(|e| bad_request(e.to_string()))?;
+    // `window wN to name:gents` (or whatever names the agent workspace) is
+    // `window wN to agent`.
+    for c in &mut cmds {
+        if let Command::WindowTo { dest, .. } = c
+            && let Destination::Workspace(w) = dest
+            && deps.view.agent().named_by(w)
+        {
+            *dest = Destination::Agent;
+        }
+    }
     // In pilot (and a dry run, which predicts pilot for these lines), `type`
     // and `key` without `to` go to the snapshot's window when one is given,
     // so the snapshot must be valid for them too.
@@ -303,6 +320,7 @@ pub async fn act(deps: &ActDeps<'_>, req: &ActRequest) -> Result<ActResponse, Ap
     if slot.is_some() {
         run.pilot = Some(pilot::Pilot::start(deps).await);
     }
+    let follow = run.follow_view(&cmds).await;
     let outcome = AssertUnwindSafe(run.lines(&cmds)).catch_unwind().await;
     let report = match run.pilot.take() {
         Some(p) => {
@@ -319,7 +337,7 @@ pub async fn act(deps: &ActDeps<'_>, req: &ActRequest) -> Result<ActResponse, Ap
         None => None,
     };
     drop(slot);
-    let Ok(results) = outcome else {
+    let Ok(mut results) = outcome else {
         tracing::error!("act panicked; input was released and focus restored");
         return Err(ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -327,6 +345,12 @@ pub async fn act(deps: &ActDeps<'_>, req: &ActRequest) -> Result<ActResponse, Ap
             "the act engine failed unexpectedly; input was released and the desktop restored",
         ));
     };
+    let view = follow.map(|(report, note)| {
+        if let (Some(note), Some(first)) = (note, results.first_mut()) {
+            first.detail = format!("{note}; {}", first.detail);
+        }
+        report
+    });
     Ok(ActResponse {
         status: ActStatus::aggregate(req.mode, &results),
         mode: req.mode,
@@ -334,10 +358,119 @@ pub async fn act(deps: &ActDeps<'_>, req: &ActRequest) -> Result<ActResponse, Ap
         snapshot: req.snapshot.clone(),
         results,
         pilot: report,
+        view,
     })
 }
 
+/// Whether a batch works on the agent workspace: `launch`, a move into it,
+/// or a line (allowed in `mode`) whose target window is on it. `show agent`
+/// and `hide agent` switch on their own; moving a window *out* does not count.
+fn targets_agent(
+    cmds: &[Command],
+    mode: Mode,
+    snapshot: Option<&StoredSnapshot>,
+    d: &Desktop,
+    agent: &AgentWorkspace,
+) -> bool {
+    let on_agent = |w: &WindowInfo| agent.is(&w.workspace);
+    let snap_on_agent = snapshot.is_some_and(|s| {
+        d.windows
+            .iter()
+            .any(|w| w.address == s.window.address && on_agent(w))
+    });
+    cmds.iter()
+        .filter(|c| mode_allows(c, mode))
+        .any(|c| match c {
+            Command::Launch(_)
+            | Command::WindowTo {
+                dest: Destination::Agent,
+                ..
+            } => true,
+            Command::WindowTo { .. }
+            | Command::ShowAgent
+            | Command::HideAgent
+            | Command::Wait(WaitFor::Ms(_)) => false,
+            c => match c.window() {
+                Some(r) => d.windows.iter().any(|w| w.id == r && on_agent(w)),
+                None => snap_on_agent,
+            },
+        })
+}
 impl Run<'_, '_> {
+    /// Follow view: switches the operator's view to the agent workspace
+    /// before the first line when the batch works there. Returns the report
+    /// and the note for the first line's detail; `None` when follow is off
+    /// or the batch does not touch the agent workspace.
+    async fn follow_view(&mut self, cmds: &[Command]) -> Option<(ViewReport, Option<String>)> {
+        let deps = self.deps;
+        let view = deps.view;
+        if !view.follow() {
+            return None;
+        }
+        let d = deps.compositor.desktop().await.ok()?;
+        let agent = view.agent();
+        if !targets_agent(cmds, self.mode, self.snapshot.as_ref(), &d, agent) {
+            return None;
+        }
+        let report = |switched| ViewReport {
+            switched,
+            workspace: agent.json_name(),
+        };
+        if view.agent_shown(&d) {
+            return Some((report(false), None));
+        }
+        if self.mode == Mode::DryRun {
+            return Some((
+                report(false),
+                Some(format!(
+                    "would first switch the operator's view to the agent workspace {agent}"
+                )),
+            ));
+        }
+        if self.stopped() {
+            return Some((report(false), None));
+        }
+        // Pilot: the operator's focus before we switch is what may be handed back.
+        if let Some(p) = self.pilot.as_mut() {
+            p.note_operator(&d, view);
+        }
+        let switched = view.show(deps.compositor, &d).await;
+        let out = match switched {
+            Ok(()) => {
+                // Let the switch land; it may warp the cursor.
+                let end = Instant::now() + deps.config.focus_settle;
+                while Instant::now() < end {
+                    if let Ok(d) = deps.compositor.desktop().await
+                        && view.agent_shown(&d)
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(deps.config.poll.min(Duration::from_millis(25))).await;
+                }
+                tracing::info!(workspace = %agent, "follow: switched the view to the agent workspace");
+                (
+                    report(true),
+                    Some(format!(
+                        "switched the operator's view to the agent workspace {agent} first"
+                    )),
+                )
+            }
+            Err(e) => {
+                tracing::warn!(workspace = %agent, "follow: cannot switch the view: {e}");
+                (
+                    report(false),
+                    Some(format!(
+                        "could not switch the operator's view to the agent workspace {agent} ({e}); working there without it"
+                    )),
+                )
+            }
+        };
+        if let Some(p) = self.pilot.as_mut() {
+            p.rebaseline_after_view(deps).await;
+        }
+        Some(out)
+    }
+
     async fn lines(&mut self, cmds: &[Command]) -> Vec<LineResult> {
         let deps = self.deps;
         let mut results = Vec::with_capacity(cmds.len());
@@ -659,8 +792,10 @@ impl Run<'_, '_> {
         } else {
             Vec::new()
         };
+        let agent_ws = self.deps.view.agent().json_name();
         let ctx = Context {
             mode: self.mode,
+            agent_workspace: &agent_ws,
             window: t.window.as_ref().map(|w| WindowMeta {
                 class: &w.class,
                 title: &w.title,
@@ -810,6 +945,7 @@ impl Run<'_, '_> {
 
     /// One-line description of what executing would do.
     fn plan(&self, cmd: &Command, t: &Target) -> String {
+        let agent = self.deps.view.agent();
         let win = t
             .window
             .as_ref()
@@ -825,21 +961,24 @@ impl Run<'_, '_> {
             (Command::Launch(q), _) => {
                 let argv = t.argv.clone().unwrap_or_default();
                 match &t.entry {
-                    Some(e) => format!(
-                        "launch {} ({:?}) into {AGENT_WORKSPACE} as {argv:?}",
-                        e.id, e.name
-                    ),
-                    None => format!(
-                        "run {q:?} as {argv:?} into {AGENT_WORKSPACE} (not a .desktop entry)"
-                    ),
+                    Some(e) => format!("launch {} ({:?}) into {agent} as {argv:?}", e.id, e.name),
+                    None => format!("run {q:?} as {argv:?} into {agent} (not a .desktop entry)"),
                 }
             }
             (Command::WindowTo { dest, .. }, _) => {
-                format!("move {win} to {}", dest_name(dest))
+                format!("move {win} to {}", dest_name(dest, agent))
             }
             (Command::Close(_), _) => format!("close {win}"),
-            (Command::ShowAgent, _) => format!("show {AGENT_WORKSPACE}"),
-            (Command::HideAgent, _) => format!("hide {AGENT_WORKSPACE}"),
+            (Command::ShowAgent, _) if agent.is_special() => format!("show {agent}"),
+            (Command::ShowAgent, _) => format!("switch the operator's view to {agent}"),
+            (Command::HideAgent, _) if agent.is_special() => format!("hide {agent}"),
+            (Command::HideAgent, _) => format!(
+                "switch the operator's view from {agent} back to {}",
+                self.deps
+                    .view
+                    .came_from()
+                    .unwrap_or_else(|| "the previous workspace".to_owned())
+            ),
             // Never echo entered text.
             (Command::Type(text), _) => format!(
                 "type {} characters into {win} with the virtual keyboard",
@@ -946,9 +1085,10 @@ impl Run<'_, '_> {
                 let Some(w) = &t.window else {
                     return Out::failed(codes::NOT_FOUND, "no window");
                 };
-                let ws = dest_name(dest);
-                if w.workspace == ws {
-                    return Out::done(format!("{} is already on {ws}", w.id));
+                let agent = self.deps.view.agent();
+                let ws = dest_name(dest, agent);
+                if selector_for(&w.workspace) == selector_for(&ws) {
+                    return Out::done(format!("{} is already on {}", w.id, w.workspace));
                 }
                 match self.deps.compositor.move_window(&w.address, &ws).await {
                     Ok(()) => Out::done(format!(
@@ -970,31 +1110,7 @@ impl Run<'_, '_> {
                     Err(e) => backend_out(&e, "closing the window"),
                 }
             }
-            Command::ShowAgent | Command::HideAgent => {
-                let want = matches!(cmd, Command::ShowAgent);
-                let desktop = match self.desktop().await {
-                    Ok(d) => d,
-                    Err(o) => return o,
-                };
-                if agent_shown(&desktop) == want {
-                    return Out::done(format!(
-                        "{AGENT_WORKSPACE} is already {}",
-                        if want { "shown" } else { "hidden" }
-                    ));
-                }
-                match self
-                    .deps
-                    .compositor
-                    .toggle_special(AGENT_SPECIAL_NAME)
-                    .await
-                {
-                    Ok(()) => Out::done(format!(
-                        "{} {AGENT_WORKSPACE}",
-                        if want { "showed" } else { "hid" }
-                    )),
-                    Err(e) => backend_out(&e, "toggling the agent workspace"),
-                }
-            }
+            Command::ShowAgent | Command::HideAgent => self.show_hide(cmd).await,
             Command::Wait(WaitFor::Ms(ms)) => self.wait_ms(*ms).await,
             Command::Wait(WaitFor::Element(id)) => self.wait_element(*id).await,
             Command::Wait(WaitFor::Title(text)) => self.wait_title(text, t).await,
@@ -1025,6 +1141,49 @@ impl Run<'_, '_> {
                 format!("`{}` is not implemented", cmd.verb()),
             ),
         }
+    }
+
+    /// `show agent` (switch the view to it) / `hide agent` (back to where the
+    /// operator was before the daemon last switched them).
+    async fn show_hide(&mut self, cmd: &Command) -> Out {
+        let deps = self.deps;
+        let view = deps.view;
+        let agent = view.agent();
+        let want = matches!(cmd, Command::ShowAgent);
+        let desktop = match self.desktop().await {
+            Ok(d) => d,
+            Err(o) => return o,
+        };
+        if view.agent_shown(&desktop) == want {
+            return Out::done(format!(
+                "the agent workspace {agent} is already {}",
+                if want { "shown" } else { "hidden" }
+            ));
+        }
+        if want
+            && view.follow()
+            && let Some(p) = self.pilot.as_mut()
+        {
+            p.note_operator(&desktop, view);
+        }
+        let out = if want {
+            match view.show(deps.compositor, &desktop).await {
+                Ok(()) if agent.is_special() => Out::done(format!("showed {agent}")),
+                Ok(()) => Out::done(format!("switched the operator's view to {agent}")),
+                Err(e) => backend_out(&e, "showing the agent workspace"),
+            }
+        } else {
+            match view.hide(deps.compositor).await {
+                Ok(_) if agent.is_special() => Out::done(format!("hid {agent}")),
+                Ok(to) => Out::done(format!("switched the operator's view from {agent} to {to}")),
+                Err(e) => backend_out(&e, "hiding the agent workspace"),
+            }
+        };
+        // The switch may warp the cursor: that is not the operator taking over.
+        if let Some(p) = self.pilot.as_mut() {
+            p.rebaseline_after_view(deps).await;
+        }
+        out
     }
 
     /// Sleeps up to `d` in poll slices; `Err` when stopped.
@@ -1148,7 +1307,8 @@ impl Run<'_, '_> {
         }
         // Subscribe before launching so no window is missed.
         let mut events = self.deps.compositor.window_events();
-        if let Err(e) = self.deps.compositor.launch(argv, AGENT_WORKSPACE).await {
+        let agent = self.deps.view.agent();
+        if let Err(e) = self.deps.compositor.launch(argv, &agent.dispatch()).await {
             return backend_out(&e, "launching");
         }
         let what = t
@@ -1157,14 +1317,14 @@ impl Run<'_, '_> {
             .map_or_else(|| format!("{argv:?}"), |e| format!("{} ({})", e.id, e.name));
         let Some(rx) = events.as_mut() else {
             return Out::done(format!(
-                "launched {what} into {AGENT_WORKSPACE} (no window events to follow)"
+                "launched {what} into {agent} (no window events to follow)"
             ));
         };
         let watch = self.deps.config.launch_watch.min(self.remaining());
         let report = self
             .follow_launch(rx, &classes, program.as_deref(), watch)
             .await;
-        Out::done(format!("launched {what} into {AGENT_WORKSPACE}; {report}"))
+        Out::done(format!("launched {what} into {agent}; {report}"))
     }
 
     /// Follows `openwindow` events for `watch`; windows of the app that open
@@ -1178,6 +1338,7 @@ impl Run<'_, '_> {
         watch: Duration,
     ) -> String {
         let mut end = tokio::time::Instant::now() + watch;
+        let agent = self.deps.view.agent();
         let mut landed = Vec::new();
         let mut moved = Vec::new();
         let mut failed = Vec::new();
@@ -1204,7 +1365,7 @@ impl Run<'_, '_> {
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             };
-            if workspace == AGENT_WORKSPACE {
+            if agent.is(&workspace) {
                 if self.belongs(&address, &class, classes, program).await {
                     landed.push(address);
                     // A fresh process honoured the rule; only its follow-up
@@ -1219,7 +1380,7 @@ impl Run<'_, '_> {
             match self
                 .deps
                 .compositor
-                .move_window(&address, AGENT_WORKSPACE)
+                .move_window(&address, &agent.dispatch())
                 .await
             {
                 Ok(()) => {
@@ -1273,23 +1434,12 @@ impl Run<'_, '_> {
     }
 }
 
-fn dest_name(d: &Destination) -> String {
+/// The dispatch selector of a destination.
+fn dest_name(d: &Destination, agent: &AgentWorkspace) -> String {
     match d {
-        Destination::Agent => AGENT_WORKSPACE.to_owned(),
+        Destination::Agent => agent.dispatch(),
         Destination::Workspace(w) => w.clone(),
     }
-}
-
-/// Whether the agent workspace is shown on the focused monitor.
-fn agent_shown(d: &Desktop) -> bool {
-    let focused = d
-        .monitors
-        .iter()
-        .find(|m| m.focused)
-        .map(|m| m.name.as_str());
-    d.workspaces
-        .iter()
-        .any(|w| w.name == AGENT_WORKSPACE && w.visible && focused.is_none_or(|f| f == w.monitor))
 }
 
 /// Whether process `pid` runs `program` (`/proc/<pid>/exe` or `comm`).

@@ -50,7 +50,7 @@ pub enum WindowEvent {
     Opened {
         /// Compositor address (`0x…`).
         address: String,
-        /// Workspace name, e.g. `special:gents`.
+        /// Workspace name as `j/clients` reports it, e.g. `gents`.
         workspace: String,
         /// Class / app id.
         class: String,
@@ -199,7 +199,8 @@ pub enum FocusStep {
     ToggleSpecial(String),
     /// Focus a window by compositor address.
     Window(String),
-    /// Show a workspace by name on the focused monitor.
+    /// Show a workspace by dispatch selector (`4`, `name:gents`, `previous`);
+    /// the follow-view switch and the restore of the operator's view.
     Workspace(String),
 }
 

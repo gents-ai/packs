@@ -32,7 +32,7 @@ use desktop_backend::{
 };
 use desktop_core::grammar::Chord;
 use desktop_core::protocol::{CheckStatus, DoctorCheck};
-use desktop_core::{AGENT_WORKSPACE, DesktopPoint, WindowRef};
+use desktop_core::{AgentWorkspace, DesktopPoint, WindowRef};
 
 pub use events::{Event, EventStream};
 pub use ipc::{HyprClient, IpcError, Locator};
@@ -65,6 +65,8 @@ pub struct Hyprland {
     refs: Mutex<RefMap>,
     events: tokio::sync::broadcast::Sender<WindowEvent>,
     launch_prefix: Vec<&'static str>,
+    /// The agent workspace `doctor` reports on.
+    agent: AgentWorkspace,
 }
 
 /// Converts a socket2 event into a backend-neutral [`WindowEvent`].
@@ -112,7 +114,14 @@ impl Hyprland {
             } else {
                 Vec::new()
             },
+            agent: AgentWorkspace::default(),
         }
+    }
+
+    /// Sets the agent workspace `doctor` reports on (default: `gents`).
+    pub fn with_agent_workspace(mut self, agent: AgentWorkspace) -> Self {
+        self.agent = agent;
+        self
     }
 
     /// Overrides the launch prefix (e.g. `[]` or `["uwsm-app", "--"]`).
@@ -349,17 +358,30 @@ impl Compositor for Hyprland {
             }
             Err(e) => check("compositor_binds", CheckStatus::Warn, format!("cannot read binds: {e}")),
         });
+        let agent = &self.agent;
+        let kind = if agent.is_special() {
+            "hidden special workspace"
+        } else {
+            "visible workspace"
+        };
         checks.push(match self.client.workspaces().await {
-            Ok(ws) => match ws.iter().find(|w| w.name == AGENT_WORKSPACE) {
+            Ok(ws) => match ws.iter().find(|w| agent.is(&w.name)) {
                 Some(w) => check(
                     "agent_workspace",
                     CheckStatus::Ok,
-                    format!("{AGENT_WORKSPACE} exists with {} window(s)", w.windows),
+                    format!(
+                        "{agent} ({kind}, dispatch {}) exists with {} window(s)",
+                        agent.dispatch(),
+                        w.windows
+                    ),
                 ),
                 None => check(
                     "agent_workspace",
                     CheckStatus::Ok,
-                    format!("{AGENT_WORKSPACE} is created on first launch"),
+                    format!(
+                        "{agent} ({kind}, dispatch {}) is created on first launch",
+                        agent.dispatch()
+                    ),
                 ),
             },
             Err(e) => check("agent_workspace", CheckStatus::Warn, e.to_string()),
@@ -389,12 +411,24 @@ mod tests {
         });
         let h = Hyprland::new(HyprClient::new(Arc::new(Locator::new(rt.path().into()))))
             .with_launch_prefix(vec!["uwsm-app", "--"]);
-        h.launch(&["pinta".into(), "it's \"x\"".into()], AGENT_WORKSPACE)
+        let agent = AgentWorkspace::default();
+        h.launch(&["pinta".into(), "it's \"x\"".into()], &agent.dispatch())
             .await
             .unwrap();
-        h.move_window("0xabc", AGENT_WORKSPACE).await.unwrap();
+        h.move_window("0xabc", &agent.dispatch()).await.unwrap();
         h.close_window("0xabc").await.unwrap();
         h.toggle_special("gents").await.unwrap();
+        let special: AgentWorkspace = "special:gents".parse().unwrap();
+        h.launch(&["papers".into()], &special.dispatch())
+            .await
+            .unwrap();
+        h.move_window("0xabc", &special.dispatch()).await.unwrap();
+        h.launch(
+            &["papers".into()],
+            &"9".parse::<AgentWorkspace>().unwrap().dispatch(),
+        )
+        .await
+        .unwrap();
         for bad in ["abc", "0xabc\")", ""] {
             assert!(matches!(
                 h.move_window(bad, "1").await,
@@ -406,7 +440,7 @@ mod tests {
             ));
         }
         assert!(matches!(
-            h.launch(&[], AGENT_WORKSPACE).await,
+            h.launch(&[], &agent.dispatch()).await,
             Err(BackendError::Invalid(_))
         ));
         let log = log.lock().unwrap();
@@ -418,10 +452,13 @@ mod tests {
         assert_eq!(
             dispatches,
             [
-                r#"dispatch hl.dsp.exec_cmd("exec 'uwsm-app' '--' 'pinta' 'it'\\''s \"x\"'", { workspace = "special:gents silent" })"#,
-                r#"dispatch hl.dsp.window.move({ workspace = "special:gents", window = "address:0xabc", follow = false })"#,
+                r#"dispatch hl.dsp.exec_cmd("exec 'uwsm-app' '--' 'pinta' 'it'\\''s \"x\"'", { workspace = "name:gents silent" })"#,
+                r#"dispatch hl.dsp.window.move({ workspace = "name:gents", window = "address:0xabc", follow = false })"#,
                 r#"dispatch hl.dsp.window.close({ window = "address:0xabc" })"#,
                 r#"dispatch hl.dsp.workspace.toggle_special("gents")"#,
+                r#"dispatch hl.dsp.exec_cmd("exec 'uwsm-app' '--' 'papers'", { workspace = "special:gents silent" })"#,
+                r#"dispatch hl.dsp.window.move({ workspace = "special:gents", window = "address:0xabc", follow = false })"#,
+                r#"dispatch hl.dsp.exec_cmd("exec 'uwsm-app' '--' 'papers'", { workspace = "9 silent" })"#,
             ]
         );
     }
@@ -447,6 +484,19 @@ mod tests {
         .await
         .unwrap();
         h.focus(&[FocusStep::Workspace("4".into())]).await.unwrap();
+        // Follow view: switch to the named agent workspace, go back.
+        h.focus(&[FocusStep::Workspace("name:gents".into())])
+            .await
+            .unwrap();
+        h.focus(&[FocusStep::Workspace("previous".into())])
+            .await
+            .unwrap();
+        // Injection attempts stay one Lua string literal.
+        h.focus(&[FocusStep::Workspace(
+            "name:x\" }) hl.dsp.exec_cmd(\"rm".into(),
+        )])
+        .await
+        .unwrap();
         h.show_driving("driving", Duration::from_secs(2))
             .await
             .unwrap();
@@ -468,6 +518,9 @@ mod tests {
             [
                 r#"dispatch function() hl.dispatch(hl.dsp.workspace.toggle_special("gents")) hl.dispatch(hl.dsp.focus({ window = "address:0xabc" })) end"#,
                 r#"dispatch hl.dsp.focus({ workspace = "4" })"#,
+                r#"dispatch hl.dsp.focus({ workspace = "name:gents" })"#,
+                r#"dispatch hl.dsp.focus({ workspace = "previous" })"#,
+                r#"dispatch hl.dsp.focus({ workspace = "name:x\" }) hl.dsp.exec_cmd(\"rm" })"#,
                 r#"dispatch function() hl.notification.create({ text = "driving", timeout = 2000, color = "rgb(ff0000)" }) end"#,
                 r#"dispatch function() for _, n in ipairs(hl.notification.get()) do if n:get_text() == "driving" then n:dismiss() end end end"#,
                 r#"dispatch function() hl.notification.create({ text = "stopped", timeout = 4000, color = "rgb(33ccff)" }) end"#,

@@ -25,7 +25,6 @@ use std::str::FromStr;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
-use crate::AGENT_WORKSPACE;
 use crate::coords::ImagePoint;
 use crate::protocol::{ElementRef, Mode, WindowRef};
 
@@ -335,9 +334,10 @@ pub enum Button {
 /// Destination of `window wN to …`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Destination {
-    /// The agent workspace (`agent` or `special:gents`).
+    /// The agent workspace (`agent`). The daemon also treats a workspace
+    /// that names the configured agent workspace (e.g. `name:gents`) as this.
     Agent,
-    /// A named Hyprland workspace, e.g. `3` or `name:mail`.
+    /// A Hyprland workspace, e.g. `3` or `name:mail`.
     Workspace(String),
 }
 
@@ -1085,7 +1085,7 @@ pub fn parse_line(line: &str) -> Result<Command, ParseError> {
             let window = a.window()?;
             a.keyword("to")?;
             let ws = a.word("agent or a workspace name")?;
-            let dest = if ws.eq_ignore_ascii_case("agent") || ws == AGENT_WORKSPACE {
+            let dest = if ws.eq_ignore_ascii_case("agent") {
                 Destination::Agent
             } else if valid_workspace(&ws) {
                 Destination::Workspace(ws)
@@ -1248,9 +1248,7 @@ pub(crate) mod arb {
                 prop_oneof![
                     Just(Destination::Agent),
                     "[a-z0-9:_-]{1,20}"
-                        .prop_filter("valid", |s| valid_workspace(s)
-                            && s != "agent"
-                            && s != AGENT_WORKSPACE)
+                        .prop_filter("valid", |s| valid_workspace(s) && s != "agent")
                         .prop_map(Destination::Workspace)
                 ]
             )
@@ -1414,7 +1412,7 @@ mod tests {
                 "window w3 to special:gents",
                 Command::WindowTo {
                     window: win(3),
-                    dest: Destination::Agent,
+                    dest: Destination::Workspace("special:gents".into()),
                 },
             ),
             (
@@ -1456,7 +1454,7 @@ mod tests {
             ("key shift+ctrl+W", "key ctrl+shift+w"),
             ("click @1,2 left", "click @1,2"),
             ("click @1,2 double right", "click @1,2 right double"),
-            ("window w1 to special:gents", "window w1 to agent"),
+            ("window w1 to AGENT", "window w1 to agent"),
             ("insert #1 \"tab\\there\"", "insert #1 \"tab\\there\""),
             ("value #1 1.50", "value #1 1.5"),
         ];

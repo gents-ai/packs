@@ -7,16 +7,27 @@
 //! the red "agent is driving" notification. [`Pilot::finish`] is the restore
 //! guard: `act` calls it after the lines on every exit path (done, failed
 //! line, stop, takeover, panic). It releases all keys and buttons, destroys
-//! the devices, restores the operator's focused window and the
-//! `special:gents` visibility, removes the window borders and replaces the
-//! notification with a short "stopped driving" note.
+//! the devices, removes the window borders, puts the view and focus in their
+//! end state and replaces the notification with a short "stopped driving"
+//! note. The end state depends on follow view ([`crate::view`]):
+//!
+//! - **Follow off:** the operator's focused window, workspace and the agent
+//!   workspace visibility are restored as they were.
+//! - **Follow on:** the view is never switched back away from the agent
+//!   workspace (the operator is watching). Keyboard focus goes back to the
+//!   operator's previously focused window only when that window is in view
+//!   (e.g. on another monitor); otherwise it stays on the agent window. If
+//!   the agent workspace is not in view at the end (the batch drove a window
+//!   elsewhere), the full restore applies.
 //!
 //! **Borrow focus.** Before the first input that needs another window, the
 //! operator's focused window, workspace and agent-workspace visibility are
-//! recorded; the target's special workspace is shown when hidden and the
-//! target focused, in one atomic Lua `dispatch function() … end`. Input is
-//! only sent while the target is the focused window: if focus moves away
-//! from the window the batch last focused, the batch stops (`focus_lost`)
+//! recorded (with follow on, already before the view switch); a hidden
+//! special workspace of the target is shown and the target focused, in one
+//! atomic Lua `dispatch function() … end`. With follow on the agent
+//! workspace is already in view, so only the focus moves. Input is only
+//! sent while the target is the focused window: if focus moves away from
+//! the window the batch last focused, the batch stops (`focus_lost`)
 //! instead of stealing it back.
 //!
 //! **Takeover.** Before every input step (and between keystrokes and drag
@@ -26,7 +37,9 @@
 //! position, which must stay within 2 px of where the last virtual motion
 //! left it (or of the lease start). Any of them ends the batch; the rest is
 //! skipped with the same code. The baseline is re-armed after our own focus
-//! changes and after confirmation prompts (answering one moves the pointer).
+//! changes, after every view switch (follow, `show agent`, `hide agent`: the
+//! compositor may warp the cursor) and after confirmation prompts (answering
+//! one moves the pointer).
 //!
 //! Typed text is never logged; details report counts only.
 
@@ -37,9 +50,11 @@ use desktop_core::grammar::{Button, Chord, Command, Mods};
 use desktop_core::policy::Reason;
 use desktop_core::protocol::{Element, ElementRef, PilotReport, WindowInfo, codes};
 use desktop_core::snapshot::StoredSnapshot;
-use desktop_core::{AGENT_WORKSPACE, DesktopPoint, ImageMap, Rect, coords};
+use desktop_core::workspace::selector_for;
+use desktop_core::{DesktopPoint, ImageMap, Rect, coords};
 
-use super::{ActDeps, Out, agent_shown, backend_out};
+use super::{ActDeps, Out, backend_out};
+use crate::view::{View, in_view};
 
 /// Text of the driving notification (also the key to dismiss it).
 pub const DRIVING_TEXT: &str =
@@ -91,7 +106,7 @@ struct SavedFocus {
 }
 
 impl SavedFocus {
-    fn of(d: &Desktop) -> Self {
+    fn of(d: &Desktop, view: &View) -> Self {
         Self {
             window: d
                 .windows
@@ -103,7 +118,7 @@ impl SavedFocus {
                 .iter()
                 .find(|m| m.focused)
                 .map(|m| m.active_workspace.clone()),
-            agent_shown: agent_shown(d),
+            agent_shown: view.agent_shown(d),
         }
     }
 }
@@ -115,6 +130,8 @@ pub struct Pilot {
     /// Where the pointer must be (last virtual motion, or lease start).
     expected: Option<DesktopPoint>,
     saved: Option<SavedFocus>,
+    /// Focus was borrowed at least once.
+    borrowed: bool,
     /// The window this batch last gave (or found with) keyboard focus.
     driving: Option<String>,
     /// Windows this batch focused.
@@ -303,6 +320,7 @@ impl Pilot {
             indicator,
             expected,
             saved: None,
+            borrowed: false,
             driving: None,
             focused_by_us: Vec::new(),
             marked: Vec::new(),
@@ -322,6 +340,20 @@ impl Pilot {
                 format!("virtual input is unavailable: {e}"),
             )
         })
+    }
+
+    /// Records the operator's focus before the daemon changes the view
+    /// (follow), unless it was recorded already.
+    pub fn note_operator(&mut self, d: &Desktop, view: &View) {
+        if self.saved.is_none() {
+            self.saved = Some(SavedFocus::of(d, view));
+        }
+    }
+
+    /// After a view switch: the compositor may have warped the cursor, which
+    /// is not the operator taking over.
+    pub async fn rebaseline_after_view(&mut self, deps: &ActDeps<'_>) {
+        self.rebaseline(deps).await;
     }
 
     /// After our own prompt: re-arm the takeover baseline and the indicator.
@@ -474,8 +506,9 @@ impl Pilot {
             ));
         }
         if self.saved.is_none() {
-            self.saved = Some(SavedFocus::of(&desktop));
+            self.saved = Some(SavedFocus::of(&desktop, deps.view));
         }
+        self.borrowed = true;
         let mut steps = Vec::new();
         if let Some(name) = live.workspace.strip_prefix("special:")
             && !special_shown(&desktop, &live.workspace)
@@ -925,7 +958,7 @@ impl Pilot {
         }
         // Dropping the session destroys the virtual devices.
         self.session = Err("lease ended".into());
-        let borrowed = self.saved.is_some();
+        let borrowed = self.borrowed;
         let mut restored = true;
         if let Some(saved) = self.saved.take() {
             match restore(deps, &saved, &self.focused_by_us).await {
@@ -985,24 +1018,32 @@ fn special_shown(d: &Desktop, name: &str) -> bool {
         .any(|w| w.name == name && w.visible && focused.is_none_or(|f| f == w.monitor))
 }
 
-/// Steps that bring the live desktop back to `saved`; empty when it is.
-/// Focus is only moved back when it is still on a window this batch focused
-/// (or on nothing, or inside the agent workspace that we revealed): if the
-/// operator clicked somewhere else, that choice is kept.
-fn restore_steps(saved: &SavedFocus, d: &Desktop, ours: &[String]) -> Vec<FocusStep> {
+/// Steps that bring the live desktop to the lease's end state; empty when
+/// it is there. Focus is only moved back when it is still on a window this
+/// batch focused (or on nothing, or inside the agent workspace that we
+/// revealed): if the operator clicked somewhere else, that choice is kept.
+///
+/// Follow off: back to `saved` (window, workspace, agent visibility).
+/// Follow on while the agent workspace is in view: the view stays; focus
+/// returns to the saved window only if that window is in view.
+fn restore_steps(saved: &SavedFocus, d: &Desktop, ours: &[String], view: &View) -> Vec<FocusStep> {
+    let agent = view.agent();
     let mut steps = Vec::new();
-    let shown = agent_shown(d);
-    if shown && !saved.agent_shown {
-        steps.push(FocusStep::ToggleSpecial(
-            AGENT_WORKSPACE.trim_start_matches("special:").to_owned(),
-        ));
+    let shown = view.agent_shown(d);
+    let keep_view = view.follow() && shown;
+    if !keep_view
+        && shown
+        && !saved.agent_shown
+        && let Some(name) = agent.special_name()
+    {
+        // A named agent workspace is left by focusing the saved window or
+        // workspace below.
+        steps.push(FocusStep::ToggleSpecial(name.to_owned()));
     }
     let focused = d.windows.iter().find(|w| w.focused);
     let on_ours = match focused {
         None => true,
-        Some(w) => {
-            ours.contains(&w.address) || (w.workspace == AGENT_WORKSPACE && !saved.agent_shown)
-        }
+        Some(w) => ours.contains(&w.address) || (agent.is(&w.workspace) && !saved.agent_shown),
     };
     if !on_ours {
         return steps;
@@ -1010,10 +1051,19 @@ fn restore_steps(saved: &SavedFocus, d: &Desktop, ours: &[String]) -> Vec<FocusS
     let saved_window = saved
         .window
         .as_deref()
-        .filter(|a| d.windows.iter().any(|w| w.address == *a));
+        .and_then(|a| d.windows.iter().find(|w| w.address == a));
+    if keep_view {
+        if let Some(w) = saved_window
+            && focused.is_none_or(|f| f.address != w.address)
+            && in_view(d, w)
+        {
+            steps.push(FocusStep::Window(w.address.clone()));
+        }
+        return steps;
+    }
     match saved_window {
-        Some(a) if focused.is_none_or(|w| w.address != a) => {
-            steps.push(FocusStep::Window(a.to_owned()));
+        Some(w) if focused.is_none_or(|f| f.address != w.address) => {
+            steps.push(FocusStep::Window(w.address.clone()));
         }
         Some(_) => {}
         None => {
@@ -1025,7 +1075,7 @@ fn restore_steps(saved: &SavedFocus, d: &Desktop, ours: &[String]) -> Vec<FocusS
             if let Some(ws) = &saved.workspace
                 && active != Some(ws.as_str())
             {
-                steps.push(FocusStep::Workspace(ws.clone()));
+                steps.push(FocusStep::Workspace(selector_for(ws)));
             }
         }
     }
@@ -1045,9 +1095,21 @@ async fn restore(
             .desktop()
             .await
             .map_err(|e| format!("cannot read windows to restore focus: {e}"))?;
-        let steps = restore_steps(saved, &d, ours);
+        let steps = restore_steps(saved, &d, ours, deps.view);
         if steps.is_empty() {
-            return Ok(if attempt == 0 {
+            let agent = deps.view.agent();
+            return Ok(if deps.view.follow() && deps.view.agent_shown(&d) {
+                if attempt == 0 {
+                    format!(
+                        "follow view: the view stays on the agent workspace {agent}; focus stays on the agent window"
+                    )
+                } else {
+                    format!(
+                        "follow view: the view stays on the agent workspace {agent}; gave focus back to the operator's window {} (it is in view)",
+                        saved.window.as_deref().unwrap_or("-")
+                    )
+                }
+            } else if attempt == 0 {
                 "the operator's focus and workspace were already in place".to_owned()
             } else {
                 format!(
@@ -1068,12 +1130,13 @@ async fn restore(
         tokio::time::sleep(FOCUS_POLL * u32::try_from(attempt + 1).unwrap_or(1)).await;
     }
     Err(format!(
-        "could not fully restore the operator's focus ({}); check special:gents is hidden{}",
+        "could not fully restore the operator's focus ({}); check the agent workspace {}{}",
         if last_err.is_empty() {
             "the compositor did not apply it"
         } else {
             last_err.as_str()
         },
+        deps.view.agent(),
         saved
             .window
             .as_deref()

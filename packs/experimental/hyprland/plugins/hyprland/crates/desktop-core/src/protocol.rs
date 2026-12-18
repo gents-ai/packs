@@ -306,7 +306,7 @@ pub struct MonitorInfo {
 /// A workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceInfo {
-    /// Name, e.g. `1` or `special:gents`.
+    /// Name, e.g. `1`, `gents` (the agent workspace) or `special:scratch`.
     pub name: String,
     /// Monitor it lives on.
     pub monitor: String,
@@ -759,15 +759,35 @@ pub struct ActResponse {
     /// Pilot lease summary (`mode: pilot` only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pilot: Option<PilotReport>,
+    /// Follow view: present when follow is on and the batch targets the
+    /// agent workspace (additive; older daemons omit it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<ViewReport>,
+}
+
+/// The follow-view switch of one `act` batch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewReport {
+    /// The daemon switched the operator's view to the agent workspace before
+    /// the first line (`false`: it was already visible, a dry run, or the
+    /// switch failed; the first line's `detail` says which).
+    pub switched: bool,
+    /// The agent workspace as `op=windows` names it, e.g. `gents`.
+    pub workspace: String,
 }
 
 /// What a pilot lease did to the operator's desktop and how it ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PilotReport {
-    /// Focus was borrowed (the target was focused, `special:gents` maybe shown).
+    /// Focus was borrowed (the target was focused; a hidden workspace it is
+    /// on may have been shown).
     pub borrowed_focus: bool,
-    /// The operator's window and workspace state was restored afterwards
-    /// (`true` when nothing had to be restored).
+    /// The lease's end state was put in place (`true` when nothing had to be
+    /// done). Follow off: the operator's window, workspace and agent
+    /// workspace visibility are back as before. Follow on: the view stays on
+    /// the agent workspace (the operator is watching) and keyboard focus went
+    /// back to the operator's window only if that window is in view. Keys,
+    /// buttons and window borders are released/reset in both cases.
     pub restored: bool,
     /// Why the lease ended early, if it did (a line code such as `operator_took_over`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

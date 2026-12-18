@@ -16,7 +16,7 @@ use backend_wayland::{CaptureError, CaptureOpts, Capturer};
 use desktop_backend::{
     Accessibility, BackendError, ElementAction, ElementTree, Frame, WindowCapture,
 };
-use desktop_core::AGENT_WORKSPACE;
+use desktop_core::AgentWorkspace;
 use desktop_core::coords::ImageMap;
 use desktop_core::policy::is_denied_class;
 use desktop_core::protocol::{
@@ -80,7 +80,12 @@ impl Snapshots {
 }
 
 /// Picks the window an observe targets from the current desktop.
-pub fn pick_window(windows: &[WindowInfo], target: WindowTarget) -> Result<WindowInfo, ApiError> {
+/// `agent` is the focused (most recently focused) window on `agent_ws`.
+pub fn pick_window(
+    windows: &[WindowInfo],
+    target: WindowTarget,
+    agent_ws: &AgentWorkspace,
+) -> Result<WindowInfo, ApiError> {
     let not_found = |msg: String| ApiError::new(StatusCode::NOT_FOUND, ErrorCode::NotFound, msg);
     match target {
         WindowTarget::Window(r) => windows
@@ -95,12 +100,12 @@ pub fn pick_window(windows: &[WindowInfo], target: WindowTarget) -> Result<Windo
             .ok_or_else(|| not_found("no window has focus".into())),
         WindowTarget::Agent => windows
             .iter()
-            .filter(|w| w.workspace == AGENT_WORKSPACE)
+            .filter(|w| agent_ws.is(&w.workspace))
             .min_by_key(|w| w.focus_rank.unwrap_or(u32::MAX))
             .cloned()
             .ok_or_else(|| {
                 not_found(format!(
-                    "the agent workspace {AGENT_WORKSPACE} is empty; `launch` an app or move a window there first"
+                    "the agent workspace {agent_ws} is empty; `launch` an app or move a window there first"
                 ))
             }),
     }
@@ -528,23 +533,44 @@ mod tests {
 
     #[test]
     fn agent_target_is_most_recently_focused_agent_window() {
+        let agent = AgentWorkspace::default();
         let ws = [
             win(1, "4", "foot", Some(0), true),
-            win(2, AGENT_WORKSPACE, "a", Some(5), false),
-            win(3, AGENT_WORKSPACE, "b", Some(2), false),
+            win(2, "gents", "a", Some(5), false),
+            win(3, "gents", "b", Some(2), false),
+            win(4, "special:gents", "old", Some(1), false),
         ];
         assert_eq!(
-            pick_window(&ws, WindowTarget::Agent).unwrap().id,
+            pick_window(&ws, WindowTarget::Agent, &agent).unwrap().id,
             WindowRef::new(3).unwrap()
         );
         assert_eq!(
-            pick_window(&ws, WindowTarget::Focused).unwrap().id,
+            pick_window(&ws, WindowTarget::Focused, &agent).unwrap().id,
             WindowRef::new(1).unwrap()
         );
         let w2 = WindowTarget::Window(WindowRef::new(2).unwrap());
-        assert_eq!(pick_window(&ws, w2).unwrap().class, "a");
-        assert!(pick_window(&ws[..1], WindowTarget::Agent).is_err());
-        assert!(pick_window(&ws, WindowTarget::Window(WindowRef::new(9).unwrap())).is_err());
+        assert_eq!(pick_window(&ws, w2, &agent).unwrap().class, "a");
+        let e = pick_window(&ws[..1], WindowTarget::Agent, &agent).unwrap_err();
+        assert!(
+            format!("{e:?}").contains("agent workspace gents is empty"),
+            "{e:?}"
+        );
+        assert!(
+            pick_window(
+                &ws,
+                WindowTarget::Window(WindowRef::new(9).unwrap()),
+                &agent
+            )
+            .is_err()
+        );
+        // The hidden special workspace when configured.
+        let special: AgentWorkspace = "special:gents".parse().unwrap();
+        assert_eq!(
+            pick_window(&ws, WindowTarget::Agent, &special)
+                .unwrap()
+                .class,
+            "old"
+        );
     }
 
     #[test]
@@ -612,7 +638,7 @@ mod tests {
             max_width: 1280,
             ..ObserveRequest::default()
         };
-        let w = win(2, AGENT_WORKSPACE, "org.gnome.Papers", Some(0), false);
+        let w = win(2, "gents", "org.gnome.Papers", Some(0), false);
         let deps = ObserveDeps {
             capture: Some(&FakeCap),
             a11y: Some(&a11y),
@@ -646,7 +672,7 @@ mod tests {
             elements: false,
             ..ObserveRequest::default()
         };
-        let w = win(2, AGENT_WORKSPACE, "x", None, false);
+        let w = win(2, "gents", "x", None, false);
         let deps = ObserveDeps {
             capture: None,
             a11y: None,
@@ -663,7 +689,7 @@ mod tests {
             a11y: None,
             snapshots: &snaps,
         };
-        let w = win(2, AGENT_WORKSPACE, "x", None, false);
+        let w = win(2, "gents", "x", None, false);
         assert!(
             observe(deps, &req, w, 1.0, 0, 1).await.is_err(),
             "image asked but no capture"
