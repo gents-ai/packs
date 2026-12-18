@@ -107,12 +107,16 @@ impl Conv {
         self.usage.turns + 1 >= self.max_turns || self.reads_left() == 0 || now_ms.saturating_sub(self.started_ms) > READING_MS
     }
 
+    fn transcript_room(&self) -> usize {
+        MAX_PROMPT.saturating_sub(self.head.len()).max(MIN_TRANSCRIPT)
+    }
+
     fn transcript_text(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
         let mut size = 0;
         for (i, turn) in self.transcript.iter().enumerate().rev() {
             let answer = wire::clip(&turn.answer, 6_000);
-            let room = MAX_PROMPT.saturating_sub(self.head.len()).max(MIN_TRANSCRIPT);
+            let room = self.transcript_room();
             let results = if size + turn.results.len() > room {
                 "(read results of this turn elided to fit; read again if still needed)".to_owned()
             } else {
@@ -193,7 +197,14 @@ impl Conv {
     fn finish_reads(&mut self, input: &Value, now_ms: u64) -> Step {
         let pending = std::mem::take(&mut self.pending);
         let fetching = std::mem::take(&mut self.fetching);
+        let opened = self.ws.opened.len();
+        let reads = self.ws.reads.len();
         let results = tools::results(&mut self.ws, pending, &fetching, input, self.tool_max_bytes);
+        if results.len() > self.transcript_room() {
+            // Even the first prompt after this turn will omit its results.
+            self.ws.opened.truncate(opened);
+            self.ws.reads.truncate(reads);
+        }
         self.transcript.push(Turn { answer: std::mem::take(&mut self.last_answer), results });
         self.ask(now_ms)
     }
@@ -326,6 +337,19 @@ mod tests {
             assert!(round["model_calls"]["requests"][0]["prompt"].as_str().unwrap().contains("refused: missing field"));
         }
         assert!(matches!(c.step(&model("{}"), "tok", 0, &bad), Step::Failed(_)));
+    }
+
+    #[test]
+    fn output_elided_before_delivery_does_not_count_as_read() {
+        let mut c = conv();
+        c.head = "x".repeat(MAX_PROMPT);
+        c.ws.keep("a.rs", Some("0123456789\n".repeat(2000)));
+        c.start(0);
+        let call = r#"{"tool_calls":[{"tool":"read_file","path":"a.rs","start_line":null,"end_line":null}]}"#;
+        let Step::Round(round) = c.step(&model(call), "tok", 0, &ok) else { panic!() };
+        assert!(round["model_calls"]["requests"][0]["prompt"].as_str().unwrap().contains("elided"));
+        assert!(c.ws.reads.is_empty());
+        assert_eq!(c.unread(), ["a.rs"]);
     }
 
     #[test]

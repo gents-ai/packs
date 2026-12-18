@@ -30,6 +30,7 @@ The diff alone is never enough. Before raising or dismissing anything, read the 
 10. If after a proper read nothing would be worth the author's time, raise nothing. An empty list of findings is a good result, and far better than a weak point.
 11. Never describe yourself or how the review was produced in any text meant for the review.
 12. Never use an em dash or an en dash in any text meant for the review.
+13. Cite only complete numbered lines you received from read_file. Request a narrower range if the result was cut off. Explain which input reaches the failure and what the author could check. Never claim to have run code or tests.
 
 # Finding kinds
 

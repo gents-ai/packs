@@ -183,7 +183,7 @@ impl World {
             }
             .to_string(),
             "write" => json!({ "verdict_paragraph": "Replacing the iterator with an index loop is easy to follow; one bound is off.",
-                    "findings": [{ "index": 0, "title": "Last item skipped", "point": "Shouldn't this be `0..items.len()`? The last item is never added.", "evidence": null, "related": [], "fix_kind": "none", "fix": null }],
+                    "findings": [{ "index": 0, "title": "Last item skipped", "point": "Shouldn't this be `0..items.len()`? The last item is never added.", "evidence": "The writer claims a test failed.", "related": [], "fix_kind": "none", "fix": null }],
                     "preexisting_notes": [] })
             .to_string(),
             "suggest" => json!({ "findings": [{ "index": 0, "fix_kind": "suggestion", "fix": "    for i in 0..items.len() { t += items[i]; }" }] }).to_string(),
@@ -333,6 +333,9 @@ fn a_seeded_bug_is_found_verified_written_and_posted_by_the_owner_only() {
     let comments: Vec<Value> = serde_json::from_str(draft["findings"].as_str().unwrap()).unwrap();
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0]["line"], 3, "moved to the changed line that holds the quoted code");
+    let detail = comments[0]["body"].as_str().unwrap();
+    assert!(detail.contains("`src/total.rs:3` iterates"));
+    assert!(!detail.contains("The writer claims"));
     let export: Value = serde_json::from_str(draft["export"].as_str().unwrap()).unwrap();
     assert_eq!(export["findings"][0]["severity"], "blocker");
     assert_eq!(export["head"], HEAD);
@@ -403,7 +406,9 @@ fn an_unbound_slot_skips_its_stage_and_says_so() {
     w.drain(&env, "2026-12-17T09:01:00Z", &["cross_check", "escalate"]);
     let skipped: Vec<String> = w.rows("ReviewPass").iter().filter(|p| p["status"] == "skipped").map(|p| p["stage"].as_str().unwrap().to_owned()).collect();
     assert!(skipped.contains(&"cross_check".to_owned()), "{skipped:?}");
-    assert_eq!(w.draft()["blockers_count"], 1, "the finding still stands");
+    assert_eq!(w.draft()["findings_count"], 1, "the finding still stands");
+    assert_eq!(w.draft()["blockers_count"], 0, "an unconfirmed point cannot block");
+    assert_eq!(w.draft()["event"], "COMMENT");
 }
 
 #[test]

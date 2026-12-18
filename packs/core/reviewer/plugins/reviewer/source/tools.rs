@@ -10,7 +10,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::answers::ToolCall;
+use crate::answers::{Range, ToolCall};
 use crate::{diff, wire};
 
 pub const MAX_CALLS_PER_TURN: usize = 12;
@@ -45,6 +45,9 @@ pub struct Workspace {
     pub tree_truncated: bool,
     /// Every path the reader opened with `read_file`, in order.
     pub opened: Vec<String>,
+    /// Only complete lines delivered by read_file count as evidence.
+    #[serde(default)]
+    pub reads: Vec<Range>,
     pub search_limited: bool,
     /// The working tree of a local change: reads come from this folder,
     /// which the host bound read-only, and never from GitHub.
@@ -55,6 +58,22 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(repo: &str, head: &str, patches: BTreeMap<String, String>) -> Self {
         Self { repo: repo.into(), head: head.into(), patches, ..Self::default() }
+    }
+
+    pub fn read_covers(&self, cited: &Range) -> bool {
+        let mut spans: Vec<_> = self.reads.iter().filter(|r| r.path == cited.path).collect();
+        spans.sort_unstable_by_key(|r| r.start_line);
+        let mut next = cited.start_line;
+        for span in spans {
+            if span.start_line > next {
+                return false;
+            }
+            if span.end_line >= cited.end_line {
+                return true;
+            }
+            next = next.max(span.end_line + 1);
+        }
+        false
     }
 
     pub fn text(&self, path: &str) -> Option<&str> {
@@ -309,18 +328,25 @@ fn read_file(ws: &mut Workspace, path: &str, start: Option<u32>, end: Option<u32
     let Some(text) = ws.text(&path).map(str::to_owned) else {
         return format!("{path} could not be read (too large, binary or missing)");
     };
-    if !ws.opened.contains(&path) {
-        ws.opened.push(path.clone());
-    }
     let total = text.lines().count() as u32;
     let from = start.unwrap_or(1).max(1);
-    let to = end.unwrap_or(total).min(total).max(from);
-    let mut body = diff::numbered(&text, from, to);
-    if body.len() > max_bytes {
-        body = wire::clip(&body, max_bytes);
-        body.push_str("\n(cut short; ask for a line range to read further)");
+    let to = end.unwrap_or(total).min(total);
+    if from > to {
+        return format!("{path} has no such range ({total} lines)");
     }
-    format!("{path}, lines {from}-{to} of {total}:\n{body}")
+    let header = format!("{path}, lines {from}-{to} of {total}:\n");
+    let body = diff::numbered(&text, from, to);
+    // results() clips the header and body together. A partially visible
+    // line is not enough to substantiate a reference to that line.
+    let visible = max_bytes.saturating_sub(header.len());
+    let count = body.bytes().take(visible).filter(|&b| b == b'\n').count() as u32;
+    if count > 0 {
+        if !ws.opened.contains(&path) {
+            ws.opened.push(path.clone());
+        }
+        ws.reads.push(Range { path, start_line: from, end_line: from + count - 1 });
+    }
+    format!("{header}{body}")
 }
 
 fn list_dir(ws: &Workspace, path: &str) -> String {
@@ -402,6 +428,25 @@ mod tests {
         assert!(requests[0]["url"].as_str().unwrap().ends_with("/repos/o/r/contents/src/a.rs?ref=abc"));
         assert!(requests[1]["url"].as_str().unwrap().contains("q=load_key%20repo%3Ao%2Fr"), "{}", requests[1]["url"]);
         assert!(requests[2]["url"].as_str().unwrap().contains("/git/trees/abc?recursive=1"));
+    }
+
+    #[test]
+    fn evidence_requires_complete_lines_without_gaps() {
+        let mut ws = Workspace::default();
+        ws.keep("a.rs", Some("first\nsecond\nthird\n".into()));
+        let cite = |start_line, end_line| Range { path: "a.rs".into(), start_line, end_line };
+        read_file(&mut ws, "a.rs", Some(9), None, 1000);
+        assert!(ws.opened.is_empty());
+        let budget = "a.rs, lines 1-3 of 3:\n     1  first\n     2  sec".len();
+        read_file(&mut ws, "a.rs", None, None, budget);
+        assert!(ws.read_covers(&cite(1, 1)));
+        assert!(!ws.read_covers(&cite(2, 2)));
+        read_file(&mut ws, "a.rs", Some(3), Some(3), 1000);
+        assert!(!ws.read_covers(&cite(1, 3)));
+        read_file(&mut ws, "a.rs", Some(2), Some(2), 1000);
+        assert!(ws.read_covers(&cite(1, 3)));
+        assert!(!ws.read_covers(&cite(1, 4)));
+        assert!(!ws.read_covers(&Range { path: "b.rs".into(), ..cite(1, 1) }));
     }
 
     #[test]

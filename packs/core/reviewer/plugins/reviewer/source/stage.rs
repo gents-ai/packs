@@ -267,7 +267,7 @@ fn write_context(plan: &Plan, passes: &[Pass], settings: &Settings) -> Value {
 
 fn excerpts(ws: &Workspace, g: &Gathered) -> String {
     let c = &g.candidate;
-    let mut ranges = vec![(c.path.clone(), c.start_line.unwrap_or(c.line).saturating_sub(EXCERPT_AROUND).max(1), c.line + EXCERPT_AROUND)];
+    let mut ranges = vec![(c.path.clone(), c.start_line.unwrap_or(c.line).saturating_sub(EXCERPT_AROUND).max(1), c.line.saturating_add(EXCERPT_AROUND))];
     ranges.extend(c.evidence_read.iter().map(|r| (r.path.clone(), r.start_line, r.end_line)));
     let mut out = String::new();
     let mut lines = 0;
@@ -276,7 +276,7 @@ fn excerpts(ws: &Workspace, g: &Gathered) -> String {
             out.push_str("(further excerpts cut short; open them with read_file)\n");
             break;
         }
-        let to = to.min(from + EXCERPT_LINES - lines);
+        let to = to.min(from.saturating_add(EXCERPT_LINES - lines - 1));
         match ws.text(&path) {
             Some(text) => out.push_str(&format!("`{path}` lines {from}-{to} at the head:\n{}\n", diff::numbered(text, from, to))),
             None => out.push_str(&format!("`{path}` could not be read at the head\n")),
@@ -435,8 +435,8 @@ fn validate(stage: &str, unit: &str, text: &str, ws: &Workspace, plan: &Plan, pa
                 if !slice.paths.contains(&c.path) {
                     return Err(format!("candidate {:?} is anchored in {}, which is not a file of this slice; anchor every candidate in a file of this slice", c.title, c.path));
                 }
-                if let Some(r) = c.evidence_read.iter().find(|r| !ws.opened.contains(&r.path) && !slice.paths.contains(&r.path)) {
-                    return Err(format!("candidate {:?} lists {} in evidence_read, but it was never opened with read_file; list only code you read", c.title, r.path));
+                if let Some(r) = c.evidence_read.iter().find(|r| !ws.read_covers(r)) {
+                    return Err(format!("candidate {:?} cites {}:{}-{} without reading every line; use read_file for that range or remove the citation", c.title, r.path, r.start_line, r.end_line));
                 }
             }
             if answer.candidates.len() > settings.usize("max_candidates") {

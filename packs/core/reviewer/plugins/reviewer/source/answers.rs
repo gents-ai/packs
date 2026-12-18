@@ -336,6 +336,9 @@ impl Verdict {
     pub fn check(&self) -> Result<(), String> {
         unit("confidence", self.confidence)?;
         unit("blocking_confidence", self.blocking_confidence)?;
+        if self.decision == Decision::Confirm && (self.evidence.trim().is_empty() || self.failure_mode.trim().is_empty()) {
+            return Err("a confirmation needs evidence and a concrete failure mode".into());
+        }
         if self.decision == Decision::Reject && self.blocking {
             return Err("a rejected candidate is never blocking".into());
         }
@@ -411,6 +414,12 @@ mod tests {
         assert!(parse::<LensAnswer>(&candidate(3, "null", "x").replace("RIGHT", "MIDDLE")).is_err());
         assert!(parse::<LensAnswer>(EMPTY).unwrap().check(true).is_err());
         let verdict = r#"{"decision":"reject","confidence":0.9,"evidence":"e","introduced_by_this_pr":true,"blocking":true,"blocking_confidence":0.9,"impact":"high","likelihood":"likely","failure_mode":"","reachability":"","cwe":null}"#;
+        let confirmed = verdict.replace("reject", "confirm");
+        assert!(parse::<Verdict>(&confirmed).unwrap().check().is_err());
+        let confirmed = confirmed.replace(r#""failure_mode":"""#, r#""failure_mode":"lost update""#);
+        assert!(parse::<Verdict>(&confirmed).unwrap().check().is_ok());
+        let blank = confirmed.replace(r#""evidence":"e""#, r#""evidence":" ""#);
+        assert!(parse::<Verdict>(&blank).unwrap().check().is_err());
         assert!(parse::<Verdict>(verdict).unwrap().check().is_err());
         assert!(parse::<Verdict>(&verdict.replace("\"confidence\":0.9", "\"confidence\":9")).unwrap().check().is_err());
         assert!(parse::<Verdict>(&verdict.replace("\"high\"", "\"severe\"")).is_err());

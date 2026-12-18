@@ -192,8 +192,10 @@ private record is authentic. This format carries no DefraDB signature.
    - `second_look` reads a slice where both found nothing. `audit` checks empty
      readings of risky slices (`min_risk`, up to `max_audits`).
    - Twelve lenses guide the readings, from failure paths to wiring.
-4. **Gather.** Candidates outside their slice, or with no evidence read, are
-   dropped. The rest are anchored to a changed line, deduplicated by
+4. **Gather.** Each citation must refer to complete lines returned by
+   `read_file` during that reading. Search hits, omitted output and lines beyond
+   the end of the file do not count. Candidates outside the slice or with
+   unsupported citations are dropped. The rest are anchored to a changed line, deduplicated by
    fingerprint and by nearby lines, and capped at `max_candidates`. Points you
    removed before are suppressed.
 5. **Verify** grades each candidate adversarially, without the finder's
@@ -203,11 +205,16 @@ private record is authentic. This format carries no DefraDB signature.
    - It is a blocker only when all of these hold: both verdicts agree with at
      least `min_blocking_confidence`; the impact is critical or high; it is
      certain or likely; its kind can block; and a security point is reachable.
+   - Confirmations need evidence and a concrete failure mode. With
+     `confirm_findings` enabled (the default), a missing second verdict keeps
+     the finding non-blocking. For security blockers both passes must explain
+     reachability. Disabling confirmation permits a single verdict.
    - An unlikely point goes to **Also noticed** in the body, not on a line.
 6. **Triage** (re-reviews) decides what became of each earlier point. A point
    is fixed only by a listed commit, and not valid only with cited lines.
 7. **Write** and **suggest** word the verified points. The program assembles
-   the Markdown, lists what was not reviewed and why, and keeps an export of
+   the Markdown using evidence from verification. It does not execute the
+   reviewed code or run its tests. It lists what was not reviewed and why, and keeps an export of
    the findings (`{repo, number, head, findings: [{path, line, title,
    severity}]}`).
 8. **Post** re-reads the head first. A moved head or a closed pull request

@@ -124,7 +124,13 @@ pub fn assemble(lead: &str, findings: &[Finding], notes: &[String], not_reviewed
     let mut body = String::new();
     let lead = clean(lead);
     if findings.is_empty() {
-        body.push_str(&format!("Read the changes in {files_read} file{}; nothing to raise.", if files_read == 1 { "" } else { "s" }));
+        if !extras.limitations.is_empty() || !not_reviewed.is_empty() || files_read == 0 {
+            body.push_str("Coverage was incomplete. No inline findings were confirmed.");
+        } else if !extras.also_noticed.is_empty() || !notes.is_empty() {
+            body.push_str("No inline findings. See the notes below.");
+        } else {
+            body.push_str(&format!("Read the changes in {files_read} file{}; nothing to raise.", if files_read == 1 { "" } else { "s" }));
+        }
     } else if !lead.is_empty() {
         body.push_str(&lead);
     }
@@ -132,7 +138,7 @@ pub fn assemble(lead: &str, findings: &[Finding], notes: &[String], not_reviewed
     if !blockers.is_empty() {
         let titles: Vec<String> = blockers.iter().map(|f| clean(&f.title)).collect();
         body.push_str(&format!(
-            "\n\n{} need{} a change before this merges: {}.",
+            "\n\n{} need{} a change before this merges: {}. Based on source review only. No code was executed.",
             if blockers.len() == 1 { "One point" } else { "These points" },
             if blockers.len() == 1 { "s" } else { "" },
             titles.join("; ")
@@ -226,6 +232,18 @@ mod tests {
     #[test]
     fn dashes_and_self_description_never_reach_the_review() {
         assert_eq!(clean("Fine \u{2014} mostly. I think so. Ok."), "Fine, mostly. Ok.");
+    }
+
+    #[test]
+    fn partial_coverage_and_observations_are_not_clean_reviews() {
+        let partial = Extras { limitations: vec!["verification skipped".into()], ..Extras::default() };
+        let body = assemble("", &[], &[], &[], 3, &partial).body;
+        assert!(body.contains("Coverage was incomplete"));
+        assert!(!body.contains("nothing to raise"));
+        let observation = Extras { also_noticed: vec!["A rare edge case".into()], ..Extras::default() };
+        let body = assemble("", &[], &[], &[], 3, &observation).body;
+        assert!(body.contains("A rare edge case"));
+        assert!(!body.contains("nothing to raise"));
     }
 
     #[test]

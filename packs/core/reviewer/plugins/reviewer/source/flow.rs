@@ -156,7 +156,11 @@ pub fn outcome(plan: &Plan, passes: &[Pass], settings: &Settings) -> Outcome {
             continue;
         };
         let second = verdict(passes, "escalate", index);
-        let j = judge::judge(&g.candidate, first, second, t);
+        let mut j = judge::judge(&g.candidate, first, second, t);
+        if j.blocking && settings.flag("confirm_findings") && second.is_none() {
+            j.blocking = false;
+            j.why = "no second verification, kept as a non-blocking point".into();
+        }
         let finding = Finding { index, gathered: g, verdict: first.clone(), judgement: j };
         match finding.judgement.placement {
             Placement::Inline if finding.gathered.anchor != Status::Unanchored => confirmed.push(finding),
