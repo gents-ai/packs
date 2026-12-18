@@ -50,7 +50,7 @@ const HOST_FIELDS: [&str; 8] = [
     "state",
 ];
 
-const KNOWN_FIELDS: [&str; 25] = [
+const KNOWN_FIELDS: [&str; 26] = [
     "op",
     "topic",
     "mode",
@@ -66,6 +66,7 @@ const KNOWN_FIELDS: [&str; 25] = [
     "window_id",
     "private_mode",
     "max_width",
+    "max_elements",
     "include_image",
     "include_ocr",
     "request_permissions",
@@ -394,12 +395,19 @@ fn help_response(topic: &str) -> Result<Value, String> {
             "element_commands": [
                 "press #N / click #N — invoke AXPress on element #N (works in background mode)",
                 "type #N \"text\" — set/insert text on element #N (works in background mode)",
-                "focus #N — focus element #N (works in background mode)"
+                "focus #N — focus element #N (works in background mode)",
+                "select #N — select a row/cell/list item (owning outline/table `AXSelectedRows`, else `AXSelected`; works in background mode)"
+            ],
+            "element_notes": "`press #N` falls back to `AXPick`, then selecting the element or its enclosing row when the target rejects `AXPress` (e.g. Finder sidebar labels). Elements report `value` (non-secure text-field content or control state) and `actions`.",
+            "ocr_commands": [
+                "click #oN [left|right|middle] [xN] — drive mode: click OCR item #oN from op=observe include_ocr=true (`ocr_items`)",
+                "click_text \"Leave Server\" [left|right|middle] [xN] — drive mode: click the single on-screen OCR text matching exactly (else one whole-word occurrence); ambiguous or missing matches fail closed with status=ambiguous_target/unresolved_target"
             ],
             "pointer_and_keyboard_commands": [
                 "move X Y | click X Y [left|right|middle] [xN] | double X Y",
                 "drag X1 Y1 X2 Y2 | scroll X Y DX DY",
-                "type \"text\" | press KEY[+KEY] | hold KEY | release KEY | wait MS"
+                "type \"text\" (real keycodes for the current keyboard layout, unicode fallback per character) | paste \"text\" (clipboard + cmd+v, previous clipboard restored)",
+                "press KEY[+KEY] | hold KEY | release KEY | wait MS"
             ],
             "app_commands": [
                 "open \"App Name\" | open \"https://example.com\""
@@ -421,6 +429,7 @@ fn help_response(topic: &str) -> Result<Value, String> {
                 "3. Always confirm: canonicalized quit/close/delete/send shortcuts (`cmd+q`, `cmd+shift+q`, `cmd+w`, `cmd+backspace`, `cmd+return`), typed text with control chars/newlines, password/secure fields.",
                 "4. AX element name floor: targets containing risky stems (send, delete, pay, submit, password, etc.) always require confirmation; only pure back-out buttons without risky stems are exempt.",
                 "5. Fast path: `press #N` or single-line `type #N` on an ordinary named text/search field outside dialogs clears immediately.",
+                "5b. OCR clicks (`click #oN`, `click_text`): the worker resolves the text against its cached OCR table (ambiguous/missing/low-confidence fail closed), the clicked text goes through the same irreversible-stem floor as AX names (e.g. `Leave Server` needs confirmation), the confirm digest binds the resolved text and box, and the worker re-OCRs the box right before clicking.",
                 "6. Batched decision model (`gents/decision` /v1/systemone): scores remaining mutating actions on risk (0..4) and irreversibility; fails closed on malformed or unavailable answers."
             ],
             "confirming": "When a call returns status=needs_confirmation, review the flagged lines and re-call with `confirmed: true` only after operator approval."
@@ -570,6 +579,64 @@ fn extract_lines(obj: &Map<String, Value>, op: &str) -> Result<Vec<String>, Stri
     Ok(out)
 }
 
+/// Keeps only worker-resolved OCR targets (exactly one match, confident).
+/// Returns every unresolved entry (ambiguous, not found, stale, low
+/// confidence, or missing) so the caller fails closed.
+fn collect_ocr_targets(raw: &Value, refs: &[Value]) -> Result<BTreeMap<usize, Value>, Vec<Value>> {
+    let mut resolved = BTreeMap::new();
+    let mut unresolved = Vec::new();
+    let entries = raw.as_array().cloned().unwrap_or_default();
+    for r in refs {
+        let Some(idx) = r["line_index"].as_u64().and_then(|v| usize::try_from(v).ok()) else {
+            continue;
+        };
+        let entry = entries
+            .iter()
+            .find(|e| e["line_index"].as_u64() == Some(idx as u64));
+        match entry {
+            Some(e)
+                if e["status"].as_str() == Some("resolved")
+                    && e["ocr_id"].as_u64().is_some()
+                    && e["center"]["x"].as_i64().is_some()
+                    && e["center"]["y"].as_i64().is_some()
+                    && e["frame"].is_object()
+                    && e["matched_text"].as_str().is_some_and(|t| !t.trim().is_empty()) =>
+            {
+                resolved.insert(idx, e.clone());
+            }
+            Some(e) => unresolved.push(e.clone()),
+            None => unresolved.push(json!({
+                "line_index": idx,
+                "status": "not_found",
+                "error": "worker did not resolve this OCR target (worker may predate OCR targets)"
+            })),
+        }
+    }
+    if unresolved.is_empty() {
+        Ok(resolved)
+    } else {
+        Err(unresolved)
+    }
+}
+
+/// Worker command payload; OCR clicks carry the resolved, gate-approved
+/// coordinates and the epoch/text the worker re-verifies before clicking.
+fn worker_command_json(idx: usize, cmd: &ParsedCommand, ocr: &BTreeMap<usize, Value>) -> Value {
+    let mut v = cmd.to_worker_json();
+    if cmd.verb == "ocr_click" {
+        if let Some(t) = ocr.get(&idx) {
+            v["args"]["ocr_id"] = t["ocr_id"].clone();
+            v["args"]["frame_seq"] = t["frame_seq"].clone();
+            v["args"]["x"] = t["center"]["x"].clone();
+            v["args"]["y"] = t["center"]["y"].clone();
+            v["args"]["frame"] = t["frame"].clone();
+            v["args"]["matched_text"] = t["matched_text"].clone();
+            v["target"] = json!({"id": t["id"], "text": t["text"], "matched_text": t["matched_text"], "confidence": t["confidence"]});
+        }
+    }
+    v
+}
+
 fn run_act_or_instant(
     input: &Value,
     obj: &Map<String, Value>,
@@ -712,6 +779,24 @@ fn run_act_or_instant(
         }
     }
 
+    // OCR click targets (`click #oN`, `click_text "..."`) are resolved by the
+    // worker against its cached OCR table during `/inspect_elements`.
+    let ocr_refs: Vec<Value> = parsed
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.verb == "ocr_click")
+        .map(|(idx, c)| {
+            let mut r = json!({"line_index": idx});
+            if let Some(id) = c.args.get("ocr_id") {
+                r["ocr_id"] = id.clone();
+            }
+            if let Some(q) = c.args.get("query") {
+                r["query"] = q.clone();
+            }
+            r
+        })
+        .collect();
+
     // Extract authoritative worker metadata (and optional in-memory safety
     // frame) if we already ran `/inspect_elements`.
     let (
@@ -796,6 +881,55 @@ fn run_act_or_instant(
         (ActPhase::Start, BTreeMap::new(), None, None, None, None, None, None)
     };
 
+    let ocr_resolved: BTreeMap<usize, Value> = match saved_phase {
+        Some("inspecting") if !ocr_refs.is_empty() => {
+            let inspected = input
+                .get("http_results")
+                .map(decode_worker_result)
+                .transpose()?
+                .unwrap_or(Value::Null);
+            match collect_ocr_targets(&inspected["ocr_targets"], &ocr_refs) {
+                Ok(map) => map,
+                Err(unresolved) => {
+                    let ambiguous = unresolved
+                        .iter()
+                        .any(|t| t["status"].as_str() == Some("ambiguous"));
+                    return Ok(json!({
+                        "ok": false,
+                        "op": op,
+                        "mode": mode.as_str(),
+                        "status": if ambiguous { "ambiguous_target" } else { "unresolved_target" },
+                        "targets": unresolved,
+                        "error": "one or more OCR click targets did not resolve to exactly one on-screen text; nothing was executed. Re-observe with include_ocr=true and use `click #oN` with an explicit id."
+                    }));
+                }
+            }
+        }
+        Some("deciding") => input
+            .get("state")
+            .and_then(|st| st.get("ocr_targets"))
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|t| {
+                        let idx = usize::try_from(t["line_index"].as_u64()?).ok()?;
+                        Some((idx, t.clone()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => BTreeMap::new(),
+    };
+    let ocr_metas: BTreeMap<usize, ElementMeta> = ocr_resolved
+        .iter()
+        .map(|(idx, t)| (*idx, ElementMeta::from_ocr_target(t)))
+        .collect();
+    let target_of = |idx: usize, cmd: &ParsedCommand| -> Option<&ElementMeta> {
+        cmd.element_id
+            .and_then(|id| authoritative_elements.get(&id))
+            .or_else(|| ocr_metas.get(&idx))
+    };
+
     // Action-bound confirmation: `confirmed: true` only clears confirmation
     // when paired with the exact `confirm_digest` computed over `(mode, lines,
     // target_app, target_pid, window_id, authoritative_elements)`.
@@ -809,6 +943,7 @@ fn run_act_or_instant(
         effective_pid,
         effective_window_id,
         &authoritative_elements,
+        &ocr_metas,
     );
     let (confirmed, confirm_mismatch_reason): (bool, Option<&'static str>) = if !confirmed_flag {
         (false, None)
@@ -830,12 +965,8 @@ fn run_act_or_instant(
     let batch_denied = batch_hard_deny(&parsed);
     let assessments: Vec<_> = parsed
         .iter()
-        .map(|cmd| {
-            let el = cmd
-                .element_id
-                .and_then(|id| authoritative_elements.get(&id));
-            assess_static(cmd, el, batch_denied, confirmed)
-        })
+        .enumerate()
+        .map(|(idx, cmd)| assess_static(cmd, target_of(idx, cmd), batch_denied, confirmed))
         .collect();
 
     let any_mode_refuse = !mode_refusals.is_empty();
@@ -845,18 +976,17 @@ fn run_act_or_instant(
         .zip(assessments.iter())
         .enumerate()
         .filter(|(_, (_, a))| a.needs_decision)
-        .map(|(idx, (cmd, _))| {
-            let el = cmd
-                .element_id
-                .and_then(|id| authoritative_elements.get(&id));
-            (idx, cmd, el)
-        })
+        .map(|(idx, (cmd, _))| (idx, cmd, target_of(idx, cmd)))
         .collect();
     let any_needs_decision = !decision_items.is_empty();
     let decision_available = input.get("tool_calls") == Some(&Value::Bool(true));
     let want_visual_risk =
         conn.is_some() && http_offered && decision_available && provider_supports_images(decision_provider);
-    let needs_inspect = !referenced_ids.is_empty() || (want_visual_risk && any_needs_decision);
+    // OCR targets must be resolved (and fail closed when ambiguous) before
+    // any verdict, so an OCR click always inspects first.
+    let needs_inspect = !referenced_ids.is_empty()
+        || (!ocr_refs.is_empty() && phase == ActPhase::Start)
+        || (want_visual_risk && any_needs_decision);
 
     // Pre-compute verdicts (using `tool_results` when `phase == Decided`, else conservative).
     let tool_results = input.get("tool_results");
@@ -972,7 +1102,8 @@ fn run_act_or_instant(
                     "private_mode": opt_bool(obj, "private_mode", false)?,
                     "include_image": capture_for_risk,
                     "max_width": 1024,
-                    "marker_points": marker_points
+                    "marker_points": marker_points,
+                    "ocr_refs": ocr_refs
                 }),
                 json!({"phase": "inspecting"}),
             ))
@@ -1013,13 +1144,18 @@ fn run_act_or_instant(
                         "target_pid": observed_pid,
                         "window_id": effective_window_id,
                         "target_app": observed_app,
+                        "ocr_targets": ocr_resolved.values().cloned().collect::<Vec<_>>(),
                         "visual_frame_attached": inspected_image_b64.is_some()
                     }
                 }
             }))
         }
         ActStep::DryRunPlan => {
-            let planned: Vec<Value> = parsed.iter().map(ParsedCommand::to_worker_json).collect();
+            let planned: Vec<Value> = parsed
+                .iter()
+                .enumerate()
+                .map(|(idx, c)| worker_command_json(idx, c, &ocr_resolved))
+                .collect();
             Ok(json!({
                 "ok": true,
                 "op": op,
@@ -1054,8 +1190,11 @@ fn run_act_or_instant(
                 return Err("host offers no HTTP calls to reach the darwin worker".to_owned());
             }
             let worker = conn.expect("actStep checked has_worker");
-            let commands_json: Vec<Value> =
-                parsed.iter().map(ParsedCommand::to_worker_json).collect();
+            let commands_json: Vec<Value> = parsed
+                .iter()
+                .enumerate()
+                .map(|(idx, c)| worker_command_json(idx, c, &ocr_resolved))
+                .collect();
             let worker_payload = json!({
                 "mode": mode.as_str(),
                 "allow_drive": allow_drive,
@@ -1096,6 +1235,7 @@ fn compact_decision_context(obs: &Value, question_count: usize) -> Value {
                 "role": el["role"],
                 "title": el["title"],
                 "label": el["label"],
+                "value": el["value"].as_str().map(|v| v.chars().take(80).collect::<String>()),
                 "in_dialog": el["in_dialog"],
                 "is_password": el["is_password"]
             });
@@ -1288,6 +1428,7 @@ fn run_decide(input: &Value, obj: &Map<String, Value>, conn: &WorkerConn) -> Res
         "window_id": opt_pid(obj, "window_id")?,
         "private_mode": opt_bool(obj, "private_mode", false)?,
         "max_width": opt_u32_range(obj, "max_width", 1280, 320, 2560)?,
+        "max_elements": opt_u32_range(obj, "max_elements", 200, 1, 500)?,
         "include_image": visual,
         "include_ocr": opt_bool(obj, "include_ocr", false)?,
         "bring_to_front": bring_to_front,
@@ -1412,6 +1553,7 @@ fn run(input: &Value) -> Result<Value, String> {
                 "window_id": opt_pid(obj, "window_id")?,
                 "private_mode": opt_bool(obj, "private_mode", false)?,
                 "max_width": opt_u32_range(obj, "max_width", 1280, 320, 2560)?,
+                "max_elements": opt_u32_range(obj, "max_elements", 200, 1, 500)?,
                 "include_image": opt_bool(obj, "include_image", true)?,
                 "include_ocr": opt_bool(obj, "include_ocr", false)?,
                 "bring_to_front": bring_to_front,

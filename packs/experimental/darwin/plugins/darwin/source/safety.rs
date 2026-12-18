@@ -247,6 +247,10 @@ pub struct ElementMeta {
     pub in_dialog: bool,
     pub is_password: bool,
     pub frame: Option<Value>,
+    /// Non-secure `AXValue` (editable text content / control state) or, for
+    /// OCR targets, the full recognized line. Context only: never part of the
+    /// name floor (`combined_name`), so draft text cannot trip or clear it.
+    pub value: String,
 }
 
 impl ElementMeta {
@@ -258,6 +262,11 @@ impl ElementMeta {
         let is_password = v["is_password"].as_bool().unwrap_or(false)
             || role.eq_ignore_ascii_case("AXSecureTextField");
         let frame = v.get("frame").filter(|f| f.is_object()).cloned();
+        let value = if is_password {
+            String::new()
+        } else {
+            v["value"].as_str().unwrap_or("").chars().take(240).collect()
+        };
         Self {
             role,
             title,
@@ -265,6 +274,24 @@ impl ElementMeta {
             in_dialog,
             is_password,
             frame,
+            value,
+        }
+    }
+
+    /// Synthesizes target metadata for a worker-resolved OCR target
+    /// (`click #oN` / `click_text`). The clicked text is the element name, so
+    /// the irreversible-stem floor applies to it exactly like an AX title.
+    pub fn from_ocr_target(t: &Value) -> Self {
+        let matched = t["matched_text"].as_str().unwrap_or("").to_owned();
+        let line = t["text"].as_str().unwrap_or("").to_owned();
+        Self {
+            role: OCR_TARGET_ROLE.to_owned(),
+            title: matched,
+            label: String::new(),
+            in_dialog: false,
+            is_password: false,
+            frame: t.get("frame").filter(|f| f.is_object()).cloned(),
+            value: line.chars().take(240).collect(),
         }
     }
 
@@ -298,6 +325,9 @@ impl ElementMeta {
             .any(|term| contains_token_word(&normalized, term))
     }
 }
+
+/// Role assigned to OCR click targets (no Accessibility metadata available).
+pub const OCR_TARGET_ROLE: &str = "OCRText";
 
 const NAVIGATION_OR_COMMAND_TERMS: &[&str] = &[
     "address",
@@ -402,6 +432,16 @@ const RISKY_WORDS: &[&str] = &[
     "cancel subscription",
     "cancel account",
     "cancel order",
+    // Membership/moderation actions that are hard to undo (e.g. Discord
+    // "Leave Server", "Block", "Kick").
+    "leave",
+    "leaving",
+    "kick",
+    "ban",
+    "block",
+    "deactivate",
+    "revoke",
+    "discard",
 ];
 
 const PURE_BACK_OUT_LABELS: &[&str] = &[
@@ -697,6 +737,7 @@ pub fn compute_confirm_digest(
     pid: Option<i64>,
     window_id: Option<i64>,
     elements: &std::collections::BTreeMap<u32, ElementMeta>,
+    ocr_targets: &std::collections::BTreeMap<usize, ElementMeta>,
 ) -> String {
     let elem_summary: Vec<Value> = elements
         .iter()
@@ -711,15 +752,26 @@ pub fn compute_confirm_digest(
             })
         })
         .collect();
-    let canonical = json!({
+    let mut canonical = json!({
         "mode": mode.as_str(),
         "lines": lines,
         "target_app": app.unwrap_or(""),
         "target_pid": pid,
         "window_id": window_id,
         "elements": elem_summary,
-    })
-    .to_string();
+    });
+    // Only present for OCR clicks, so digests of AX-only batches are unchanged.
+    if !ocr_targets.is_empty() {
+        canonical["ocr_targets"] = Value::Array(
+            ocr_targets
+                .iter()
+                .map(|(line, e)| {
+                    json!({"line_index": line, "text": e.title, "line_text": e.value, "frame": e.frame})
+                })
+                .collect(),
+        );
+    }
+    let canonical = canonical.to_string();
     format!("sha256:{}", sha256_hex(canonical.as_bytes()))
 }
 
@@ -833,6 +885,7 @@ pub fn build_batched_decision_requests(
                     "role": e.role,
                     "title": e.title,
                     "label": e.label,
+                    "value": e.value.chars().take(200).collect::<String>(),
                     "in_dialog": e.in_dialog,
                     "frame": e.frame
                 })
