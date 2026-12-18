@@ -1,0 +1,30 @@
+[package]
+name = "backend-wayland"
+description = "Wayland backend of gents-desktop: session discovery, per-window and per-output capture (ext-image-copy-capture), and pilot virtual input (wlr virtual pointer, zwp virtual keyboard with the seat keymap, ext idle notify)."
+version.workspace = true
+edition.workspace = true
+# kbvm 0.2 needs Rust 1.95.
+rust-version = "1.95"
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+# Pure-Rust XKB (MIT OR Apache-2.0): parses the seat keymap for text/chord mapping.
+kbvm = { version = "0.2", default-features = false }
+rustix = { version = "1", default-features = false, features = ["std", "fs", "event", "process"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+fast_image_resize = { version = "5", default-features = false }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+# The workspace forbids `unsafe`; this crate keeps the same policy (no unsafe at
+# all: captured pixels are read from the memfd with `pread` instead of `mmap`).
+[lints]
+workspace = true

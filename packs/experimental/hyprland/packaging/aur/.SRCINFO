@@ -1,0 +1,22 @@
+pkgbase = gents-desktop-git
+	pkgdesc = Desktop-control daemon for the gents hyprland pack (window capture, accessibility, safe actions)
+	pkgver = 0.1.0.r0.g0000000
+	pkgrel = 1
+	url = https://github.com/gents-ai/packs/tree/master/packs/experimental/hyprland
+	install = gents-desktop.install
+	arch = x86_64
+	arch = aarch64
+	license = Apache-2.0
+	makedepends = cargo
+	makedepends = git
+	depends = gcc-libs
+	depends = glibc
+	depends = hyprland
+	depends = at-spi2-core
+	optdepends = uwsm: launches agent apps as systemd scopes when present
+	provides = gents-desktop
+	conflicts = gents-desktop
+	source = packs::git+https://github.com/gents-ai/packs.git
+	sha256sums = SKIP
+
+pkgname = gents-desktop-git

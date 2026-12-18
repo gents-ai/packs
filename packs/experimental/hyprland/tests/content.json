@@ -1,0 +1,21 @@
+{
+  "defs": "def plug: .manifest.plugins[0]; def schema: plug.input_schema; def tool: .assets[\"plugins/hyprland/TOOL.md\"]; def readme: .assets[\"README.md\"];",
+  "jq": [
+    {
+      "name": "the pack ships one rust plugin attached to the gents-desktopd daemon and no hard dependencies",
+      "expr": ".manifest.name == \"hyprland\" and (.manifest.dependencies // []) == [] and [.manifest.plugins[] | {name, language, artifact, instructions}] == [{\"name\": \"hyprland\", \"language\": \"rust\", \"artifact\": \"plugins/hyprland.afb\", \"instructions\": \"plugins/hyprland/TOOL.md\"}]"
+    },
+    {
+      "name": "authority is loopback daemon HTTP plus child_process for the optional attach service",
+      "expr": "plug.manifold.child_process == true and plug.manifold.fs == \"None\" and plug.manifold.env == \"None\" and plug.manifold.net.OutboundHttp == [\"http://127.0.0.1:${GENTS_DESKTOP_PORT:-18776}\"] and plug.service.optional == true and plug.service.skip_when == {\"op\": \"help\"} and plug.service.argv[0:2] == [\"gents-desktopd\", \"attach\"]"
+    },
+    {
+      "name": "the schema is closed, mode defaults to assist and op defaults to help",
+      "expr": "schema.additionalProperties == false and schema.properties.mode.default == \"assist\" and schema.properties.mode.enum == [\"assist\", \"dry_run\", \"pilot\"] and schema.properties.op.default == \"help\""
+    },
+    {
+      "name": "documentation explains the agent workspace, modes, pilot-only input and the desktop prompt",
+      "expr": "tool as $t | readme as $r | ($t | contains(\"special:gents\")) and ($t | contains(\"needs_pilot\")) and ($t | contains(\"Allow/Deny\")) and ($r | contains(\"gents-desktopd\")) and ($r | contains(\"--force-renderer-accessibility\"))"
+    }
+  ]
+}

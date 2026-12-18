@@ -1,0 +1,1 @@
+{"input":{"op":"act","lines":["press #1"]},"expect":{"code":"invalid_input","error":"line 1 uses #N or @x,y and needs `snapshot` from observe","ok":false}}

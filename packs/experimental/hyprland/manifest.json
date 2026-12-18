@@ -1,0 +1,167 @@
+{
+  "manifest_version": 1,
+  "namespace": "gents",
+  "name": "hyprland",
+  "version": "0.1.0",
+  "description": "Hyprland desktop control: observe windows (image + accessibility elements), act on them in the background in the agent workspace, or pilot the real keyboard and pointer, through the gents-desktopd native daemon with its own safety policy and desktop confirmation prompts.",
+  "authors": [
+    "gents contributors"
+  ],
+  "tags": [
+    "hyprland",
+    "linux",
+    "wayland",
+    "desktop",
+    "computer_use",
+    "accessibility",
+    "plugin"
+  ],
+  "config": "pack_config.json",
+  "assets": [
+    "README.md",
+    "notice.md",
+    "pack_config.json",
+    "plugins/hyprland.afb",
+    "plugins/hyprland/TOOL.md",
+    "tests/content.json",
+    "tests/install.json"
+  ],
+  "plugins": [
+    {
+      "name": "hyprland",
+      "language": "rust",
+      "source": "plugins/hyprland",
+      "artifact": "plugins/hyprland.afb",
+      "instructions": "plugins/hyprland/TOOL.md",
+      "description": "Observe and control the operator's Hyprland desktop: windows, window screenshots with a numbered accessibility element table, background actions in the agent workspace, and pilot-mode keyboard/pointer, via the gents-desktopd daemon.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "help",
+              "doctor",
+              "windows",
+              "observe",
+              "act",
+              "stop",
+              "status"
+            ],
+            "default": "help",
+            "description": "help (offline), doctor (setup checks), windows (monitors, workspaces, windows as wN), observe (one window: image + #N element table + snapshot), act (run command lines), stop (cancel everything in flight), status."
+          },
+          "topic": {
+            "type": "string",
+            "enum": [
+              "overview",
+              "commands",
+              "modes",
+              "safety",
+              "setup"
+            ],
+            "default": "overview",
+            "description": "Help topic for op=help."
+          },
+          "workspace": {
+            "type": "string",
+            "minLength": 1,
+            "description": "op=windows: only this workspace (e.g. `special:gents`)."
+          },
+          "window": {
+            "type": "string",
+            "default": "agent",
+            "description": "op=observe target: `agent` (focused window in the agent workspace special:gents), `focused` (the operator's focused window) or a `wN` from op=windows."
+          },
+          "image": {
+            "type": "boolean",
+            "default": true,
+            "description": "op=observe: attach a downscaled JPEG of the window."
+          },
+          "elements": {
+            "type": "boolean",
+            "default": true,
+            "description": "op=observe: include the numbered accessibility element table."
+          },
+          "ocr": {
+            "type": "boolean",
+            "default": false,
+            "description": "op=observe: also read the text in the image with gents/ocr."
+          },
+          "max_width": {
+            "type": "integer",
+            "minimum": 320,
+            "maximum": 2560,
+            "default": 1280,
+            "description": "op=observe: maximum image width in pixels."
+          },
+          "element_limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2000,
+            "description": "op=observe: at most this many elements."
+          },
+          "lines": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "string"
+            },
+            "description": "op=act: 1 to 32 commands, e.g. `press #3`, `set #5 \"hello\"`, `launch \"org.gnome.Papers\"`. See op=help topic=commands."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "assist",
+              "dry_run",
+              "pilot"
+            ],
+            "default": "assist",
+            "description": "op=act: `assist` (background only; the operator keeps pointer, keyboard and focus), `dry_run` (check only), `pilot` (real keyboard and pointer; visible; aborted by operator input)."
+          },
+          "snapshot": {
+            "type": "string",
+            "minLength": 1,
+            "description": "op=act: the snapshot id from the observe whose #N / @x,y the lines use."
+          },
+          "reason": {
+            "type": "string",
+            "description": "op=stop: why (shown to the operator)."
+          }
+        }
+      },
+      "limits": {
+        "max_output_mib": 4,
+        "memory_mib": 64,
+        "wall_clock_secs": 180
+      },
+      "manifold": {
+        "child_process": true,
+        "crypto": false,
+        "env": "None",
+        "fs": "None",
+        "http_timeout_ms": 125000,
+        "net": {
+          "OutboundHttp": [
+            "http://127.0.0.1:${GENTS_DESKTOP_PORT:-18776}"
+          ]
+        }
+      },
+      "service": {
+        "argv": [
+          "gents-desktopd",
+          "attach",
+          "--port",
+          "${GENTS_DESKTOP_PORT:-18776}"
+        ],
+        "optional": true,
+        "skip_when": {
+          "op": "help"
+        },
+        "startup_timeout_secs": 10
+      }
+    }
+  ]
+}

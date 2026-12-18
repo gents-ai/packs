@@ -1,0 +1,15 @@
+post_install() {
+  cat <<'MSG'
+==> gents-desktop: enable the daemon in your graphical session:
+      systemctl --user enable --now gents-desktopd
+==> Optional Hyprland integration (hide password managers from capture,
+    stop key SUPER+CTRL+ALT+Escape, peek key SUPER+CTRL+ALT+G). Add to your
+    Hyprland Lua config:
+      dofile("/usr/share/gents-desktop/hyprland/gents-desktop.lua")
+==> Then install the gents `hyprland` pack and run {"op": "doctor"}.
+MSG
+}
+
+post_upgrade() {
+  echo "==> gents-desktop: restart the daemon: systemctl --user restart gents-desktopd"
+}

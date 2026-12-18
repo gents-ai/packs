@@ -1,0 +1,19 @@
+# systemd user unit for gents-desktopd (design §2).
+# Install: /usr/lib/systemd/user/gents-desktopd.service, then
+#   systemctl --user enable --now gents-desktopd
+[Unit]
+Description=gents desktop-control daemon (gents/hyprland pack)
+Documentation=https://github.com/gents-ai/packs/tree/main/packs/experimental/hyprland
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/gents-desktopd run
+Restart=on-failure
+RestartSec=2
+# Port override: systemctl --user edit gents-desktopd → Environment=GENTS_DESKTOP_PORT=18777
+
+[Install]
+WantedBy=graphical-session.target
