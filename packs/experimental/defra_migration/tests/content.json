@@ -1,0 +1,17 @@
+{
+  "defs": "def event($id): .config.event_sources[] | select(.event_source_id == $id); def tool($id): .config.tools[] | select(.tools_id == $id); def surface($id): .config.datastore_tool_surfaces[] | select(.surface_id == $id);",
+  "jq": [
+    {
+      "name": "an explicit approval opens a workspace and planning alone grants no write authority",
+      "expr": "(event(\"defra-migration-workspace\") | .source_collection == \"DefraMigrationApproval\" and (.filter | contains(\"approved\"))) and (event(\"defra-migration-planner\") | .source_collection == \"DefraMigrationRequest\" and .workspace_authority == null) and (tool(\"defra-migration-planner-tools\") | .host.files.mode == \"ReadOnly\" and .host.bash.execution_mode == \"read_only\") and ([.config.datastore_tool_surfaces[] | .. | objects | select(.collection == \"DefraMigrationApproval\") | .kind == \"query\"] | length == 2 and all)"
+    },
+    {
+      "name": "only the callback result grants workspace writes and the developer owns the approved paths",
+      "expr": "(event(\"defra-migration-writer\") | .source_collection == \"CallbackResult\" and .workspace_authority == \"readWrite\") and (.config.callback_bindings[0].input_fields | index(\"owned_files\") != null) and (.config.callbacks[0].capabilities == [\"create_workspace\", \"observe_dirty_base\"]) and (tool(\"defra-migration-writer-tools\") | .host.bash.network_mode == \"disabled\")"
+    },
+    {
+      "name": "read-only review attaches to the exact writer seal and cannot trigger integration",
+      "expr": "(event(\"defra-migration-reviewer\") | .source_collection == \"WorkspaceReceipt\" and .workspace_authority == \"readOnly\" and (.filter | contains(\"writer\"))) and (tool(\"defra-migration-reviewer-tools\") | .host.files.mode == \"ReadOnly\" and .host.bash.execution_mode == \"read_only\") and (surface(\"defra-migration-reviewer-io\") | .. | objects | select(.tool_name == \"write_migration_review\") | (.fields | any(.name == \"writer_receipt_id\" and .fill.source_field == \"receipt_id\")) and (.fields | any(.name == \"writer_seal_hash\" and .fill.source_field == \"seal_hash\")) and (.fields | any(.name == \"base_sha\" and .fill.source_field == \"base_sha\")) and (.fields | any(.name == \"changed_files\" and .fill.source_field == \"changed_files\"))) and ([.config.event_sources[] | select(.workspace_authority == \"integrate\" or .source_collection == \"DefraMigrationReview\")] | length == 0)"
+    }
+  ]
+}

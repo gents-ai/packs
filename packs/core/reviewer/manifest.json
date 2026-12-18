@@ -1,0 +1,995 @@
+{
+  "manifest_version": 1,
+  "name": "reviewer",
+  "namespace": "gents",
+  "version": "1.0.0",
+  "description": "A pull-request reviewer: reviews local changes before they are pushed and pull requests in allowlisted GitHub repositories, reads them in stages with read-only access, verifies every point, keeps a verifiable record of local reviews, and posts only when you or your automatic-posting rules allow.",
+  "authors": [
+    "gents contributors"
+  ],
+  "tags": [
+    "review",
+    "github",
+    "pull-requests"
+  ],
+  "config": "pack_config.json",
+  "dependencies": [],
+  "schemas": [
+    "schemas/reviewer.graphql"
+  ],
+  "inference_slots": [
+    {
+      "name": "triage",
+      "optional": true,
+      "description": "Triage of earlier points after a push: still applies, fixed, covered by a test, needs a test, not valid. Unbound, this stage is skipped and the draft says so."
+    },
+    {
+      "name": "find",
+      "optional": true,
+      "description": "First reading of each slice, with read-only reads of the head commit. Prefer a strong reasoning profile. Unbound, reviews cannot run."
+    },
+    {
+      "name": "cross_check",
+      "optional": true,
+      "description": "A second reader of each slice, hunting what the first missed. An independent profile helps. Unbound, this stage is skipped and the draft says so."
+    },
+    {
+      "name": "second_look",
+      "optional": true,
+      "description": "A lens-by-lens look at a slice where nothing was found. Unbound, this stage is skipped and the draft says so."
+    },
+    {
+      "name": "audit",
+      "optional": true,
+      "description": "A check of an empty reading of a risky slice. Unbound, this stage is skipped and the draft says so."
+    },
+    {
+      "name": "verify",
+      "optional": true,
+      "description": "Adversarial verification of each candidate. Prefer an independent, careful profile. Unbound, reviews cannot run."
+    },
+    {
+      "name": "escalate",
+      "optional": true,
+      "description": "A second verification of confirmed points; leave unbound to skip it. Unbound, this stage is skipped and the draft says so."
+    },
+    {
+      "name": "write",
+      "optional": true,
+      "description": "Wording of the verified points. Unbound, this stage is skipped and the draft says so."
+    },
+    {
+      "name": "suggest",
+      "optional": true,
+      "description": "Suggested changes for verified points, when suggestions are on. Unbound, this stage is skipped and the draft says so."
+    },
+    {
+      "name": "reviewer_agent",
+      "agents": [
+        "reviewer"
+      ],
+      "description": "The Reviewer agent whose identity the plugins run under; it answers questions about the page. Any profile."
+    }
+  ],
+  "plugins": [
+    {
+      "name": "reviewer",
+      "description": "Runs the reviewer's own commands: discovery, planning a review, the draft, posting and the owner's actions. It holds no inference slot.",
+      "artifact": "plugins/reviewer.afb",
+      "source": "plugins/reviewer",
+      "language": "rust",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "chain_id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "draft_id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "requested_at": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "action"
+        ]
+      },
+      "bind_dir": {
+        "input_field": "path",
+        "description": "The local working tree a command names, bound read-only; only folders the operator allowed for plugins can be bound."
+      },
+      "manifold": {
+        "fs": "None",
+        "net": {
+          "OutboundHttp": [
+            "api.github.com"
+          ]
+        },
+        "env": {
+          "AllowList": [
+            "GITHUB_TOKEN"
+          ]
+        },
+        "crypto": false,
+        "child_process": false,
+        "http_timeout_ms": 30000
+      },
+      "limits": {
+        "memory_mib": 512,
+        "wall_clock_secs": 900,
+        "max_output_mib": 4,
+        "max_rounds": 64
+      },
+      "data": {
+        "collections": [
+          "ReviewerSettings",
+          "ReviewerStatus",
+          "ReviewCommand",
+          "ReviewTarget",
+          "ReviewRun",
+          "ReviewPass",
+          "ReviewDraft",
+          "LocalReview",
+          "ReviewerEvent"
+        ],
+        "ops": [
+          "query",
+          "insert",
+          "update"
+        ],
+        "stamped": {}
+      }
+    },
+    {
+      "name": "reviewer_triage",
+      "description": "The triage stage of a review: Triage of earlier points after a push: still applies, fixed, covered by a test, needs a test, not valid. It reads GitHub and cannot post.",
+      "artifact": "plugins/reviewer_triage.afb",
+      "source": "plugins/reviewer_triage",
+      "language": "rust",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "chain_id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "draft_id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "requested_at": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "action"
+        ]
+      },
+      "bind_dir": {
+        "input_field": "path",
+        "description": "The local working tree a command names, bound read-only; only folders the operator allowed for plugins can be bound."
+      },
+      "manifold": {
+        "fs": "None",
+        "net": {
+          "OutboundHttp": [
+            "api.github.com"
+          ]
+        },
+        "env": {
+          "AllowList": [
+            "GITHUB_TOKEN"
+          ]
+        },
+        "crypto": false,
+        "child_process": false,
+        "http_timeout_ms": 30000
+      },
+      "limits": {
+        "memory_mib": 512,
+        "wall_clock_secs": 900,
+        "max_output_mib": 4,
+        "max_rounds": 256
+      },
+      "model_slot": "triage",
+      "data": {
+        "collections": [
+          "ReviewerSettings",
+          "ReviewCommand",
+          "ReviewTarget",
+          "ReviewRun",
+          "ReviewPass",
+          "ReviewerEvent"
+        ],
+        "ops": [
+          "query",
+          "insert",
+          "update"
+        ],
+        "stamped": {}
+      }
+    },
+    {
+      "name": "reviewer_find",
+      "description": "The find stage of a review: First reading of each slice, with read-only reads of the head commit. Prefer a strong reasoning profile. It reads GitHub and cannot post.",
+      "artifact": "plugins/reviewer_find.afb",
+      "source": "plugins/reviewer_find",
+      "language": "rust",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "chain_id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "draft_id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "requested_at": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "action"
+        ]
+      },
+      "bind_dir": {
+        "input_field": "path",
+        "description": "The local working tree a command names, bound read-only; only folders the operator allowed for plugins can be bound."
+      },
+      "manifold": {
+        "fs": "None",
+        "net": {
+          "OutboundHttp": [
+            "api.github.com"
+          ]
+        },
+        "env": {
+          "AllowList": [
+            "GITHUB_TOKEN"
+          ]
+        },
+        "crypto": false,
+        "child_process": false,
+        "http_timeout_ms": 30000
+      },
+      "limits": {
+        "memory_mib": 512,
+        "wall_clock_secs": 900,
+        "max_output_mib": 4,
+        "max_rounds": 256
+      },
+      "model_slot": "find",
+      "data": {
+        "collections": [
+          "ReviewerSettings",
+          "ReviewCommand",
+          "ReviewTarget",
+          "ReviewRun",
+          "ReviewPass",
+          "ReviewerEvent"
+        ],
+        "ops": [
+          "query",
+          "insert",
+          "update"
+        ],
+        "stamped": {}
+      }
+    },
+    {
+      "name": "reviewer_cross_check",
+      "description": "The cross check stage of a review: A second reader of each slice, hunting what the first missed. An independent profile helps. It reads GitHub and cannot post.",
+      "artifact": "plugins/reviewer_cross_check.afb",
+      "source": "plugins/reviewer_cross_check",
+      "language": "rust",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "chain_id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "draft_id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "requested_at": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "action"
+        ]
+      },
+      "bind_dir": {
+        "input_field": "path",
+        "description": "The local working tree a command names, bound read-only; only folders the operator allowed for plugins can be bound."
+      },
+      "manifold": {
+        "fs": "None",
+        "net": {
+          "OutboundHttp": [
+            "api.github.com"
+          ]
+        },
+        "env": {
+          "AllowList": [
+            "GITHUB_TOKEN"
+          ]
+        },
+        "crypto": false,
+        "child_process": false,
+        "http_timeout_ms": 30000
+      },
+      "limits": {
+        "memory_mib": 512,
+        "wall_clock_secs": 900,
+        "max_output_mib": 4,
+        "max_rounds": 256
+      },
+      "model_slot": "cross_check",
+      "data": {
+        "collections": [
+          "ReviewerSettings",
+          "ReviewCommand",
+          "ReviewTarget",
+          "ReviewRun",
+          "ReviewPass",
+          "ReviewerEvent"
+        ],
+        "ops": [
+          "query",
+          "insert",
+          "update"
+        ],
+        "stamped": {}
+      }
+    },
+    {
+      "name": "reviewer_second_look",
+      "description": "The second look stage of a review: A lens-by-lens look at a slice where nothing was found. It reads GitHub and cannot post.",
+      "artifact": "plugins/reviewer_second_look.afb",
+      "source": "plugins/reviewer_second_look",
+      "language": "rust",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "chain_id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "draft_id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "requested_at": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "action"
+        ]
+      },
+      "bind_dir": {
+        "input_field": "path",
+        "description": "The local working tree a command names, bound read-only; only folders the operator allowed for plugins can be bound."
+      },
+      "manifold": {
+        "fs": "None",
+        "net": {
+          "OutboundHttp": [
+            "api.github.com"
+          ]
+        },
+        "env": {
+          "AllowList": [
+            "GITHUB_TOKEN"
+          ]
+        },
+        "crypto": false,
+        "child_process": false,
+        "http_timeout_ms": 30000
+      },
+      "limits": {
+        "memory_mib": 512,
+        "wall_clock_secs": 900,
+        "max_output_mib": 4,
+        "max_rounds": 256
+      },
+      "model_slot": "second_look",
+      "data": {
+        "collections": [
+          "ReviewerSettings",
+          "ReviewCommand",
+          "ReviewTarget",
+          "ReviewRun",
+          "ReviewPass",
+          "ReviewerEvent"
+        ],
+        "ops": [
+          "query",
+          "insert",
+          "update"
+        ],
+        "stamped": {}
+      }
+    },
+    {
+      "name": "reviewer_audit",
+      "description": "The audit stage of a review: A check of an empty reading of a risky slice. It reads GitHub and cannot post.",
+      "artifact": "plugins/reviewer_audit.afb",
+      "source": "plugins/reviewer_audit",
+      "language": "rust",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "chain_id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "draft_id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "requested_at": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "action"
+        ]
+      },
+      "bind_dir": {
+        "input_field": "path",
+        "description": "The local working tree a command names, bound read-only; only folders the operator allowed for plugins can be bound."
+      },
+      "manifold": {
+        "fs": "None",
+        "net": {
+          "OutboundHttp": [
+            "api.github.com"
+          ]
+        },
+        "env": {
+          "AllowList": [
+            "GITHUB_TOKEN"
+          ]
+        },
+        "crypto": false,
+        "child_process": false,
+        "http_timeout_ms": 30000
+      },
+      "limits": {
+        "memory_mib": 512,
+        "wall_clock_secs": 900,
+        "max_output_mib": 4,
+        "max_rounds": 256
+      },
+      "model_slot": "audit",
+      "data": {
+        "collections": [
+          "ReviewerSettings",
+          "ReviewCommand",
+          "ReviewTarget",
+          "ReviewRun",
+          "ReviewPass",
+          "ReviewerEvent"
+        ],
+        "ops": [
+          "query",
+          "insert",
+          "update"
+        ],
+        "stamped": {}
+      }
+    },
+    {
+      "name": "reviewer_verify",
+      "description": "The verify stage of a review: Adversarial verification of each candidate. Prefer an independent, careful profile. It reads GitHub and cannot post.",
+      "artifact": "plugins/reviewer_verify.afb",
+      "source": "plugins/reviewer_verify",
+      "language": "rust",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "chain_id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "draft_id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "requested_at": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "action"
+        ]
+      },
+      "bind_dir": {
+        "input_field": "path",
+        "description": "The local working tree a command names, bound read-only; only folders the operator allowed for plugins can be bound."
+      },
+      "manifold": {
+        "fs": "None",
+        "net": {
+          "OutboundHttp": [
+            "api.github.com"
+          ]
+        },
+        "env": {
+          "AllowList": [
+            "GITHUB_TOKEN"
+          ]
+        },
+        "crypto": false,
+        "child_process": false,
+        "http_timeout_ms": 30000
+      },
+      "limits": {
+        "memory_mib": 512,
+        "wall_clock_secs": 900,
+        "max_output_mib": 4,
+        "max_rounds": 256
+      },
+      "model_slot": "verify",
+      "data": {
+        "collections": [
+          "ReviewerSettings",
+          "ReviewCommand",
+          "ReviewTarget",
+          "ReviewRun",
+          "ReviewPass",
+          "ReviewerEvent"
+        ],
+        "ops": [
+          "query",
+          "insert",
+          "update"
+        ],
+        "stamped": {}
+      }
+    },
+    {
+      "name": "reviewer_escalate",
+      "description": "The escalate stage of a review: A second verification of confirmed points; leave unbound to skip it. It reads GitHub and cannot post.",
+      "artifact": "plugins/reviewer_escalate.afb",
+      "source": "plugins/reviewer_escalate",
+      "language": "rust",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "chain_id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "draft_id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "requested_at": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "action"
+        ]
+      },
+      "bind_dir": {
+        "input_field": "path",
+        "description": "The local working tree a command names, bound read-only; only folders the operator allowed for plugins can be bound."
+      },
+      "manifold": {
+        "fs": "None",
+        "net": {
+          "OutboundHttp": [
+            "api.github.com"
+          ]
+        },
+        "env": {
+          "AllowList": [
+            "GITHUB_TOKEN"
+          ]
+        },
+        "crypto": false,
+        "child_process": false,
+        "http_timeout_ms": 30000
+      },
+      "limits": {
+        "memory_mib": 512,
+        "wall_clock_secs": 900,
+        "max_output_mib": 4,
+        "max_rounds": 256
+      },
+      "model_slot": "escalate",
+      "data": {
+        "collections": [
+          "ReviewerSettings",
+          "ReviewCommand",
+          "ReviewTarget",
+          "ReviewRun",
+          "ReviewPass",
+          "ReviewerEvent"
+        ],
+        "ops": [
+          "query",
+          "insert",
+          "update"
+        ],
+        "stamped": {}
+      }
+    },
+    {
+      "name": "reviewer_write",
+      "description": "The write stage of a review: Wording of the verified points. It reads GitHub and cannot post.",
+      "artifact": "plugins/reviewer_write.afb",
+      "source": "plugins/reviewer_write",
+      "language": "rust",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "chain_id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "draft_id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "requested_at": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "action"
+        ]
+      },
+      "bind_dir": {
+        "input_field": "path",
+        "description": "The local working tree a command names, bound read-only; only folders the operator allowed for plugins can be bound."
+      },
+      "manifold": {
+        "fs": "None",
+        "net": {
+          "OutboundHttp": [
+            "api.github.com"
+          ]
+        },
+        "env": {
+          "AllowList": [
+            "GITHUB_TOKEN"
+          ]
+        },
+        "crypto": false,
+        "child_process": false,
+        "http_timeout_ms": 30000
+      },
+      "limits": {
+        "memory_mib": 512,
+        "wall_clock_secs": 900,
+        "max_output_mib": 4,
+        "max_rounds": 256
+      },
+      "model_slot": "write",
+      "data": {
+        "collections": [
+          "ReviewerSettings",
+          "ReviewCommand",
+          "ReviewTarget",
+          "ReviewRun",
+          "ReviewPass",
+          "ReviewerEvent"
+        ],
+        "ops": [
+          "query",
+          "insert",
+          "update"
+        ],
+        "stamped": {}
+      }
+    },
+    {
+      "name": "reviewer_suggest",
+      "description": "The suggest stage of a review: Suggested changes for verified points, when suggestions are on. It reads GitHub and cannot post.",
+      "artifact": "plugins/reviewer_suggest.afb",
+      "source": "plugins/reviewer_suggest",
+      "language": "rust",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "chain_id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "draft_id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "requested_at": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "action"
+        ]
+      },
+      "bind_dir": {
+        "input_field": "path",
+        "description": "The local working tree a command names, bound read-only; only folders the operator allowed for plugins can be bound."
+      },
+      "manifold": {
+        "fs": "None",
+        "net": {
+          "OutboundHttp": [
+            "api.github.com"
+          ]
+        },
+        "env": {
+          "AllowList": [
+            "GITHUB_TOKEN"
+          ]
+        },
+        "crypto": false,
+        "child_process": false,
+        "http_timeout_ms": 30000
+      },
+      "limits": {
+        "memory_mib": 512,
+        "wall_clock_secs": 900,
+        "max_output_mib": 4,
+        "max_rounds": 256
+      },
+      "model_slot": "suggest",
+      "data": {
+        "collections": [
+          "ReviewerSettings",
+          "ReviewCommand",
+          "ReviewTarget",
+          "ReviewRun",
+          "ReviewPass",
+          "ReviewerEvent"
+        ],
+        "ops": [
+          "query",
+          "insert",
+          "update"
+        ],
+        "stamped": {}
+      }
+    },
+    {
+      "name": "reviewer_clock",
+      "description": "Starts a check every check_minutes while the reviewer is on, and when it is turned on.",
+      "artifact": "plugins/reviewer_clock.afb",
+      "source": "plugins/reviewer_clock",
+      "language": "rust",
+      "input_schema": {
+        "type": "object"
+      },
+      "host_imports": [
+        "host_call"
+      ],
+      "actor": {
+        "tick_ms": 60000,
+        "watch_collections": [
+          "ReviewerSettings"
+        ]
+      },
+      "limits": {
+        "memory_mib": 64
+      },
+      "data": {
+        "collections": [
+          "ReviewerSettings",
+          "ReviewCommand"
+        ],
+        "ops": [
+          "query",
+          "insert"
+        ],
+        "stamped": {}
+      }
+    }
+  ],
+  "assets": [
+    "README.md",
+    "agent_behaviors/reviewer/system_prompt.md",
+    "pack_config.json",
+    "pages/reviewer/page.js",
+    "plugins/reviewer.afb",
+    "plugins/reviewer_audit.afb",
+    "plugins/reviewer_clock.afb",
+    "plugins/reviewer_cross_check.afb",
+    "plugins/reviewer_escalate.afb",
+    "plugins/reviewer_find.afb",
+    "plugins/reviewer_second_look.afb",
+    "plugins/reviewer_suggest.afb",
+    "plugins/reviewer_triage.afb",
+    "plugins/reviewer_verify.afb",
+    "plugins/reviewer_write.afb",
+    "schemas/reviewer.graphql",
+    "tests/content.json",
+    "tests/install.json",
+    "tests/page_logic.mjs",
+    "tests/page_model_test.mjs",
+    "tests/page_settings_test.mjs",
+    "tests/runtime_off.json"
+  ]
+}

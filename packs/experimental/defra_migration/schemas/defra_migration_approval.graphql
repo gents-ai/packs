@@ -1,0 +1,14 @@
+type DefraMigrationApproval {
+  work_unit_id: String @index(unique: true) @immutable
+  plan_id: String @immutable
+  repository_id: String @immutable
+  base_sha: String @immutable
+  branch: String @immutable
+  owned_files: String @immutable
+  handoff_id: String @immutable
+  reply_session_id: String @immutable
+  caused_by_correlation: String @immutable
+  attempt: Int @immutable
+  adapter: String @default(value: "git_worktree") @immutable
+  status: String @index @immutable
+}

@@ -408,6 +408,7 @@ and is not published from this repository.
 | [darwin](packs/experimental/darwin/README.md) | macOS desktop observation, Accessibility (AXUIElement) background control, and safety-gated computer use with a self-contained Swift worker and gents/decision risk gating |
 | [decision](packs/experimental/decision/README.md) | General `/v1/systemone` decision-model wrapper for agent loops, schedules and downstream packs: typed choice, yes/no (noul) and score probabilities |
 | [defending_code](packs/experimental/defending_code/README.md) | Discovery, verification and patch review |
+| [defra_migration](packs/experimental/defra_migration/README.md) | Rewrite SQLite application storage for embedded DefraDB and rehearse the on-device upgrade |
 | [docs](packs/experimental/docs/README.md) | Headless document revisions and reviewable agent suggestions |
 | [eval_author](packs/experimental/eval_author/README.md) | Drafts an eval definition with the operator (gents utils eval init) |
 | [prompt_proposer](packs/experimental/prompt_proposer/README.md) | Rewrites a behavior's instruction from training feedback |

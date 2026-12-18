@@ -1,0 +1,95 @@
+{
+  "manifest_version": 1,
+  "name": "defra_migration",
+  "namespace": "gents",
+  "version": "0.1.1",
+  "description": "Plan an embedded DefraDB migration, implement it in an approved isolated workspace, and independently review the sealed result.",
+  "authors": [
+    "Gents contributors"
+  ],
+  "tags": [
+    "defradb",
+    "migration",
+    "workspace"
+  ],
+  "config": "pack_config.json",
+  "assets": [
+    "README.md",
+    "agent_behaviors/defra_migration_planner/system_prompt.md",
+    "agent_behaviors/defra_migration_reviewer/system_prompt.md",
+    "agent_behaviors/defra_migration_writer/system_prompt.md",
+    "fixtures/flaskr/README.md",
+    "fixtures/flaskr/license.txt",
+    "fixtures/flaskr/rehearse.py",
+    "fixtures/flaskr/rewrite.patch",
+    "fixtures/flaskr/run.sh",
+    "fixtures/flaskr/store.py",
+    "fixtures/swift_app/README.md",
+    "fixtures/swift_app/app_store.swift",
+    "fixtures/swift_app/models.swift",
+    "fixtures/swift_app/module.modulemap",
+    "fixtures/swift_app/package.swift",
+    "fixtures/swift_app/shim.h",
+    "fixtures/swift_app/sqlite_store.swift",
+    "fixtures/swift_app/task_store_tests.swift",
+    "fixtures/swift_app/tasks_app.swift",
+    "governance.md",
+    "pack_config.json",
+    "schemas/defra_migration_approval.graphql",
+    "schemas/defra_migration_implementation.graphql",
+    "schemas/defra_migration_plan.graphql",
+    "schemas/defra_migration_request.graphql",
+    "schemas/defra_migration_review.graphql",
+    "scripts/governance.py",
+    "scripts/handoff.py",
+    "scripts/migrate.py",
+    "scripts/stage_ffi.py",
+    "scripts/test_handoff.py",
+    "scripts/test_migrate.py",
+    "tasks/defra_migration_planner/prompt.md",
+    "tasks/defra_migration_reviewer/prompt.md",
+    "tasks/defra_migration_writer/prompt.md",
+    "templates/swift_sqlite/cdefra.modulemap",
+    "templates/swift_sqlite/defra_store.swift",
+    "templates/swift_sqlite/package.swift",
+    "templates/swift_sqlite/sqlite_snapshot.swift",
+    "templates/swift_sqlite/upgrade.swift",
+    "templates/swift_sqlite/upgrade_tests.swift",
+    "templates/swift_sqlite/upgraded_app_store.swift",
+    "templates/swift_sqlite/verification_tests.swift",
+    "tests/content.json",
+    "tests/install.json",
+    "tests/workspace_callback.json"
+  ],
+  "dependencies": [],
+  "inference_slots": [
+    {
+      "name": "planner",
+      "description": "Inventories the pinned repository and records an exact-path migration plan for developer approval.",
+      "agents": [
+        "defra-migration-planner"
+      ]
+    },
+    {
+      "name": "writer",
+      "description": "Implements an approved migration in a host-sealed isolated workspace.",
+      "agents": [
+        "defra-migration-writer"
+      ]
+    },
+    {
+      "name": "reviewer",
+      "description": "Independently reviews the sealed workspace and records a developer handoff.",
+      "agents": [
+        "defra-migration-reviewer"
+      ]
+    }
+  ],
+  "schemas": [
+    "schemas/defra_migration_approval.graphql",
+    "schemas/defra_migration_implementation.graphql",
+    "schemas/defra_migration_plan.graphql",
+    "schemas/defra_migration_request.graphql",
+    "schemas/defra_migration_review.graphql"
+  ]
+}

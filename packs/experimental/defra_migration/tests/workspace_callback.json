@@ -1,0 +1,51 @@
+{
+  "runtime": {
+    "repository": {
+      "files": {
+        "Sources/Storage.swift": "struct Storage {}\n"
+      },
+      "dirs": []
+    },
+    "seed": {
+      "collection": "DefraMigrationApproval",
+      "fields": {
+        "work_unit_id": "defra-migration:fixture-${ATTEMPT}",
+        "plan_id": "fixture-plan",
+        "repository_id": "defra-migration-repository",
+        "base_sha": "${BASE_SHA}",
+        "branch": "defra-migration-fixture-${ATTEMPT}",
+        "owned_files": "[\"Sources/Storage.swift\"]",
+        "handoff_id": "defra-migration:fixture-${ATTEMPT}",
+        "reply_session_id": "fixture-developer",
+        "caused_by_correlation": "defra-migration:fixture-${ATTEMPT}",
+        "attempt": 1,
+        "adapter": "git_worktree",
+        "status": "approved"
+      }
+    },
+    "taken": {
+      "collection": "CallbackInvocation",
+      "filter": {
+        "callback_id": "defra-migration-workspace"
+      }
+    },
+    "expect": [
+      {
+        "collection": "CallbackInvocation",
+        "filter": {
+          "callback_id": "defra-migration-workspace"
+        },
+        "fields": {
+          "lifecycle_state": "succeeded"
+        }
+      },
+      {
+        "collection": "IsolatedWorkspace",
+        "fields": {
+          "lifecycle_state": "ready",
+          "adapter": "git_worktree"
+        }
+      }
+    ]
+  }
+}

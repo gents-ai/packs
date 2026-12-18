@@ -3,6 +3,7 @@ import Packs.CodeReview
 import Packs.Darwin
 import Packs.DataTables
 import Packs.Decision
+import Packs.DefraMigration
 import Packs.DynamicWorkflows
 import Packs.ImageTools
 import Packs.Ocr

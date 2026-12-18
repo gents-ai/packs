@@ -1,0 +1,3 @@
+---- MODULE MCDefraMigrationDuplicate ----
+EXTENDS DefraMigration
+====
