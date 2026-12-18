@@ -8,6 +8,7 @@ use crate::safety::{
     provider_supports_images, risk_score_class,
 };
 
+#[allow(clippy::too_many_arguments)]
 pub fn compute_confirm_digest(
     mode: Mode,
     lines: &[String],
@@ -15,6 +16,7 @@ pub fn compute_confirm_digest(
     pid: Option<i64>,
     window_id: Option<i64>,
     elements: &BTreeMap<u32, ElementMeta>,
+    label_targets: &BTreeMap<usize, ElementMeta>,
     ocr_targets: &BTreeMap<usize, ElementMeta>,
 ) -> String {
     let elem_summary: Vec<Value> = elements
@@ -38,6 +40,24 @@ pub fn compute_confirm_digest(
         "window_id": window_id,
         "elements": elem_summary,
     });
+    if !label_targets.is_empty() {
+        canonical["label_targets"] = Value::Array(
+            label_targets
+                .iter()
+                .map(|(line, e)| {
+                    json!({
+                        "line_index": line,
+                        "role": e.role,
+                        "title": e.title,
+                        "label": e.label,
+                        "in_dialog": e.in_dialog,
+                        "is_password": e.is_password,
+                        "frame": e.frame,
+                    })
+                })
+                .collect(),
+        );
+    }
     if !ocr_targets.is_empty() {
         canonical["ocr_targets"] = Value::Array(
             ocr_targets

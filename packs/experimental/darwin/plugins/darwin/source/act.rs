@@ -329,7 +329,7 @@ pub fn run_act_or_instant(
         }
     };
     let phase = inspected_ctx.phase;
-    let mut authoritative_elements = inspected_ctx.elements;
+    let authoritative_elements = inspected_ctx.elements;
     let observed_frame_seq = inspected_ctx.frame_seq;
     let observed_pid = inspected_ctx.pid;
     let observed_window_id = inspected_ctx.window_id;
@@ -383,7 +383,7 @@ pub fn run_act_or_instant(
                         "mode": mode.as_str(),
                         "status": if ambiguous { "ambiguous_target" } else { "unresolved_target" },
                         "targets": unresolved,
-                        "error": "one or more label targets did not resolve uniquely; nothing was executed. Disambiguate with role=<AXRole> or inspect the returned candidates and pass #N."
+                        "error": "one or more label targets did not resolve uniquely; nothing was executed. Disambiguate with role=<AXRole> or call op=observe and pass #N."
                     }));
                 }
             }
@@ -391,16 +391,10 @@ pub fn run_act_or_instant(
         Some("deciding") => state_target_map(input, "label_targets"),
         _ => BTreeMap::new(),
     };
-    let mut label_metas: BTreeMap<usize, ElementMeta> = BTreeMap::new();
-    for (&idx, t) in &label_resolved {
-        let meta = ElementMeta::from_json(&t["element"]);
-        if let Some(id) = t["element_id"].as_u64().and_then(|v| u32::try_from(v).ok()) {
-            authoritative_elements
-                .entry(id)
-                .or_insert_with(|| meta.clone());
-        }
-        label_metas.insert(idx, meta);
-    }
+    let label_metas: BTreeMap<usize, ElementMeta> = label_resolved
+        .iter()
+        .map(|(&idx, t)| (idx, ElementMeta::from_json(&t["element"])))
+        .collect();
     let ocr_metas: BTreeMap<usize, ElementMeta> = ocr_resolved
         .iter()
         .map(|(idx, t)| (*idx, ElementMeta::from_ocr_target(t)))
@@ -422,6 +416,7 @@ pub fn run_act_or_instant(
         effective_pid,
         effective_window_id,
         &authoritative_elements,
+        &label_metas,
         &ocr_metas,
     );
     let (confirmed, confirm_mismatch_reason): (bool, Option<&'static str>) = if !confirmed_flag {

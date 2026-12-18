@@ -65,8 +65,27 @@ func logErr(_ msg: String) {
 
 let DARWIN_SYNTHETIC_EVENT_TAG: Int64 = 0x4745_4E54_5344_4152
 
+final class SyntheticInputClock: @unchecked Sendable {
+    static let shared = SyntheticInputClock()
+    private let lock = NSLock()
+    private var lastAt: Date = .distantPast
+
+    func record() {
+        lock.lock()
+        lastAt = Date()
+        lock.unlock()
+    }
+
+    func lastTimestamp() -> Date {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastAt
+    }
+}
+
 func postSynthetic(_ ev: CGEvent) {
     ev.setIntegerValueField(.eventSourceUserData, value: DARWIN_SYNTHETIC_EVENT_TAG)
+    SyntheticInputClock.shared.record()
     ev.post(tap: .cghidEventTap)
 }
 

@@ -132,11 +132,31 @@ extension DesktopEngine {
                     targetWinTitle = matched["title"] as? String
                     targetWinFrame = matched["frame"] as? [String: Int]
                 }
-                let liveElems = AXIsProcessTrusted()
-                    ? collectAxElements(pid: resolved.pid, targetWindowTitle: targetWinTitle, targetWindowFrame: targetWinFrame, strictSingleWindow: windowIdParam != nil, maxElements: 1000)
-                    : []
-                let walkStats = A11yFallbackState.shared.getWalkStats()
-                labelWalkTruncated = (walkStats["truncated"] as? String) != nil
+                // Filter the live AX walk case-insensitively to requested roles
+                // (or interactive roles + pressable nodes + any explicit roles
+                // in mixed batches) so static chat/document text does not
+                // exhaust the element budget on large windows.
+                let explicitLower = labelRefs.compactMap {
+                    ($0["role"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                }.filter { !$0.isEmpty }
+                let allTyped = (explicitLower.count == labelRefs.count && !explicitLower.isEmpty)
+                let roleFilterLower: Set<String> = allTyped
+                    ? Set(explicitLower)
+                    : Set(Self.interactiveLabelRoles.map { $0.lowercased() }).union(explicitLower)
+                let liveWalk: (elements: [CachedElement], stats: [String: Any]) = AXIsProcessTrusted()
+                    ? collectAxElementsWithStats(
+                        pid: resolved.pid,
+                        targetWindowTitle: targetWinTitle,
+                        targetWindowFrame: targetWinFrame,
+                        strictSingleWindow: windowIdParam != nil,
+                        maxElements: 1_500,
+                        maxNodes: 15_000,
+                        allowedRolesLower: roleFilterLower,
+                        includePressableFallback: !allTyped
+                    )
+                    : ([], [:])
+                let liveElems = liveWalk.elements
+                labelWalkTruncated = (liveWalk.stats["truncated"] as? String) != nil
                 let liveRect = rectFromFrameDict(targetWinFrame)
                     ?? focusedAxWindowFrame(pid: resolved.pid)
                     ?? liveElems.compactMap { rectFromFrameDict($0.frame) }.first
@@ -310,11 +330,18 @@ extension DesktopEngine {
                     matches = pressable
                 }
             }
+            func candidateSummary(_ el: CachedElement) -> [String: Any] {
+                // Omit filtered walk `id` so callers never mistake it for a
+                // numeric `#N` ID from `op=observe`.
+                var d = serializeElement(el, compact: false)
+                d.removeValue(forKey: "id")
+                return d
+            }
             if matches.isEmpty {
                 let suggestions = pool
                     .filter { el in nameFields(el).contains { $0.lowercased().contains(lowerQuery) } }
                     .prefix(4)
-                    .map { serializeElement($0, compact: true) }
+                    .map { candidateSummary($0) }
                 var entry: [String: Any] = [
                     "line_index": lineIndex,
                     "status": "not_found",
@@ -332,8 +359,8 @@ extension DesktopEngine {
                         "status": "ambiguous",
                         "query": query,
                         "truncated": true,
-                        "error": "AX walk was truncated before uniqueness of \(query.debugDescription) could be guaranteed; inspect candidate and pass #N",
-                        "candidates": [serializeElement(chosen, compact: false)],
+                        "error": "AX walk was truncated before uniqueness of \(query.debugDescription) could be guaranteed; narrow with role=<AXRole> or call op=observe and pass #N",
+                        "candidates": [candidateSummary(chosen)],
                     ])
                 } else {
                     out.append([
@@ -350,8 +377,8 @@ extension DesktopEngine {
                     "line_index": lineIndex,
                     "status": "ambiguous",
                     "query": query,
-                    "error": "\(matches.count) accessibility elements matched \(query.debugDescription); pass role=<AXRole> or #N",
-                    "candidates": matches.prefix(8).map { serializeElement($0, compact: false) },
+                    "error": "\(matches.count) accessibility elements matched \(query.debugDescription); pass role=<AXRole> or call op=observe and pass #N",
+                    "candidates": matches.prefix(8).map { candidateSummary($0) },
                 ])
             }
         }

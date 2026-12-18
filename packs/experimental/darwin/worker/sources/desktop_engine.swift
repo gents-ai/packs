@@ -13,7 +13,8 @@ final class DesktopEngine: @unchecked Sendable {
     var latestFrame: CachedFrame?
     var latestLabelFrame: CachedFrame?
     var lastWindowTitleByKey: [String: String] = [:]
-    var lastSyntheticInputAt: Date = .distantPast
+    var lastHumanInputAt: Date?
+    let workerStartedAt: Date = Date()
     var stopRequested: Bool = false
     var heldMouseButtons: Set<String> = []
     var heldKeys: Set<CGKeyCode> = []
@@ -25,6 +26,9 @@ final class DesktopEngine: @unchecked Sendable {
     init(fake: Bool) {
         self.fake = fake
         self.overlay = ActivityOverlay(disabled: fake)
+        if !fake, let idle = Self.rawHidIdleSeconds() {
+            self.lastHumanInputAt = Date().addingTimeInterval(-idle)
+        }
     }
 
     func isStopRequested() -> Bool {
@@ -40,17 +44,16 @@ final class DesktopEngine: @unchecked Sendable {
     }
 
     func recordSyntheticInput() {
+        SyntheticInputClock.shared.record()
+    }
+
+    func recordHumanInput() {
         lock.lock()
-        lastSyntheticInputAt = Date()
+        lastHumanInputAt = Date()
         lock.unlock()
     }
 
-    /// Lightweight, permission-free operator-activity signal using macOS HID
-    /// idle time compared against our own last synthetic event timestamp.
-    func operatorActivityReport() -> (active: Bool, idleSecs: Double) {
-        if fake {
-            return (false, 999.0)
-        }
+    private static func rawHidIdleSeconds() -> Double? {
         let types: [CGEventType] = [
             .leftMouseDown, .rightMouseDown, .mouseMoved, .scrollWheel, .keyDown, .flagsChanged,
         ]
@@ -61,15 +64,42 @@ final class DesktopEngine: @unchecked Sendable {
                 minIdle = secs
             }
         }
-        if !minIdle.isFinite {
+        return minIdle.isFinite ? minIdle : nil
+    }
+
+    /// Lightweight, permission-free operator-activity signal using macOS HID
+    /// idle time filtered against our own synthetic event timestamps so Gents'
+    /// own drive events never reset `operator_idle_secs`.
+    func operatorActivityReport() -> (active: Bool, idleSecs: Double) {
+        if fake {
             return (false, 999.0)
         }
+        guard let minIdle = Self.rawHidIdleSeconds() else {
+            return (false, 999.0)
+        }
+        let now = Date()
+        let lastEventAt = now.addingTimeInterval(-minIdle)
+        let lastSynth = SyntheticInputClock.shared.lastTimestamp()
+        let effectiveIdle: Double
         lock.lock()
-        let synthAge = Date().timeIntervalSince(lastSyntheticInputAt)
+        if lastEventAt > lastSynth.addingTimeInterval(0.25) {
+            if lastHumanInputAt == nil || lastEventAt > lastHumanInputAt! {
+                lastHumanInputAt = lastEventAt
+            }
+            effectiveIdle = max(0.0, now.timeIntervalSince(lastHumanInputAt!))
+        } else if let prevHuman = lastHumanInputAt {
+            // Respect confirmed HumanInputTap timestamps recorded even within
+            // 250ms of synthetic input while preventing synthetic events from
+            // resetting idle time.
+            effectiveIdle = (prevHuman >= lastSynth)
+                ? max(0.0, now.timeIntervalSince(prevHuman))
+                : max(minIdle, now.timeIntervalSince(prevHuman))
+        } else {
+            effectiveIdle = max(minIdle, now.timeIntervalSince(workerStartedAt))
+        }
         lock.unlock()
-        let rounded = (minIdle * 10.0).rounded() / 10.0
-        let active = minIdle < 5.0 && (synthAge > minIdle + 0.25)
-        return (active, rounded)
+        let rounded = (effectiveIdle * 10.0).rounded() / 10.0
+        return (effectiveIdle < 5.0, rounded)
     }
 
     func windowTitleKey(pid: pid_t, windowId: UInt32?) -> String {
@@ -469,9 +499,16 @@ final class DesktopEngine: @unchecked Sendable {
             targetWinFrame = matched["frame"] as? [String: Int]
         }
 
-        let elements = AXIsProcessTrusted()
-            ? collectAxElements(pid: pid, targetWindowTitle: targetWinTitle, targetWindowFrame: targetWinFrame, strictSingleWindow: windowIdParam != nil, maxElements: (params["max_elements"] as? Int) ?? 200)
-            : []
+        let axWalk: (elements: [CachedElement], stats: [String: Any]) = AXIsProcessTrusted()
+            ? collectAxElementsWithStats(
+                pid: pid,
+                targetWindowTitle: targetWinTitle,
+                targetWindowFrame: targetWinFrame,
+                strictSingleWindow: windowIdParam != nil,
+                maxElements: (params["max_elements"] as? Int) ?? 200
+            )
+            : ([], [:])
+        let elements = axWalk.elements
         let preferredRect: CGRect? = rectFromFrameDict(targetWinFrame)
             ?? focusedAxWindowFrame(pid: pid)
             ?? elements.compactMap { rectFromFrameDict($0.frame) }.first
@@ -511,6 +548,7 @@ final class DesktopEngine: @unchecked Sendable {
             )
         }
 
+        let walkStats = axWalk.stats
         var out: [String: Any] = [
             "frame_seq": seq,
             "private_mode": privateMode,
@@ -523,8 +561,11 @@ final class DesktopEngine: @unchecked Sendable {
             "windows": windows,
             "target_on_current_space": windows.contains { ($0["on_current_space"] as? Bool) == true },
             "elements": serialized.items,
-            "ax_walk": A11yFallbackState.shared.getWalkStats(),
+            "ax_walk": walkStats,
         ]
+        if (walkStats["loading"] as? Bool) == true {
+            out["loading"] = true
+        }
         if !currentWinTitle.isEmpty {
             out["window_title"] = currentWinTitle
         }

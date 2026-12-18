@@ -46,6 +46,7 @@ extension DesktopEngine {
         let inputTap: HumanInputTap? = (!fake && mode == "drive" && allowDrive)
             ? HumanInputTap { [weak self] in
                 guard let self else { return }
+                self.recordHumanInput()
                 self.lock.lock()
                 self.stopRequested = true
                 self.lock.unlock()
@@ -121,6 +122,12 @@ extension DesktopEngine {
         // the target (or the app frontmost at batch start); background mode
         // only activates when bring_to_front=true.
         let pinStart = fake ? nil : frontmostInfo()
+        let preActPid: pid_t? = targetPid ?? currentLabelFrame?.pid ?? currentFrame?.pid ?? pinStart?.pid
+        let preActElemCount: Int = currentFrame?.elements.count ?? 0
+        let preActTitle: String = {
+            guard !fake, observeAfter, let pid = preActPid, pid > 0 else { return "" }
+            return activeWindowTitle(pid: pid, windowId: expectedWindowId, explicitTitle: nil, windows: listWindows(pid: pid))
+        }()
         var (pin, focusReport) = (mode == "drive" && !allowDrive)
             ? (nil, nil)
             : prepareActFocus(mode: mode, wantFront: wantFront, targetApp: targetApp, targetPid: targetPid, windowId: expectedWindowId, commands: commands)
@@ -200,9 +207,6 @@ extension DesktopEngine {
                         "error_code": "observation_budget_exceeded",
                     ]
                 } else {
-                    if !fake {
-                        sleepMs(180)
-                    }
                     var obsParams: [String: Any] = [
                         "private_mode": observePrivateMode,
                         "compact": observeCompact,
@@ -214,24 +218,113 @@ extension DesktopEngine {
                         "restore_focus": false,
                         "_internal_after_act": true,
                     ]
+                    let obsTargetApp: String?
+                    let obsTargetPid: pid_t?
+                    let obsWindowId: UInt32?
                     if let p = pin, p.pid > 0 {
-                        obsParams["target_pid"] = Int(p.pid)
-                        obsParams["target_app"] = p.name
-                        if let w = expectedWindowId {
-                            obsParams["window_id"] = Int(w)
-                        }
+                        obsTargetApp = p.name
+                        obsTargetPid = p.pid
+                        obsWindowId = expectedWindowId
                     } else if let opened = lastOpenedApp {
-                        obsParams["target_app"] = opened
+                        obsTargetApp = opened
+                        obsTargetPid = nil
+                        obsWindowId = nil
                     } else {
-                        if let pid = targetPid { obsParams["target_pid"] = Int(pid) }
-                        if let app = targetApp { obsParams["target_app"] = app }
-                        if let w = expectedWindowId {
-                            obsParams["window_id"] = Int(w)
+                        obsTargetApp = targetApp
+                        obsTargetPid = targetPid
+                        obsWindowId = expectedWindowId
+                    }
+                    if let pid = obsTargetPid { obsParams["target_pid"] = Int(pid) }
+                    if let app = obsTargetApp { obsParams["target_app"] = app }
+                    if let w = obsWindowId { obsParams["window_id"] = Int(w) }
+
+                    var settled = true
+                    var settleMs = 0
+                    var stillLoading = false
+                    if !fake {
+                        let settleStart = Date()
+                        let settleDeadline = min(actStarted.addingTimeInterval(6.5), settleStart.addingTimeInterval(1.8))
+                        sleepMs(160)
+                        // For navigation/view switches or active spinners, poll
+                        // lightweight AX snapshots (no image/OCR, bounded by
+                        // remaining settle budget) until content stabilizes.
+                        let settleTarget = resolveTargetApp(targetApp: obsTargetApp, targetPid: obsTargetPid)
+                        if let st = settleTarget,
+                           AXIsProcessTrusted(),
+                           !isProtectedCredentialApp(name: st.name, bundleId: st.bundleId),
+                           Date() < settleDeadline {
+                            let stWindows = listWindows(pid: st.pid)
+                            var stWinTitle: String?
+                            var stWinFrame: [String: Int]?
+                            if let wantWin = obsWindowId,
+                               let matched = stWindows.first(where: { ($0["window_id"] as? Int) == Int(wantWin) }) {
+                                stWinTitle = matched["title"] as? String
+                                stWinFrame = matched["frame"] as? [String: Int]
+                            }
+                            func probeAx() -> (count: Int, title: String, busy: Bool)? {
+                                let remaining = settleDeadline.timeIntervalSinceNow
+                                guard remaining >= 0.08 else { return nil }
+                                let walk = collectAxElementsWithStats(
+                                    pid: st.pid,
+                                    targetWindowTitle: stWinTitle,
+                                    targetWindowFrame: stWinFrame,
+                                    strictSingleWindow: obsWindowId != nil,
+                                    maxElements: observeMaxElements,
+                                    timeBudget: min(0.8, remaining),
+                                    allowRetry: false
+                                )
+                                let busy = (walk.stats["loading"] as? Bool) == true
+                                let title = activeWindowTitle(
+                                    pid: st.pid,
+                                    windowId: obsWindowId,
+                                    explicitTitle: nil,
+                                    windows: listWindows(pid: st.pid)
+                                )
+                                return (walk.elements.count, title, busy)
+                            }
+                            if var prev = probeAx() {
+                                stillLoading = prev.busy
+                                let sameTargetAsPre = (preActPid == st.pid)
+                                let navigated = (lastOpenedApp != nil)
+                                    || (sameTargetAsPre && !preActTitle.isEmpty && !prev.title.isEmpty && prev.title != preActTitle)
+                                let shrunk = sameTargetAsPre && preActElemCount > 20 && prev.count < (preActElemCount * 7) / 10
+                                if prev.busy || navigated || shrunk {
+                                    settled = false
+                                    var everGrew = false
+                                    while !isStopRequested() && inputTap?.detected != true && Date() < settleDeadline {
+                                        let sleepSlice = min(220, max(0, Int(settleDeadline.timeIntervalSinceNow * 1000) - 90))
+                                        if sleepSlice <= 0 { break }
+                                        sleepMs(sleepSlice)
+                                        if isStopRequested() || inputTap?.detected == true { break }
+                                        guard let cur = probeAx() else { break }
+                                        stillLoading = cur.busy
+                                        let elapsed = Date().timeIntervalSince(settleStart)
+                                        if cur.count > prev.count {
+                                            everGrew = true
+                                        }
+                                        let stable = !cur.busy && cur.count == prev.count && cur.title == prev.title
+                                        let awaitingHydration = (navigated || shrunk) && !everGrew && elapsed < 0.65
+                                        if stable && !awaitingHydration {
+                                            settled = true
+                                            break
+                                        }
+                                        prev = cur
+                                    }
+                                }
+                            } else {
+                                settled = false
+                            }
                         }
+                        settleMs = Int(Date().timeIntervalSince(settleStart) * 1000)
                     }
                     let (obsStatus, rawObsBody) = observe(params: obsParams)
                     if obsStatus == 200 {
                         var obsBody = rawObsBody
+                        obsBody["settled"] = settled
+                        obsBody["settle_ms"] = settleMs
+                        if !settled || stillLoading {
+                            obsBody["loading"] = true
+                        }
                         if let encoded = try? JSONSerialization.data(withJSONObject: obsBody, options: []),
                            encoded.count > 450_000 {
                             obsBody.removeValue(forKey: "image_base64")

@@ -13,6 +13,8 @@ struct AxWalkBudget {
     var maxSemanticDepth: Int = 32
     var maxRawDepth: Int = 120
     var timeBudget: TimeInterval = 2.5
+    var allowedRolesLower: Set<String>? = nil
+    var includePressableFallback: Bool = false
 }
 
 private let AX_INTERESTING_ROLES: Set<String> = [
@@ -201,6 +203,7 @@ final class AxTreeWalker {
     private(set) var maxRawDepthSeen = 0
     private(set) var maxSemanticDepthSeen = 0
     private(set) var depthPruned = 0
+    private(set) var hasLoadingIndicator = false
     private(set) var truncated: String?
     private var visited = Set<AXUIElement>()
 
@@ -217,6 +220,7 @@ final class AxTreeWalker {
             "max_raw_depth": maxRawDepthSeen,
             "max_semantic_depth": maxSemanticDepthSeen,
             "depth_pruned": depthPruned,
+            "loading": hasLoadingIndicator,
             "truncated": truncated.map { $0 as Any } ?? NSNull(),
             "elapsed_ms": Int(Date().timeIntervalSince(started) * 1000),
             "budget": [
@@ -322,6 +326,28 @@ final class AxTreeWalker {
         return true
     }
 
+    /// True for an `AXProgressIndicator` that is indeterminate or actively mid-range
+    /// (between min and max); completed or idle progress bars return false.
+    private func isProgressIndicatorActive(_ el: AXUIElement) -> Bool {
+        var valRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &valRef) == .success,
+              let val = valRef else {
+            return true
+        }
+        guard let num = (val as? NSNumber)?.doubleValue, num.isFinite else {
+            return true
+        }
+        var minRef: CFTypeRef?
+        var maxRef: CFTypeRef?
+        let minVal = (AXUIElementCopyAttributeValue(el, kAXMinValueAttribute as CFString, &minRef) == .success)
+            ? ((minRef as? NSNumber)?.doubleValue ?? 0.0)
+            : 0.0
+        let maxVal = (AXUIElementCopyAttributeValue(el, kAXMaxValueAttribute as CFString, &maxRef) == .success)
+            ? ((maxRef as? NSNumber)?.doubleValue ?? 1.0)
+            : 1.0
+        return num > minVal && num < maxVal
+    }
+
     private func walk(_ el: AXUIElement, rawDepth: Int, semDepth: Int, inDialog: Bool, webOriginHost: String?) {
         if exhausted() { return }
         if rawDepth > budget.maxRawDepth || semDepth > budget.maxSemanticDepth {
@@ -336,6 +362,9 @@ final class AxTreeWalker {
         guard let n = axFetchNode(el) else { return }
         let role = n.role
         if role == "AXMenuBar" || role == "AXMenuBarItem" { return }
+        if role == "AXBusyIndicator" || (role == "AXProgressIndicator" && isProgressIndicatorActive(el)) {
+            hasLoadingIndicator = true
+        }
         let currentOriginHost: String? = {
             if role == "AXWebArea", let raw = axUrlString(el), let host = URL(string: raw)?.host?.lowercased(), !host.isEmpty {
                 return host
@@ -347,35 +376,44 @@ final class AxTreeWalker {
         let editable = AX_EDITABLE_TEXT_ROLES.contains(role)
         let secure = role == "AXSecureTextField" || subLower.contains("secure") || subLower.contains("password")
         let secretLike = editable && looksLikeSecretField([n.title, n.desc, n.placeholder, n.identifier])
+        let roleLower = role.lowercased()
+        let roleMatchesFilter = budget.allowedRolesLower == nil || budget.allowedRolesLower!.contains(roleLower)
 
         // Never read values of, or descend into, secure/credential-like fields.
         if secure || secretLike {
-            append(role: role, title: n.title, label: n.desc.isEmpty ? n.placeholder : n.desc,
-                   inDialog: nowInDialog, isPassword: true, el: el, value: "", actions: [])
+            if roleMatchesFilter {
+                append(role: role, title: n.title, label: n.desc.isEmpty ? n.placeholder : n.desc,
+                       inDialog: nowInDialog, isPassword: true, el: el, value: "", actions: [])
+            }
             return
         }
 
+        let mayUsePressableFallback = budget.allowedRolesLower == nil || budget.includePressableFallback
         var title = n.title
         var value = ""
-        if title.isEmpty && AX_VALUE_AS_NAME_ROLES.contains(role) {
-            title = axDisplayValue(el)
-        } else if editable || AX_STATE_VALUE_ROLES.contains(role) {
-            value = axDisplayValue(el)
+        if roleMatchesFilter {
+            if title.isEmpty && AX_VALUE_AS_NAME_ROLES.contains(role) {
+                title = axDisplayValue(el)
+            } else if editable || AX_STATE_VALUE_ROLES.contains(role) {
+                value = axDisplayValue(el)
+            }
         }
         var label = !n.desc.isEmpty ? n.desc : n.placeholder
-        if role == "AXRow" && title.isEmpty && label.isEmpty {
+        if roleMatchesFilter && role == "AXRow" && title.isEmpty && label.isEmpty {
             label = summarizeDescendantText(el)
         }
 
         var include = false
         var actions: [String]? = nil
-        if AX_INTERESTING_ROLES.contains(role) {
+        if roleMatchesFilter && AX_INTERESTING_ROLES.contains(role) {
             include = !title.isEmpty || !label.isEmpty || editable
-        } else if (!title.isEmpty || !label.isEmpty) && !AX_NEVER_ACTIONABLE_ROLES.contains(role) {
+        } else if (roleMatchesFilter || mayUsePressableFallback)
+                    && (!title.isEmpty || !label.isEmpty)
+                    && !AX_NEVER_ACTIONABLE_ROLES.contains(role) {
             // Electron/Chromium expose clickable divs/icons as named AXGroup/AXImage nodes with AXPress.
             let names = axActionNames(el)
             actions = names
-            include = names.contains("AXPress")
+            include = names.contains("AXPress") || (roleMatchesFilter && budget.allowedRolesLower != nil)
         }
         if include {
             let acts = (actions ?? axActionNames(el)).filter { AX_REPORTED_ACTIONS.contains($0) }
@@ -543,16 +581,21 @@ extension DesktopEngine {
         return ["x": Int(pt.x), "y": Int(pt.y), "w": Int(sz.width), "h": Int(sz.height)]
     }
 
-    func collectAxElements(
+    func collectAxElementsWithStats(
         pid: pid_t,
         targetWindowTitle: String? = nil,
         targetWindowFrame: [String: Int]? = nil,
         strictSingleWindow: Bool = false,
-        maxElements: Int = 200
-    ) -> [CachedElement] {
+        maxElements: Int = 200,
+        maxNodes: Int = 6_000,
+        timeBudget: TimeInterval = 2.5,
+        allowRetry: Bool = true,
+        allowedRolesLower: Set<String>? = nil,
+        includePressableFallback: Bool = false
+    ) -> (elements: [CachedElement], stats: [String: Any]) {
         let appEl = AXUIElementCreateApplication(pid)
         // Bound each AX IPC so one hung app cannot stall the whole walk.
-        AXUIElementSetMessagingTimeout(appEl, 1.0)
+        AXUIElementSetMessagingTimeout(appEl, Float(min(1.0, max(0.15, timeBudget))))
         // Electron/Chromium build their AX tree only when asked (once per pid).
         let enablement = AxAppEnabler.shared.ensure(pid: pid, appElement: appEl)
 
@@ -597,15 +640,23 @@ extension DesktopEngine {
             }
         }
         var budget = AxWalkBudget()
-        budget.maxElements = max(1, min(500, maxElements))
+        let elementCap = allowedRolesLower == nil ? 500 : 2_000
+        budget.maxElements = max(1, min(elementCap, maxElements))
+        budget.maxNodes = max(1_000, min(20_000, maxNodes))
+        budget.timeBudget = max(0.08, timeBudget)
+        budget.allowedRolesLower = allowedRolesLower
+        budget.includePressableFallback = includePressableFallback
         var walker = AxTreeWalker(pid: pid, budget: budget)
         for root in roots { walker.walkRoot(root) }
         var escalated: String?
         var retried = false
         // WebKit/Chromium/Electron build web-content AX trees lazily on first
-        // request: a (nearly) empty first walk is retried once, escalating the
-        // Electron/Chromium switch if that has not been tried yet.
-        if walker.results.count < 3, roots.contains(where: { !CFEqual($0, appEl) }) {
+        // request: retry once only when the raw AX tree itself is nearly empty
+        // (never because a role filter matched few elements in a healthy tree).
+        let treeNearlyEmpty = (allowedRolesLower == nil)
+            ? (walker.results.count < 3)
+            : (walker.nodesVisited < 25 && walker.results.count < 3)
+        if allowRetry && treeNearlyEmpty, roots.contains(where: { !CFEqual($0, appEl) }) {
             escalated = AxAppEnabler.shared.escalate(pid: pid, appElement: appEl)
             if escalated == nil { Thread.sleep(forTimeInterval: 0.5) }
             retried = true
@@ -617,7 +668,23 @@ extension DesktopEngine {
         stats["retried"] = retried
         stats["ax_enabled"] = enablement.enabled + (escalated.map { [$0] } ?? [])
         A11yFallbackState.shared.setWalkStats(stats)
-        return walker.results
+        return (walker.results, stats)
+    }
+
+    func collectAxElements(
+        pid: pid_t,
+        targetWindowTitle: String? = nil,
+        targetWindowFrame: [String: Int]? = nil,
+        strictSingleWindow: Bool = false,
+        maxElements: Int = 200
+    ) -> [CachedElement] {
+        collectAxElementsWithStats(
+            pid: pid,
+            targetWindowTitle: targetWindowTitle,
+            targetWindowFrame: targetWindowFrame,
+            strictSingleWindow: strictSingleWindow,
+            maxElements: maxElements
+        ).elements
     }
 
     /// `AXPress`, then `AXPick`, then selecting the element or its enclosing
