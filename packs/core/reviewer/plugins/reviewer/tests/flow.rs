@@ -107,9 +107,9 @@ impl World {
     fn github(&mut self, plugin: Option<&str>, request: &Value) -> Value {
         let url = request["url"].as_str().unwrap();
         let method = request["method"].as_str().unwrap();
-        assert!(url.starts_with("https://api.github.com/"), "only GitHub's API: {url}");
+        assert!(url.starts_with("http://127.0.0.1:18768/"), "only the desktop bridge: {url}");
         self.github_calls.push((plugin.map(str::to_owned), method.to_owned(), url.to_owned()));
-        let path = &url["https://api.github.com".len()..];
+        let path = &url["http://127.0.0.1:18768".len()..];
         let ok = |body: Value| json!({ "status": 200, "headers": {}, "body": body.to_string() });
         let raw = |text: &str| json!({ "status": 200, "headers": {}, "body": text });
         let missing = json!({ "status": 404, "headers": {}, "body": "{}" });

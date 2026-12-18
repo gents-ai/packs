@@ -122,7 +122,7 @@ fn load(call: &Call) -> Value {
     let mut requests = vec![wire::github_get("user", "/user", token)];
     for (i, repo) in settings.repos.iter().enumerate() {
         let (o, n) = repo.name.split_once('/').unwrap_or_default();
-        let body = json!({ "query": policy::PULLS_QUERY, "variables": { "owner": o, "name": n } });
+        let body = json!({ "query": policy::PULLS_QUERY.trim(), "variables": { "owner": o, "name": n } });
         requests.push(wire::github_post(&format!("repo{i}"), "/graphql", token, &body));
     }
     state["step"] = json!("pulls");

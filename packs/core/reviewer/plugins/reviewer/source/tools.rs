@@ -423,7 +423,7 @@ mod tests {
         assert!(pending[1].result.as_deref().unwrap().contains("not a path inside"));
         for r in &requests {
             assert_eq!(r["method"], "GET");
-            assert!(r["url"].as_str().unwrap().starts_with("https://api.github.com/"));
+            assert!(r["url"].as_str().unwrap().starts_with("http://127.0.0.1:18768/"));
         }
         assert!(requests[0]["url"].as_str().unwrap().ends_with("/repos/o/r/contents/src/a.rs?ref=abc"));
         assert!(requests[1]["url"].as_str().unwrap().contains("q=load_key%20repo%3Ao%2Fr"), "{}", requests[1]["url"]);

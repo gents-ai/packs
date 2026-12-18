@@ -8,7 +8,7 @@ only when you press Post, or when automatic posting is on and every guardrail
 allows it. A local review stores a private record. After pushing, the owner can
 share a receipt that others can check against the submitted revision.
 
-Everything runs inside the Gents node:
+Gents runs the review stages:
 
 - a clock actor schedules checks;
 - a main plugin discovers work, plans a review, assembles the draft and posts;
@@ -38,7 +38,7 @@ gents config pack install ./packs/core/gents.reviewer-1.1.0.pack \
   --inference-slot suggest=<profile> \
   --inference-slot reviewer_agent=<profile>
 gents config pack plugin dirs add <folder holding your working trees>   # for local reviews
-GITHUB_TOKEN=<token> gents runtime server
+gents runtime server   # local reviews only
 ```
 
 Bind every slot to a profile with `reasoning_effort` set: `medium` for find,
@@ -48,9 +48,31 @@ budget thinking on a large slice and return no text. The stage then fails at
 once with a message naming the slot, instead of sending the same prompt again.
 
 `--grant-authority` approves the grants listed under Authority. Local reviews
-need no token. `GITHUB_TOKEN` is read only to share a review on a pull request
-(write access to pull requests) and, if you turn it on, to discover pull
-requests (read access to pull requests and contents).
+need no GitHub login.
+
+### Connect GitHub on desktop
+
+For remote reviews, stop the local server and run the following from a trusted
+packs checkout with Node.js 22+ and GitHub CLI installed. Sign in once with
+`gh auth login --hostname github.com` if needed.
+
+```sh
+node packs/core/reviewer/scripts/github-desktop.mjs --account YOUR_LOGIN --read OWNER/REPO
+```
+
+This starts the server and a helper on `127.0.0.1:18768`. Add the same repository
+to the Reviewer page. Repeat `--read` for more repositories. Add `--post OWNER/REPO`
+only to allow posting reviews for a repository already granted read access.
+Check the page's automatic posting settings first. Posts use your personal
+account. Add `--members OWNER` only for organization or team membership policies.
+
+The helper uses the named GitHub CLI account. It ignores environment tokens,
+checks the account and never sends GitHub credentials to the plugins. The
+runtime receives temporary session keys. Only run this on a trusted personal
+node. Other plugins granted those same environment variables and loopback
+access could exercise the same permissions. Stop the helper to disconnect,
+then restart with new grants to change access. Reinstall the updated pack
+and review its changed authority if upgrading from direct token access.
 
 Each reading stage has its own slot, so each stage can use a different profile
 and effort. An unbound slot skips its stage, and the draft says so. `find` and
@@ -290,7 +312,8 @@ Each repository (up to 16) has these settings:
 
 | Plugin | Grant | Why |
 |--------|-------|-----|
-| all review plugins | `net: OutboundHttp ["api.github.com"]`, `env: AllowList ["GITHUB_TOKEN"]` | Read GitHub. Only `reviewer` posts; stage plugins build GET requests only. |
+| `reviewer` | `http://127.0.0.1:18768`, `REVIEWER_MAIN` | Discover and read pull requests. Post only with the matching repository grant. |
+| reading stages | `http://127.0.0.1:18768`, `REVIEWER_READ` | Read through the desktop helper. Cannot post. |
 | all review plugins | `bind_dir` on the command's `path` field, read-only | A local working tree, only inside folders the operator allowed. |
 | all review plugins | `fs: None` otherwise, no child processes, no crypto | Nothing is checked out or executed. |
 | `reviewer` | data `query`, `insert` and `update` on its nine collections | It reads the settings but never writes them. |

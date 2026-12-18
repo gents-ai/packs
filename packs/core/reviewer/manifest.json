@@ -122,12 +122,12 @@
         "fs": "None",
         "net": {
           "OutboundHttp": [
-            "api.github.com"
+            "http://127.0.0.1:18768"
           ]
         },
         "env": {
           "AllowList": [
-            "GITHUB_TOKEN"
+            "REVIEWER_MAIN"
           ]
         },
         "crypto": false,
@@ -210,12 +210,12 @@
         "fs": "None",
         "net": {
           "OutboundHttp": [
-            "api.github.com"
+            "http://127.0.0.1:18768"
           ]
         },
         "env": {
           "AllowList": [
-            "GITHUB_TOKEN"
+            "REVIEWER_READ"
           ]
         },
         "crypto": false,
@@ -296,12 +296,12 @@
         "fs": "None",
         "net": {
           "OutboundHttp": [
-            "api.github.com"
+            "http://127.0.0.1:18768"
           ]
         },
         "env": {
           "AllowList": [
-            "GITHUB_TOKEN"
+            "REVIEWER_READ"
           ]
         },
         "crypto": false,
@@ -382,12 +382,12 @@
         "fs": "None",
         "net": {
           "OutboundHttp": [
-            "api.github.com"
+            "http://127.0.0.1:18768"
           ]
         },
         "env": {
           "AllowList": [
-            "GITHUB_TOKEN"
+            "REVIEWER_READ"
           ]
         },
         "crypto": false,
@@ -468,12 +468,12 @@
         "fs": "None",
         "net": {
           "OutboundHttp": [
-            "api.github.com"
+            "http://127.0.0.1:18768"
           ]
         },
         "env": {
           "AllowList": [
-            "GITHUB_TOKEN"
+            "REVIEWER_READ"
           ]
         },
         "crypto": false,
@@ -554,12 +554,12 @@
         "fs": "None",
         "net": {
           "OutboundHttp": [
-            "api.github.com"
+            "http://127.0.0.1:18768"
           ]
         },
         "env": {
           "AllowList": [
-            "GITHUB_TOKEN"
+            "REVIEWER_READ"
           ]
         },
         "crypto": false,
@@ -640,12 +640,12 @@
         "fs": "None",
         "net": {
           "OutboundHttp": [
-            "api.github.com"
+            "http://127.0.0.1:18768"
           ]
         },
         "env": {
           "AllowList": [
-            "GITHUB_TOKEN"
+            "REVIEWER_READ"
           ]
         },
         "crypto": false,
@@ -726,12 +726,12 @@
         "fs": "None",
         "net": {
           "OutboundHttp": [
-            "api.github.com"
+            "http://127.0.0.1:18768"
           ]
         },
         "env": {
           "AllowList": [
-            "GITHUB_TOKEN"
+            "REVIEWER_READ"
           ]
         },
         "crypto": false,
@@ -812,12 +812,12 @@
         "fs": "None",
         "net": {
           "OutboundHttp": [
-            "api.github.com"
+            "http://127.0.0.1:18768"
           ]
         },
         "env": {
           "AllowList": [
-            "GITHUB_TOKEN"
+            "REVIEWER_READ"
           ]
         },
         "crypto": false,
@@ -898,12 +898,12 @@
         "fs": "None",
         "net": {
           "OutboundHttp": [
-            "api.github.com"
+            "http://127.0.0.1:18768"
           ]
         },
         "env": {
           "AllowList": [
-            "GITHUB_TOKEN"
+            "REVIEWER_READ"
           ]
         },
         "crypto": false,
