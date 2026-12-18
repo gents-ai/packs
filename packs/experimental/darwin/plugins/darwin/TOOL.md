@@ -32,15 +32,19 @@ third-party packages.
   `safety`, `decision`, `setup`).
 - `doctor`: check macOS TCC permissions (`request_permissions: true` prompts one missing permission at a time — Accessibility first, then Screen & System Audio Recording once Accessibility is trusted — and returns `prompted_permission` + `next_step`), displays, and frontmost app.
 - `apps`: list running GUI apps (`pid`, `name`, `bundle_id`, `active`).
-- `observe`: capture frame JPEG + sanitized AX element table (`#N`, scoped to the requested `window_id` or single focused window) + `windows` list (`include_ocr: true` runs on-device Vision OCR in memory). Password managers (`1Password`, `Passwords`, `Keychain Access`, `Bitwarden`, `KeePassXC`, `Dashlane`, `LastPass`) are refused and excluded from full-display captures.
+- `observe`: capture a real multimodal vision frame (`parts` image attachment when `include_image: true`, never raw base64 JSON text) + sanitized AX element table (`#N`, scoped to `window_id` or single focused window, with `AXManualAccessibility` enabled for Electron/Chromium) + `windows` list (`on_current_space` / `state`). `include_ocr: true` runs on-device Vision OCR in memory and returns `ocr_text` + `ocr_items` (`#oN` with bounding boxes for `click #oN` / `click_text "..."`). Password managers (`1Password`, `Passwords`, `Keychain Access`, `Bitwarden`, `KeePassXC`, `Dashlane`, `LastPass`) are refused and excluded from full-display captures.
 - `act`: parse, safety-gate, and execute `lines` in `mode` (`dry_run` default,
-  `background`, or `drive` with `allow_drive: true`). When using a multimodal
-  decision provider (`d3_mini`, `systemone`, `typesafe`, `openrouter`, `openai`,
-  `google`), `act` automatically captures an in-memory frame with red target
-  highlights/crosshairs and attaches it to the `gents/decision` risk check
-  (recording target geometry and `_image_hashes` without storing pixels). When
-  an action returns `status: "needs_confirmation"`, re-submit with both
-  `confirmed: true` and the exact returned `confirm_digest`.
+  `background`, or `drive` with `allow_drive: true`). By default (`observe_after: true`),
+  a completed `background`/`drive` batch settles briefly and returns the fresh
+  post-action observation (including a real vision image part when `include_image: true`)
+  in the same tool call — one round trip per step. In `drive` mode, a listen-only
+  `CGEventTap` pauses immediately (`human_interrupted: true`) if the operator touches
+  the mouse or keyboard. When using a multimodal decision provider (`d3_mini`,
+  `systemone`, `typesafe`, `openrouter`, `openai`, `google`), `act` automatically
+  captures an in-memory frame with red target highlights/crosshairs and attaches
+  it to the `gents/decision` risk check (recording target geometry and `_image_hashes`
+  without storing pixels). When an action returns `status: "needs_confirmation"`,
+  re-submit with both `confirmed: true` and the exact returned `confirm_digest`.
 - Element table: each `#N` carries `role`, `title`, `label`, `frame`, and when
   available `value` (non-secure text-field content such as Finder file names,
   or control state like checkbox `0`/`1`) and `actions` (`AXPress`, `AXPick`,

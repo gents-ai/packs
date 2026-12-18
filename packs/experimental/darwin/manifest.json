@@ -90,7 +90,7 @@
           },
           "include_image": {
             "default": true,
-            "description": "Include downscaled JPEG base64 frame in op=observe output.",
+            "description": "Attach downscaled JPEG frame as a real multimodal image part (`parts`) in op=observe and op=act (when observe_after=true), without bloating JSON text output.",
             "type": "boolean"
           },
           "include_ocr": {
@@ -130,6 +130,11 @@
               "drive"
             ],
             "type": "string"
+          },
+          "observe_after": {
+            "default": true,
+            "description": "After executing op=act or op=instant in background/drive mode, wait briefly for UI settle and return a fresh post-action observation (including a real vision image part when include_image=true, plus updated elements and optional OCR) in the same tool call. Set false to skip post-action capture.",
+            "type": "boolean"
           },
           "op": {
             "default": "observe",

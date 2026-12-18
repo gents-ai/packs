@@ -966,3 +966,208 @@ fn observe_forwards_bounded_max_elements() {
     assert!(run(&json!({"op": "observe", "max_elements": 0, "service": service(), "http_calls": true})).is_err());
     assert!(run(&json!({"op": "observe", "max_elements": 501, "service": service(), "http_calls": true})).is_err());
 }
+
+#[test]
+fn observe_lifts_image_base64_into_multimodal_parts_envelope() {
+    let with_img = run(&json!({
+        "op": "observe",
+        "service": service(),
+        "http_calls": true,
+        "http_results": {
+            "worker": {
+                "status": 200,
+                "body": json!({
+                    "frame_seq": 14,
+                    "frontmost_app": "Discord",
+                    "width": 1024,
+                    "height": 640,
+                    "image_mime": "image/jpeg",
+                    "image_base64": "FRAME_JPEG_B64",
+                    "elements": []
+                }).to_string()
+            }
+        }
+    }))
+    .unwrap();
+    assert_eq!(with_img["response"]["ok"], true);
+    assert_eq!(with_img["response"]["op"], "observe");
+    assert_eq!(with_img["response"]["image_part"], 0);
+    assert!(with_img["response"].get("image_base64").is_none());
+    assert_eq!(
+        with_img["parts"],
+        json!([{"type": "image", "mimeType": "image/jpeg", "data": "FRAME_JPEG_B64"}])
+    );
+
+    let no_img = run(&json!({
+        "op": "observe",
+        "include_image": false,
+        "service": service(),
+        "http_calls": true,
+        "http_results": {
+            "worker": {
+                "status": 200,
+                "body": json!({"frame_seq": 15, "frontmost_app": "Discord", "elements": []}).to_string()
+            }
+        }
+    }))
+    .unwrap();
+    assert_eq!(no_img["ok"], true);
+    assert!(no_img.get("parts").is_none());
+}
+
+#[test]
+fn act_forwards_observe_after_and_lifts_post_action_image_part() {
+    let search_inspect = json!({
+        "frame_seq": 7,
+        "target_pid": 4242,
+        "target_app": "Contacts",
+        "elements": [
+            {"id": 3, "role": "AXSearchField", "title": "Search", "label": "Search", "in_dialog": false, "is_password": false}
+        ]
+    })
+    .to_string();
+
+    // Default observe_after is true and forwards observation tuning + private_mode.
+    let dispatch_default = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "target_app": "Contacts",
+        "lines": ["type #3 \"Jev\""],
+        "private_mode": true,
+        "include_ocr": true,
+        "max_width": 800,
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": search_inspect}}
+    }))
+    .unwrap();
+    let req_body: Value = serde_json::from_str(
+        dispatch_default["http_calls"]["requests"][0]["body"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(req_body["private_mode"], true);
+    assert_eq!(req_body["observe_after"], true);
+    assert_eq!(req_body["include_image"], true);
+    assert_eq!(req_body["include_ocr"], true);
+    assert_eq!(req_body["max_width"], 800);
+
+    // Explicit observe_after=false opts out of post-action capture.
+    let dispatch_opt_out = run(&json!({
+        "op": "act",
+        "mode": "background",
+        "target_app": "Contacts",
+        "lines": ["type #3 \"Jev\""],
+        "observe_after": false,
+        "service": service(),
+        "http_calls": true,
+        "tool_calls": true,
+        "state": {"phase": "inspecting"},
+        "http_results": {"worker": {"status": 200, "body": search_inspect}}
+    }))
+    .unwrap();
+    let opt_out_body: Value = serde_json::from_str(
+        dispatch_opt_out["http_calls"]["requests"][0]["body"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(opt_out_body["observe_after"], false);
+
+    // Completed /act with worker.observation lifts its screenshot into top-level `parts`.
+    let executed = run(&json!({
+        "op": "act",
+        "mode": "drive",
+        "allow_drive": true,
+        "lines": ["click 120 240"],
+        "service": service(),
+        "http_calls": true,
+        "state": {"phase": "dispatched", "mode": "drive", "safety_report": []},
+        "http_results": {
+            "worker": {
+                "status": 200,
+                "body": json!({
+                    "mode": "drive",
+                    "executed": 1,
+                    "aborted": false,
+                    "results": [{"verb": "click", "ok": true}],
+                    "observation": {
+                        "frame_seq": 22,
+                        "frontmost_app": "Discord",
+                        "image_mime": "image/jpeg",
+                        "image_base64": "POST_ACT_JPEG_B64",
+                        "elements": []
+                    }
+                }).to_string()
+            }
+        }
+    }))
+    .unwrap();
+    assert_eq!(executed["response"]["ok"], true);
+    assert_eq!(executed["response"]["status"], "executed");
+    assert_eq!(executed["response"]["worker"]["observation"]["image_part"], 0);
+    assert!(executed["response"]["worker"]["observation"]
+        .get("image_base64")
+        .is_none());
+    assert_eq!(
+        executed["parts"],
+        json!([{"type": "image", "mimeType": "image/jpeg", "data": "POST_ACT_JPEG_B64"}])
+    );
+
+    // Human input interruption surfaces as aborted with human_interrupted preserved.
+    let interrupted = run(&json!({
+        "op": "act",
+        "mode": "drive",
+        "allow_drive": true,
+        "lines": ["click 120 240"],
+        "service": service(),
+        "http_calls": true,
+        "state": {"phase": "dispatched", "mode": "drive", "safety_report": []},
+        "http_results": {
+            "worker": {
+                "status": 200,
+                "body": json!({
+                    "mode": "drive",
+                    "executed": 0,
+                    "aborted": true,
+                    "stopped": true,
+                    "human_interrupted": true,
+                    "error": "human_input_detected: paused because you touched the mouse or keyboard",
+                    "results": []
+                }).to_string()
+            }
+        }
+    }))
+    .unwrap();
+    assert_eq!(interrupted["ok"], false);
+    assert_eq!(interrupted["status"], "aborted");
+    assert_eq!(interrupted["worker"]["human_interrupted"], true);
+
+    // Structured worker refusal (e.g. input_monitor_unavailable) surfaces cleanly,
+    // never as transport_error.
+    let monitor_refused = run(&json!({
+        "op": "act",
+        "mode": "drive",
+        "allow_drive": true,
+        "lines": ["click 120 240"],
+        "service": service(),
+        "http_calls": true,
+        "state": {"phase": "dispatched", "mode": "drive", "safety_report": []},
+        "http_results": {
+            "worker": {
+                "status": 403,
+                "body": json!({
+                    "error": "cannot start human-input monitor (CGEventTap)",
+                    "error_code": "input_monitor_unavailable"
+                }).to_string()
+            }
+        }
+    }))
+    .unwrap();
+    assert_eq!(monitor_refused["ok"], false);
+    assert_eq!(monitor_refused["status"], "worker_error");
+    assert_eq!(monitor_refused["error_code"], "input_monitor_unavailable");
+}

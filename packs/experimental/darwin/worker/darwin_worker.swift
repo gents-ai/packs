@@ -79,6 +79,156 @@ func logErr(_ msg: String) {
     }
 }
 
+private let DARWIN_SYNTHETIC_EVENT_TAG: Int64 = 0x4745_4E54_5344_4152
+
+private func postSynthetic(_ ev: CGEvent) {
+    ev.setIntegerValueField(.eventSourceUserData, value: DARWIN_SYNTHETIC_EVENT_TAG)
+    ev.post(tap: .cghidEventTap)
+}
+
+/// Listen-only CGEventTap active during drive-mode batches: ignores synthetic
+/// events tagged with `DARWIN_SYNTHETIC_EVENT_TAG` and immediately aborts the
+/// batch if the human touches the mouse or keyboard (same safety pattern as
+/// Freefall's `InputTap.swift`).
+final class HumanInputTap: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tap: CFMachPort?
+    private var runLoop: CFRunLoop?
+    private var finished: DispatchSemaphore?
+    private var _detected = false
+    private var firstMovePoint: CGPoint?
+    private let onInterrupt: () -> Void
+    private static let moveThresholdPt: CGFloat = 24.0
+
+    init(onInterrupt: @escaping () -> Void) {
+        self.onInterrupt = onInterrupt
+    }
+
+    var detected: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _detected
+    }
+
+    fileprivate func handleEvent(_ type: CGEventType, _ event: CGEvent) {
+        if event.getIntegerValueField(.eventSourceUserData) == DARWIN_SYNTHETIC_EVENT_TAG {
+            return
+        }
+        var shouldFire = false
+        lock.lock()
+        if !_detected {
+            if type == .mouseMoved {
+                let loc = event.location
+                if let origin = firstMovePoint {
+                    let dx = loc.x - origin.x
+                    let dy = loc.y - origin.y
+                    if (dx * dx + dy * dy) >= (Self.moveThresholdPt * Self.moveThresholdPt) {
+                        _detected = true
+                        shouldFire = true
+                    }
+                } else {
+                    firstMovePoint = loc
+                }
+            } else {
+                _detected = true
+                shouldFire = true
+            }
+        }
+        lock.unlock()
+        if shouldFire {
+            onInterrupt()
+        }
+    }
+
+    func start() -> Bool {
+        let mask: CGEventMask =
+            (1 << CGEventType.leftMouseDown.rawValue)
+            | (1 << CGEventType.rightMouseDown.rawValue)
+            | (1 << CGEventType.otherMouseDown.rawValue)
+            | (1 << CGEventType.mouseMoved.rawValue)
+            | (1 << CGEventType.leftMouseDragged.rawValue)
+            | (1 << CGEventType.rightMouseDragged.rawValue)
+            | (1 << CGEventType.scrollWheel.rawValue)
+            | (1 << CGEventType.keyDown.rawValue)
+            | (1 << CGEventType.flagsChanged.rawValue)
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        let callback: CGEventTapCallBack = { _, type, event, userInfo in
+            if let userInfo {
+                let instance = Unmanaged<HumanInputTap>.fromOpaque(userInfo).takeUnretainedValue()
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    instance.lock.lock()
+                    let port = instance.tap
+                    instance.lock.unlock()
+                    if let port {
+                        CGEvent.tapEnable(tap: port, enable: true)
+                    }
+                    return Unmanaged.passUnretained(event)
+                }
+                instance.handleEvent(type, event)
+            }
+            return Unmanaged.passUnretained(event)
+        }
+        guard let port = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .listenOnly,
+            eventsOfInterest: mask,
+            callback: callback,
+            userInfo: refcon
+        ) else {
+            return false
+        }
+        let ready = DispatchSemaphore(value: 0)
+        let done = DispatchSemaphore(value: 0)
+        lock.lock()
+        tap = port
+        finished = done
+        lock.unlock()
+        let thread = Thread {
+            let rl = CFRunLoopGetCurrent()
+            let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
+            CFRunLoopAddSource(rl, src, .commonModes)
+            CGEvent.tapEnable(tap: port, enable: true)
+            self.lock.lock()
+            self.runLoop = rl
+            self.lock.unlock()
+            ready.signal()
+            CFRunLoopRun()
+            if let src {
+                CFRunLoopRemoveSource(rl, src, .commonModes)
+            }
+            done.signal()
+        }
+        thread.start()
+        if ready.wait(timeout: .now() + 0.5) != .success {
+            stop()
+            return false
+        }
+        return true
+    }
+
+    func stop() {
+        lock.lock()
+        let port = tap
+        let rl = runLoop
+        let done = finished
+        tap = nil
+        runLoop = nil
+        finished = nil
+        lock.unlock()
+        if let port {
+            CGEvent.tapEnable(tap: port, enable: false)
+            CFMachPortInvalidate(port)
+        }
+        if let rl {
+            CFRunLoopStop(rl)
+        }
+        if let done {
+            _ = done.wait(timeout: .now() + 0.25)
+        }
+    }
+}
+
 final class LockedBox<T>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: T
@@ -158,6 +308,8 @@ final class DesktopEngine: @unchecked Sendable {
     private var frameSeq: Int = 0
     private var latestFrame: CachedFrame?
     private var stopRequested: Bool = false
+    private var heldMouseButtons: Set<String> = []
+    private var heldKeys: Set<CGKeyCode> = []
     private var fakeSearchValue: String = ""
     /// Last ScreenCaptureKit failure (for precise capture error reporting).
     private let lastCaptureError = LockedBox<String?>(nil)
@@ -176,6 +328,62 @@ final class DesktopEngine: @unchecked Sendable {
         lock.lock()
         stopRequested = false
         lock.unlock()
+    }
+
+    private func clearSyntheticHolds() {
+        lock.lock()
+        heldMouseButtons.removeAll()
+        heldKeys.removeAll()
+        lock.unlock()
+    }
+
+    private func recordMouseHold(button: String, held: Bool) {
+        lock.lock()
+        if held {
+            heldMouseButtons.insert(button)
+        } else {
+            heldMouseButtons.remove(button)
+        }
+        lock.unlock()
+    }
+
+    private func recordKeyHold(keyCode: CGKeyCode, held: Bool) {
+        lock.lock()
+        if held {
+            heldKeys.insert(keyCode)
+        } else {
+            heldKeys.remove(keyCode)
+        }
+        lock.unlock()
+    }
+
+    private func releaseAllSyntheticHolds() {
+        lock.lock()
+        let buttons = heldMouseButtons
+        let keys = heldKeys
+        heldMouseButtons.removeAll()
+        heldKeys.removeAll()
+        lock.unlock()
+        guard !fake, (!buttons.isEmpty || !keys.isEmpty),
+              let src = CGEventSource(stateID: .hidSystemState) else { return }
+        let loc = CGEvent(source: nil)?.location ?? CGPoint.zero
+        for btn in buttons {
+            let (evType, cgBtn): (CGEventType, CGMouseButton) = {
+                switch btn {
+                case "right": return (.rightMouseUp, .right)
+                case "middle": return (.otherMouseUp, .center)
+                default: return (.leftMouseUp, .left)
+                }
+            }()
+            if let ev = CGEvent(mouseEventSource: src, mouseType: evType, mouseCursorPosition: loc, mouseButton: cgBtn) {
+                postSynthetic(ev)
+            }
+        }
+        for keyCode in keys {
+            if let up = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: false) {
+                postSynthetic(up)
+            }
+        }
     }
 
     // MARK: Doctor
@@ -1458,8 +1666,15 @@ final class DesktopEngine: @unchecked Sendable {
         let expectedWindowId = (params["expected_window_id"] as? Int).flatMap { $0 > 0 ? UInt32($0) : nil }
         let targetPid = parsePositivePid(params["target_pid"])
         let targetApp = params["target_app"] as? String
+        let actStarted = Date()
         let wantFront = (params["bring_to_front"] as? Bool) ?? false
         let restoreFocus = (params["restore_focus"] as? Bool) ?? false
+        let observePrivateMode = (params["private_mode"] as? Bool) ?? false
+        let observeAfter = (params["observe_after"] as? Bool) ?? false
+        let observeIncludeImage = (params["include_image"] as? Bool) ?? true
+        let observeIncludeOcr = (params["include_ocr"] as? Bool) ?? false
+        let observeMaxWidth = max(320, min(2560, (params["max_width"] as? Int) ?? 1024))
+        let observeMaxElements = max(1, min(500, (params["max_elements"] as? Int) ?? 200))
         guard let commands = params["commands"] as? [[String: Any]] else {
             return (400, ["error": "commands array is required"])
         }
@@ -1480,6 +1695,22 @@ final class DesktopEngine: @unchecked Sendable {
         actionLock.lock()
         defer { actionLock.unlock() }
         clearStopRequested()
+
+        let inputTap: HumanInputTap? = (!fake && mode == "drive" && allowDrive)
+            ? HumanInputTap { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                self.stopRequested = true
+                self.lock.unlock()
+            }
+            : nil
+        if let tap = inputTap, !tap.start() {
+            return (403, [
+                "error": "cannot start human-input monitor (CGEventTap); grant Accessibility or Input Monitoring to pause drive mode on operator input",
+                "error_code": "input_monitor_unavailable",
+            ])
+        }
+        defer { inputTap?.stop() }
 
         // Enforce total wait budget server-side (10s max).
         var totalWait = 0
@@ -1524,14 +1755,95 @@ final class DesktopEngine: @unchecked Sendable {
         var (pin, focusReport) = (mode == "drive" && !allowDrive)
             ? (nil, nil)
             : prepareActFocus(mode: mode, wantFront: wantFront, targetApp: targetApp, targetPid: targetPid, windowId: expectedWindowId, commands: commands)
+        var lastOpenedApp: String? = nil
         func done(_ body: [String: Any]) -> (Int, [String: Any]) {
             var b = body
-            if var report = focusReport {
-                if restoreFocus { report["restored"] = restorePreviousFocus(report) }
+            let initialHumanInterrupted = inputTap?.detected == true
+            if initialHumanInterrupted {
+                b["human_interrupted"] = true
+                b["stopped"] = true
+                b["aborted"] = true
+                if b["error"] == nil {
+                    b["error"] = "human_input_detected: paused because you touched the mouse or keyboard"
+                }
+            }
+            if (b["aborted"] as? Bool) == true {
+                releaseAllSyntheticHolds()
+            }
+            // Capture post-action observation BEFORE restoring focus so the
+            // target window stays visible on the current Space during capture.
+            let execCount = (b["executed"] as? Int) ?? 0
+            let cancelled = initialHumanInterrupted || isStopRequested() || (b["stopped"] as? Bool) == true
+            if observeAfter && execCount > 0 && !cancelled {
+                if !fake && Date().timeIntervalSince(actStarted) >= 7.5 {
+                    b["observation_error"] = [
+                        "error": "skipped post-action observation: insufficient time budget remaining",
+                        "error_code": "observation_budget_exceeded",
+                    ]
+                } else {
+                    if !fake {
+                        sleepMs(180)
+                    }
+                    var obsParams: [String: Any] = [
+                        "private_mode": observePrivateMode,
+                        "include_image": observeIncludeImage,
+                        "include_ocr": observeIncludeOcr,
+                        "max_width": observeMaxWidth,
+                        "max_elements": observeMaxElements,
+                        "bring_to_front": false,
+                        "restore_focus": false,
+                    ]
+                    if let p = pin, p.pid > 0 {
+                        obsParams["target_pid"] = Int(p.pid)
+                        obsParams["target_app"] = p.name
+                        if let w = expectedWindowId {
+                            obsParams["window_id"] = Int(w)
+                        }
+                    } else if let opened = lastOpenedApp {
+                        obsParams["target_app"] = opened
+                    } else {
+                        if let pid = targetPid { obsParams["target_pid"] = Int(pid) }
+                        if let app = targetApp { obsParams["target_app"] = app }
+                        if let w = expectedWindowId {
+                            obsParams["window_id"] = Int(w)
+                        }
+                    }
+                    let (obsStatus, rawObsBody) = observe(params: obsParams)
+                    if obsStatus == 200 {
+                        var obsBody = rawObsBody
+                        if let encoded = try? JSONSerialization.data(withJSONObject: obsBody, options: []),
+                           encoded.count > 450_000 {
+                            obsBody.removeValue(forKey: "image_base64")
+                            obsBody["image_error"] = "post-action frame omitted to stay within plugin response size budget"
+                        }
+                        b["observation"] = obsBody
+                    } else {
+                        b["observation_error"] = rawObsBody
+                    }
+                }
+            }
+            // Keep monitoring operator input until right before focus restoration
+            // so we never steal focus back if the human switched apps during settle/capture.
+            inputTap?.stop()
+            let humanInterrupted = inputTap?.detected == true
+            if humanInterrupted {
+                // Scope human-input cancellation to this batch so later observe/decide calls work normally.
+                clearStopRequested()
+                b["human_interrupted"] = true
+                if !initialHumanInterrupted {
+                    b["focus_restore_skipped"] = "human_input_detected"
+                }
+            }
+            if !humanInterrupted {
+                if var report = focusReport {
+                    if restoreFocus { report["restored"] = restorePreviousFocus(report) }
+                    b["focus"] = report
+                } else if restoreFocus, !fake, mode == "drive", let start = pinStart, start.pid > 0 {
+                    // Drive batch may have moved focus via `open`; return to the batch-start app.
+                    b["focus"] = ["restored": restorePreviousFocus(["previous_pid": Int(start.pid), "target_pid": -1])]
+                }
+            } else if let report = focusReport {
                 b["focus"] = report
-            } else if restoreFocus, !fake, mode == "drive", let start = pinStart, start.pid > 0 {
-                // Drive batch may have moved focus via `open`; return to the batch-start app.
-                b["focus"] = ["restored": restorePreviousFocus(["previous_pid": Int(start.pid), "target_pid": -1])]
             }
             if let p = pin {
                 b["focus_guard"] = ["pinned_app": p.name, "pinned_pid": Int(p.pid), "refocused": p.refocusBudget == 0]
@@ -1567,15 +1879,24 @@ final class DesktopEngine: @unchecked Sendable {
                     results.append(failure)
                     return done(["mode": mode, "executed": results.count, "aborted": true, "results": results])
                 }
+                if isStopRequested() {
+                    return done(["mode": mode, "executed": results.count, "aborted": true, "stopped": true, "results": results])
+                }
             }
             let outcome = executeOne(mode: mode, verb: verb, args: args, frame: currentFrame, confirmed: confirmed)
             results.append(outcome)
             if (outcome["ok"] as? Bool) != true {
                 return done(["mode": mode, "executed": results.count, "aborted": true, "results": results])
             }
-            if mode == "drive", !fake, verb == "open", var p = pin, let target = args["target"] as? String {
-                repinAfterOpen(&p, target: target)
-                pin = p
+            if verb == "open", let target = args["target"] as? String {
+                let lower = target.lowercased()
+                if !lower.hasPrefix("http://") && !lower.hasPrefix("https://") {
+                    lastOpenedApp = target
+                }
+                if mode == "drive", !fake, var p = pin {
+                    repinAfterOpen(&p, target: target)
+                    pin = p
+                }
             }
         }
         return done(["mode": mode, "executed": results.count, "aborted": false, "results": results])
@@ -1758,6 +2079,9 @@ final class DesktopEngine: @unchecked Sendable {
         guard AXIsProcessTrusted() else {
             return ["verb": verb, "ok": false, "error": "Accessibility permission required for drive mode"]
         }
+        if isStopRequested() && verb != "release_mouse" && verb != "release" {
+            return ["verb": verb, "ok": false, "error": "stopped before input"]
+        }
         guard let src = CGEventSource(stateID: .hidSystemState) else {
             return ["verb": verb, "ok": false, "error": "could not create CGEventSource"]
         }
@@ -1767,7 +2091,7 @@ final class DesktopEngine: @unchecked Sendable {
             guard let ev = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) else {
                 return ["verb": verb, "ok": false, "error": "failed creating mouseMoved event"]
             }
-            ev.post(tap: .cghidEventTap)
+            postSynthetic(ev)
             return ["verb": verb, "ok": true]
         case "click":
             let pt = CGPoint(x: (args["x"] as? Int) ?? 0, y: (args["y"] as? Int) ?? 0)
@@ -1781,15 +2105,18 @@ final class DesktopEngine: @unchecked Sendable {
                 }
             }()
             for clickIdx in 1...count {
+                if isStopRequested() {
+                    return ["verb": verb, "ok": false, "error": "stopped during click"]
+                }
                 guard let eDown = CGEvent(mouseEventSource: src, mouseType: down, mouseCursorPosition: pt, mouseButton: cgBtn),
                       let eUp = CGEvent(mouseEventSource: src, mouseType: up, mouseCursorPosition: pt, mouseButton: cgBtn) else {
                     return ["verb": verb, "ok": false, "error": "failed creating click events"]
                 }
                 eDown.setIntegerValueField(.mouseEventClickState, value: Int64(clickIdx))
                 eUp.setIntegerValueField(.mouseEventClickState, value: Int64(clickIdx))
-                eDown.post(tap: .cghidEventTap)
+                postSynthetic(eDown)
                 Thread.sleep(forTimeInterval: 0.01)
-                eUp.post(tap: .cghidEventTap)
+                postSynthetic(eUp)
             }
             return ["verb": verb, "ok": true]
         case "hold_mouse", "release_mouse":
@@ -1808,7 +2135,8 @@ final class DesktopEngine: @unchecked Sendable {
             guard let ev = CGEvent(mouseEventSource: src, mouseType: evType, mouseCursorPosition: loc, mouseButton: cgBtn) else {
                 return ["verb": verb, "ok": false, "error": "failed creating mouse event"]
             }
-            ev.post(tap: .cghidEventTap)
+            postSynthetic(ev)
+            recordMouseHold(button: btn, held: verb == "hold_mouse")
             return ["verb": verb, "ok": true]
         case "drag":
             let p1 = CGPoint(x: (args["x1"] as? Int) ?? 0, y: (args["y1"] as? Int) ?? 0)
@@ -1818,22 +2146,32 @@ final class DesktopEngine: @unchecked Sendable {
                   let u = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p2, mouseButton: .left) else {
                 return ["verb": verb, "ok": false, "error": "failed creating drag events"]
             }
-            d.post(tap: .cghidEventTap)
+            postSynthetic(d)
             Thread.sleep(forTimeInterval: 0.02)
-            m.post(tap: .cghidEventTap)
+            if isStopRequested() {
+                if let cancelUp = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p1, mouseButton: .left) {
+                    postSynthetic(cancelUp)
+                }
+                return ["verb": verb, "ok": false, "error": "stopped during drag"]
+            }
+            postSynthetic(m)
             Thread.sleep(forTimeInterval: 0.02)
-            u.post(tap: .cghidEventTap)
+            postSynthetic(u)
+            if isStopRequested() {
+                return ["verb": verb, "ok": false, "error": "stopped during drag"]
+            }
             return ["verb": verb, "ok": true]
         case "scroll":
             let pt = CGPoint(x: (args["x"] as? Int) ?? 0, y: (args["y"] as? Int) ?? 0)
             let dx = Int32((args["dx"] as? Int) ?? 0)
             let dy = Int32((args["dy"] as? Int) ?? 0)
-            CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left)?
-                .post(tap: .cghidEventTap)
+            if let moveEv = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
+                postSynthetic(moveEv)
+            }
             guard let ev = CGEvent(scrollWheelEvent2Source: src, units: .line, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) else {
                 return ["verb": verb, "ok": false, "error": "failed creating scroll event"]
             }
-            ev.post(tap: .cghidEventTap)
+            postSynthetic(ev)
             return ["verb": verb, "ok": true]
         case "type":
             let text = (args["text"] as? String) ?? ""
@@ -1849,14 +2187,20 @@ final class DesktopEngine: @unchecked Sendable {
                     return ["verb": verb, "ok": false, "error": "failed creating keyDown"]
                 }
                 down.flags = flags
-                down.post(tap: .cghidEventTap)
+                postSynthetic(down)
+                if verb == "hold" {
+                    recordKeyHold(keyCode: keyCode, held: true)
+                }
             }
             if verb == "press" || verb == "release" {
                 guard let up = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: false) else {
                     return ["verb": verb, "ok": false, "error": "failed creating keyUp"]
                 }
                 up.flags = flags
-                up.post(tap: .cghidEventTap)
+                postSynthetic(up)
+                if verb == "release" {
+                    recordKeyHold(keyCode: keyCode, held: false)
+                }
             }
             return ["verb": verb, "ok": true]
         default:
@@ -2693,8 +3037,8 @@ extension DesktopEngine {
             down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
             up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
         }
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
+        postSynthetic(down)
+        postSynthetic(up)
     }
 
     /// `method`: `auto` (layout keycodes, unicode-event fallback per char),
@@ -2702,7 +3046,7 @@ extension DesktopEngine {
     /// cmd+v with the previous clipboard restored).
     func typeTextFallback(_ text: String, method: String, src: CGEventSource, isStopped: () -> Bool) -> [String: Any] {
         if method == "paste" {
-            return pasteTextFallback(text, src: src)
+            return pasteTextFallback(text, src: src, isStopped: isStopped)
         }
         let layout = KeyboardLayoutMap.shared.refresh()
         var keyed = 0
@@ -2730,7 +3074,10 @@ extension DesktopEngine {
         ]
     }
 
-    private func pasteTextFallback(_ text: String, src: CGEventSource) -> [String: Any] {
+    private func pasteTextFallback(_ text: String, src: CGEventSource, isStopped: () -> Bool) -> [String: Any] {
+        if isStopped() {
+            return ["verb": "type", "ok": false, "error": "stopped before paste"]
+        }
         var saved: [[(NSPasteboard.PasteboardType, Data)]] = []
         var ourChange = 0
         DispatchQueue.main.sync {
@@ -2748,11 +3095,20 @@ extension DesktopEngine {
             pb.writeObjects([item])
             ourChange = pb.changeCount
         }
-        _ = KeyboardLayoutMap.shared.refresh()
-        let vCode = KeyboardLayoutMap.shared.lookup("v")?.0 ?? 9
-        postKey(src, code: vCode, flags: .maskCommand, unicode: nil)
-        // Apps (notably Chromium) read the pasteboard asynchronously.
-        Thread.sleep(forTimeInterval: 0.4)
+        var abortedBeforePaste = false
+        if isStopped() {
+            abortedBeforePaste = true
+        } else {
+            _ = KeyboardLayoutMap.shared.refresh()
+            let vCode = KeyboardLayoutMap.shared.lookup("v")?.0 ?? 9
+            if isStopped() {
+                abortedBeforePaste = true
+            } else {
+                postKey(src, code: vCode, flags: .maskCommand, unicode: nil)
+                // Apps (notably Chromium) read the pasteboard asynchronously.
+                Thread.sleep(forTimeInterval: 0.4)
+            }
+        }
         var restored = false
         DispatchQueue.main.sync {
             let pb = NSPasteboard.general
@@ -2767,6 +3123,9 @@ extension DesktopEngine {
                 pb.writeObjects(items)
             }
             restored = true
+        }
+        if abortedBeforePaste {
+            return ["verb": "type", "ok": false, "error": "stopped before paste", "method": "paste", "clipboard_restored": restored]
         }
         return ["verb": "type", "ok": true, "method": "paste", "clipboard_restored": restored]
     }
@@ -2875,6 +3234,9 @@ extension DesktopEngine {
         let seen = live.map(\.text)
         guard live.contains(where: { containsWordPhrase($0.text, expected) }) else {
             return ["verb": verb, "ok": false, "error": "target text \(expected.debugDescription) is no longer visible at #o\(ocrId); re-observe", "seen": Array(seen.prefix(6))]
+        }
+        if isStopRequested() {
+            return ["verb": verb, "ok": false, "error": "stopped before ocr click"]
         }
         var out = click(["x": x, "y": y, "button": button, "count": count])
         out["verb"] = verb

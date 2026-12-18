@@ -31,7 +31,7 @@ use crate::safety::{
     safety_verdict,
 };
 
-const MAX_INPUT_BYTES: usize = 512 * 1024;
+const MAX_INPUT_BYTES: usize = 1024 * 1024;
 const DEFAULT_DECISION_PROVIDER: &str = "d3_mini";
 const DEFAULT_DECISION_ENDPOINT: &str = "local";
 const WORKER_REQ_ID: &str = "worker";
@@ -50,7 +50,7 @@ const HOST_FIELDS: [&str; 8] = [
     "state",
 ];
 
-const KNOWN_FIELDS: [&str; 26] = [
+const KNOWN_FIELDS: [&str; 27] = [
     "op",
     "topic",
     "mode",
@@ -69,6 +69,7 @@ const KNOWN_FIELDS: [&str; 26] = [
     "max_elements",
     "include_image",
     "include_ocr",
+    "observe_after",
     "request_permissions",
     "decision_provider",
     "decision_endpoint",
@@ -509,6 +510,68 @@ fn worker_http_request_with_state(
     })
 }
 
+/// Lifts any base64 screenshot (`image_base64`) out of the JSON body (either at
+/// top level for `op=observe` or under `worker.observation` for `op=act` with
+/// `observe_after=true`) into Gents' multimodal tool-result `parts` envelope so
+/// vision-capable models see the real image without overflowing the text cap.
+fn wrap_with_image_part(mut body: Value) -> Value {
+    let extracted: Option<(String, String)> = if let Some(b64) = body
+        .get("image_base64")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+    {
+        let mime = body
+            .get("image_mime")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("image/jpeg")
+            .to_owned();
+        if let Some(map) = body.as_object_mut() {
+            map.remove("image_base64");
+            map.insert("image_part".into(), json!(0));
+        }
+        Some((b64, mime))
+    } else if let Some(obs) = body
+        .get_mut("worker")
+        .and_then(|w| w.get_mut("observation"))
+        .and_then(Value::as_object_mut)
+    {
+        if let Some(b64) = obs
+            .get("image_base64")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+        {
+            let mime = obs
+                .get("image_mime")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("image/jpeg")
+                .to_owned();
+            obs.remove("image_base64");
+            obs.insert("image_part".into(), json!(0));
+            Some((b64, mime))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    match extracted {
+        Some((data, mime_type)) => json!({
+            "response": body,
+            "parts": [{
+                "type": "image",
+                "mimeType": mime_type,
+                "data": data
+            }]
+        }),
+        None => body,
+    }
+}
+
 fn decode_worker_result(results: &Value) -> Result<Value, String> {
     let entry = results
         .get(WORKER_REQ_ID)
@@ -676,6 +739,13 @@ fn run_act_or_instant(
         let worker_results = input
             .get("http_results")
             .ok_or_else(|| "missing worker http_results after dispatch".to_owned())?;
+        if let Some(mut structured) = worker_error_response(op, worker_results) {
+            if let Some(map) = structured.as_object_mut() {
+                map.insert("mode".into(), json!(mode.as_str()));
+                map.insert("safety".into(), saved_report);
+            }
+            return Ok(structured);
+        }
         let worker_body = match decode_worker_result(worker_results) {
             Ok(body) => body,
             Err(err) => {
@@ -707,22 +777,22 @@ fn run_act_or_instant(
             aborted,
         );
         return match step {
-            ActStep::FinishAborted => Ok(json!({
+            ActStep::FinishAborted => Ok(wrap_with_image_part(json!({
                 "ok": false,
                 "op": op,
                 "mode": mode.as_str(),
                 "status": "aborted",
                 "safety": saved_report,
                 "worker": worker_body
-            })),
-            ActStep::FinishOk => Ok(json!({
+            }))),
+            ActStep::FinishOk => Ok(wrap_with_image_part(json!({
                 "ok": true,
                 "op": op,
                 "mode": mode.as_str(),
                 "status": "executed",
                 "safety": saved_report,
                 "worker": worker_body
-            })),
+            }))),
             _ => unreachable!(),
         };
     }
@@ -1205,6 +1275,12 @@ fn run_act_or_instant(
                 "target_pid": target_pid.map(i64::from).or(observed_pid),
                 "bring_to_front": bring_to_front,
                 "restore_focus": restore_focus,
+                "private_mode": opt_bool(obj, "private_mode", false)?,
+                "observe_after": opt_bool(obj, "observe_after", true)?,
+                "include_image": opt_bool(obj, "include_image", true)?,
+                "include_ocr": opt_bool(obj, "include_ocr", false)?,
+                "max_width": opt_u32_range(obj, "max_width", 1024, 320, 2560)?,
+                "max_elements": opt_u32_range(obj, "max_elements", 200, 1, 500)?,
                 "commands": commands_json
             });
             Ok(worker_http_request_with_state(
@@ -1541,7 +1617,7 @@ fn run(input: &Value) -> Result<Value, String> {
                     map.insert("ok".into(), json!(true));
                     map.insert("op".into(), json!("observe"));
                 }
-                return Ok(body);
+                return Ok(wrap_with_image_part(body));
             }
             if !http_offered {
                 return Err("host offers no HTTP calls to reach the darwin worker".to_owned());
