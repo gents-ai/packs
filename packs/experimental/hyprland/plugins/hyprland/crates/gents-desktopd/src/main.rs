@@ -36,6 +36,9 @@ enum Cmd {
         /// Loopback port to listen on.
         #[arg(long, env = "GENTS_DESKTOP_PORT", default_value_t = DEFAULT_PORT)]
         port: u16,
+        /// Directory for recordings instead of $XDG_VIDEOS_DIR/gents/.
+        #[arg(long, env = "GENTS_DESKTOP_VIDEOS_DIR", value_name = "DIR")]
+        videos_dir: Option<PathBuf>,
     },
     /// gents service shim: verify the daemon, print {url, token, protocol, version}, wait for SIGTERM.
     Attach {
@@ -102,7 +105,7 @@ fn print(json: bool, value: &impl serde::Serialize, human: String) {
 async fn main_inner(args: Cli) -> anyhow::Result<ExitCode> {
     let rt = RuntimeDir::resolve(args.runtime_dir.as_deref());
     match args.cmd {
-        Cmd::Run { port } => cli::run(&rt, port).await?,
+        Cmd::Run { port, videos_dir } => cli::run(&rt, port, videos_dir).await?,
         Cmd::Attach { port } => cli::attach(&rt, port).await?,
         Cmd::Status { json } => {
             let s: StatusResponse = call(&rt, paths::STATUS, &StatusRequest {}).await?;

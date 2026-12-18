@@ -166,7 +166,12 @@ async fn hello_doctor_and_windows() {
         .await
         .unwrap();
     let names: Vec<_> = d.checks.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, ["fake", "agent_view", "a11y"]);
+    assert_eq!(names, ["fake", "agent_view", "a11y", "recording"]);
+    assert_eq!(
+        d.checks[3].status,
+        CheckStatus::Skipped,
+        "no capture backend"
+    );
     let view = &d.checks[1].detail;
     assert!(
         view.contains("agent workspace gents is a normal workspace in the bar")
@@ -246,6 +251,45 @@ async fn status_and_stop_bump_the_latch() {
         .await
         .unwrap();
     assert_eq!(w.generation, 1);
+}
+
+#[tokio::test]
+async fn record_validates_and_is_refused_while_locked() {
+    use desktop_core::protocol::{RecordRequest, RecordResponse};
+    let (url, _) = start().await;
+    let r: RecordResponse = post(&url, paths::RECORD, TOKEN, &RecordRequest::default(), T)
+        .await
+        .unwrap();
+    assert_eq!(r, RecordResponse::default(), "status: nothing recorded");
+    let s: StatusResponse = post(&url, paths::STATUS, TOKEN, &StatusRequest {}, T)
+        .await
+        .unwrap();
+    assert_eq!(s.recording, None);
+    for bad in [
+        serde_json::json!({"action": "start", "fps": 31}),
+        serde_json::json!({"action": "stop", "target": {"window": "agent"}}),
+        serde_json::json!({"action": "start", "target": {"screen": "x"}}),
+    ] {
+        let e = post::<_, RecordResponse>(&url, paths::RECORD, TOKEN, &bad, T)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            api_err(e),
+            (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
+            "{bad}"
+        );
+    }
+    // FakeSession reports a locked session.
+    let start = serde_json::json!({"action": "start", "target": {"window": "w2"}});
+    let e = post::<_, RecordResponse>(&url, paths::RECORD, TOKEN, &start, T)
+        .await
+        .unwrap_err();
+    assert_eq!(api_err(e), (StatusCode::CONFLICT, ErrorCode::Locked));
+    let stop = serde_json::json!({"action": "stop"});
+    let e = post::<_, RecordResponse>(&url, paths::RECORD, TOKEN, &stop, T)
+        .await
+        .unwrap_err();
+    assert_eq!(api_err(e), (StatusCode::NOT_FOUND, ErrorCode::NotFound));
 }
 
 #[tokio::test]

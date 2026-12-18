@@ -794,3 +794,107 @@ async fn dry_run_evaluates_pilot_only_lines_through_the_policy() {
     assert!(env.comp.log().is_empty());
     assert!(r.pilot.is_none());
 }
+
+// ------------------------------------------------------------------ audit recording
+
+struct NoSession;
+#[async_trait]
+impl desktop_backend::SessionProbe for NoSession {
+    async fn locked(&self) -> Option<bool> {
+        None
+    }
+    async fn doctor(&self) -> Vec<DoctorCheck> {
+        vec![]
+    }
+}
+
+struct FakeOpener;
+impl crate::record::StreamOpener for FakeOpener {
+    fn open(
+        &self,
+        subject: &crate::record::CaptureSubject,
+    ) -> Result<Box<dyn recorder::FrameSource>, BackendError> {
+        assert_eq!(
+            subject,
+            &crate::record::CaptureSubject::Toplevel("top-0x2".into())
+        );
+        Ok(Box::new(recorder::testing::FakeSource::moving(80, 60)))
+    }
+}
+
+struct FakeEncoder(recorder::testing::CountingSink);
+impl crate::record::EncoderFactory for FakeEncoder {
+    fn probe(&self) -> Result<recorder::ffmpeg::Probe, String> {
+        Ok(recorder::ffmpeg::Probe {
+            path: "/fake".into(),
+            version: None,
+            codec: Some(recorder::ffmpeg::Codec::H264),
+        })
+    }
+    fn sink(
+        &self,
+        _: recorder::ffmpeg::Codec,
+        _: u32,
+        _: u32,
+        _: u32,
+        _: &std::path::Path,
+    ) -> Result<Box<dyn recorder::FrameSink>, String> {
+        Ok(Box::new(self.0.clone()))
+    }
+}
+
+#[tokio::test]
+async fn pilot_audit_recording_spans_lease_start_to_restore() {
+    let env = Env::new();
+    env.comp.edit(|d| {
+        for w in &mut d.windows {
+            w.toplevel_id = Some(format!("top-{}", w.address));
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let sink = recorder::testing::CountingSink::default();
+    let rec = crate::record::Recordings::new(
+        crate::record::RecordSettings {
+            videos_dir: Some(dir.path().into()),
+            pilot: true,
+        },
+        Some(crate::record::RecordBackends {
+            opener: Arc::new(FakeOpener),
+            encoder: Arc::new(FakeEncoder(sink.clone())),
+        }),
+    );
+    assert!(rec.pilot_enabled());
+    let mut deps = env.deps();
+    deps.recorder = Some(super::super::PilotRecorder {
+        recordings: &rec,
+        watch: crate::record::Watch {
+            compositor: env.comp.clone(),
+            session: Arc::new(NoSession),
+            latch: env.latch.clone(),
+        },
+    });
+    let r = act(&deps, &env.req(&["type \"Hi\""], Mode::Pilot))
+        .await
+        .unwrap();
+    assert_eq!(r.status, ActStatus::Done, "{r:?}");
+    let p = r.pilot.unwrap();
+    let path = p.recording.clone().expect("recorded");
+    assert!(path.ends_with(".mp4") && path.contains("-w2-"), "{path}");
+    assert!(
+        p.detail.contains("recorded to") && p.detail.contains("pilot_finished"),
+        "{}",
+        p.detail
+    );
+    assert_eq!(rec.status(), None, "stopped at the restore");
+    assert!(sink.log.lock().unwrap().1, "finalised");
+    // Order: driving indicator, recording indicator, ..., restore, recording ended.
+    let log = env.comp.log();
+    let at = |p: &str| log.iter().position(|l| l.starts_with(p)).unwrap();
+    assert!(at("show_driving") < at("show_recording"), "{log:?}");
+    assert!(at("end_driving") < at("end_recording"), "{log:?}");
+    assert_restored(&env);
+
+    // Off by default: no recorder, no recording field.
+    let r = env.run(&["type \"Hi\""], Mode::Pilot).await;
+    assert_eq!(r.pilot.unwrap().recording, None);
+}

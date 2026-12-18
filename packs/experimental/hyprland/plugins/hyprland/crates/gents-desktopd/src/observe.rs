@@ -246,7 +246,12 @@ pub struct WaylandCapture {
 }
 
 impl WaylandCapture {
-    fn capturer(conn: &Mutex<Option<Capturer>>) -> Result<Capturer, CaptureError> {
+    /// The shared capture connection (connects or reconnects as needed).
+    pub fn capturer(&self) -> Result<Capturer, CaptureError> {
+        Self::connection(&self.conn)
+    }
+
+    fn connection(conn: &Mutex<Option<Capturer>>) -> Result<Capturer, CaptureError> {
         let mut slot = conn.lock().expect("capturer poisoned");
         if let Some(c) = slot.as_ref().filter(|c| c.is_alive()) {
             return Ok(c.clone());
@@ -257,7 +262,8 @@ impl WaylandCapture {
     }
 }
 
-fn capture_error(e: CaptureError) -> BackendError {
+/// Maps a capture failure to a backend error.
+pub fn capture_error(e: CaptureError) -> BackendError {
     match e {
         CaptureError::UnknownToplevel(_) => BackendError::Invalid(e.to_string()),
         CaptureError::Disconnected(_) | CaptureError::MissingGlobal(_) => {
@@ -273,7 +279,7 @@ impl WindowCapture for WaylandCapture {
         let conn = Arc::clone(&self.conn);
         let tid = toplevel_id.to_owned();
         tokio::task::spawn_blocking(move || {
-            let c = Self::capturer(&conn).map_err(capture_error)?;
+            let c = Self::connection(&conn).map_err(capture_error)?;
             let opts = CaptureOpts {
                 max_width,
                 ..CaptureOpts::default()

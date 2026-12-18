@@ -53,8 +53,14 @@ pub async fn shutdown_signal() {
     }
 }
 
-/// `gents-desktopd run`: serve the API until SIGTERM/SIGINT.
-pub async fn run(rt: &RuntimeDir, port: u16) -> anyhow::Result<()> {
+/// `gents-desktopd run`: serve the API until SIGTERM/SIGINT; a running
+/// recording is finalised before it exits. `videos_dir` overrides where
+/// recordings go.
+pub async fn run(
+    rt: &RuntimeDir,
+    port: u16,
+    videos_dir: Option<std::path::PathBuf>,
+) -> anyhow::Result<()> {
     rt.create()
         .with_context(|| format!("cannot create runtime dir {}", rt.path().display()))?;
     let token = rt
@@ -78,8 +84,19 @@ pub async fn run(rt: &RuntimeDir, port: u16) -> anyhow::Result<()> {
     let session = Arc::new(DbusSession::new(discovery::runtime_dir()));
     // Capture and a11y connect lazily on first use, so the daemon starts (and
     // doctor works) even before the Wayland session or a11y bus is up.
-    let capture: Arc<dyn desktop_backend::WindowCapture> =
-        Arc::new(crate::observe::WaylandCapture::default());
+    let wayland = Arc::new(crate::observe::WaylandCapture::default());
+    let capture: Arc<dyn desktop_backend::WindowCapture> = wayland.clone();
+    // Recordings share the capture connection; ffmpeg is probed on first use.
+    let record_settings =
+        crate::record::RecordSettings::from_env(|k| std::env::var(k).ok(), videos_dir)
+            .map_err(|e| anyhow::anyhow!(e))?;
+    let recordings = crate::record::Recordings::new(
+        record_settings,
+        Some(crate::record::RecordBackends {
+            opener: wayland,
+            encoder: Arc::new(crate::record::Ffmpeg::default()),
+        }),
+    );
     let a11y: Arc<dyn desktop_backend::Accessibility> =
         Arc::new(crate::observe::AtspiAccessibility::default());
     let prompt: Arc<dyn desktop_backend::ConfirmPrompt> =
@@ -94,7 +111,8 @@ pub async fn run(rt: &RuntimeDir, port: u16) -> anyhow::Result<()> {
             .with_observe(Some(capture), Some(a11y))
             .with_prompt(Some(prompt))
             .with_input(Some(input))
-            .with_view(view),
+            .with_view(view)
+            .with_recordings(recordings),
     );
     tokio::spawn(follow_events(locator, hypr));
 
@@ -109,9 +127,11 @@ pub async fn run(rt: &RuntimeDir, port: u16) -> anyhow::Result<()> {
     .with_context(|| format!("cannot write {}", rt.endpoint_path().display()))?;
     tracing::info!(%url, runtime_dir = %rt.path().display(), agent_workspace = %state.view.agent().dispatch(), follow = state.view.follow(), "gents-desktopd {DAEMON_VERSION} listening");
 
-    let served = axum::serve(listener, router(state))
+    let served = axum::serve(listener, router(state.clone()))
         .with_graceful_shutdown(shutdown_signal())
         .await;
+    // ffmpeg gets EOF and writes the trailer before the daemon exits.
+    state.recordings.shutdown().await;
     rt.remove_endpoint_of(pid);
     tracing::info!("gents-desktopd stopped");
     Ok(served?)

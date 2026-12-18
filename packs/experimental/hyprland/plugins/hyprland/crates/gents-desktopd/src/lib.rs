@@ -10,6 +10,8 @@
 //! - [`act`]: `/v1/act` (assist, dry run and pilot), policy, re-verification,
 //!   prompts, the pilot lease with borrow focus and takeover detection.
 //! - [`pilot_input`]: the Wayland virtual pointer/keyboard adapter for pilot.
+//! - [`record`]: `/v1/record`, screen recordings of a window or output
+//!   (capture stream → ffmpeg), the recording policy and pilot audit recordings.
 //! - [`apps`]: `.desktop` entries for `launch`.
 //! - [`view`]: the agent workspace and follow view.
 //! - [`client`]: HTTP client used by the CLI and `attach`.
@@ -21,6 +23,7 @@ pub mod cli;
 pub mod client;
 pub mod observe;
 pub mod pilot_input;
+pub mod record;
 pub mod runtime;
 pub mod server;
 pub mod session;

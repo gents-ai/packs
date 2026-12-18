@@ -16,9 +16,9 @@ use desktop_backend::{
 };
 use desktop_core::protocol::{
     ActRequest, ActResponse, DaemonState, DoctorRequest, DoctorResponse, ErrorBody, ErrorCode,
-    HelloRequest, HelloResponse, ObserveRequest, ObserveResponse, PROTOCOL_VERSION, StatusRequest,
-    StatusResponse, StopRequest, StopResponse, WindowsRequest, WindowsResponse, check_protocol,
-    paths,
+    HelloRequest, HelloResponse, ObserveRequest, ObserveResponse, PROTOCOL_VERSION, RecordAction,
+    RecordRequest, RecordResponse, StatusRequest, StatusResponse, StopRequest, StopResponse,
+    WindowsRequest, WindowsResponse, check_protocol, paths,
 };
 use desktop_core::snapshot::StopLatch;
 use serde::Serialize;
@@ -34,8 +34,8 @@ pub struct AppState {
     pub compositor: Arc<dyn Compositor>,
     /// Session probe (D-Bus, a11y, logind).
     pub session: Arc<dyn SessionProbe>,
-    /// Stop generation shared with in-flight work.
-    pub latch: StopLatch,
+    /// Stop generation shared with in-flight work and recordings.
+    pub latch: Arc<StopLatch>,
     /// Window capture (`None` without a Wayland session).
     pub capture: Option<Arc<dyn WindowCapture>>,
     /// Accessibility (`None` without a session bus).
@@ -54,6 +54,8 @@ pub struct AppState {
     pub act_config: crate::act::ActConfig,
     /// The agent workspace and follow view.
     pub view: crate::view::View,
+    /// Screen recordings.
+    pub recordings: crate::record::Recordings,
     token: String,
     started_ms: u64,
 }
@@ -68,7 +70,7 @@ impl AppState {
         Self {
             compositor,
             session,
-            latch: StopLatch::new(),
+            latch: Arc::new(StopLatch::new()),
             capture: None,
             a11y: None,
             snapshots: crate::observe::Snapshots::default(),
@@ -78,6 +80,7 @@ impl AppState {
             apps: crate::apps::Apps::from_env(),
             act_config: crate::act::ActConfig::default(),
             view: crate::view::View::default(),
+            recordings: crate::record::Recordings::default(),
             token,
             started_ms: now_ms(),
         }
@@ -124,6 +127,21 @@ impl AppState {
         self
     }
 
+    /// Replaces the recorder.
+    pub fn with_recordings(mut self, recordings: crate::record::Recordings) -> Self {
+        self.recordings = recordings;
+        self
+    }
+
+    /// What a recording's supervisor watches.
+    pub fn record_watch(&self) -> crate::record::Watch {
+        crate::record::Watch {
+            compositor: Arc::clone(&self.compositor),
+            session: Arc::clone(&self.session),
+            latch: Arc::clone(&self.latch),
+        }
+    }
+
     /// Constant-time token check.
     pub fn token_matches(&self, presented: &str) -> bool {
         // Lengths are public (fixed 64 hex chars); contents are compared in constant time.
@@ -147,7 +165,8 @@ impl AppState {
     }
 }
 
-fn now_ms() -> u64 {
+/// Wall clock in ms since the Unix epoch.
+pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -234,6 +253,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(paths::STOP, post(stop))
         .route(paths::OBSERVE, post(observe))
         .route(paths::ACT, post(act))
+        .route(paths::RECORD, post(record))
         .fallback(|| async {
             ApiError::new(
                 StatusCode::NOT_FOUND,
@@ -289,9 +309,14 @@ async fn hello(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<Hello
 
 async fn doctor(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<DoctorResponse> {
     let DoctorRequest {} = body(&bytes)?;
-    let (mut checks, session) = tokio::join!(st.compositor.doctor(), st.session.doctor());
+    let (mut checks, session, recording) = tokio::join!(
+        st.compositor.doctor(),
+        st.session.doctor(),
+        st.recordings.doctor()
+    );
     checks.push(view_check(&st.view));
     checks.extend(session);
+    checks.push(recording);
     Ok(Json(DoctorResponse {
         daemon_version: DAEMON_VERSION.to_owned(),
         backend: st.compositor.name().to_owned(),
@@ -402,6 +427,13 @@ async fn act(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<ActResp
             view: &st.view,
             config: st.act_config,
             now_ms,
+            recorder: st
+                .recordings
+                .pilot_enabled()
+                .then(|| crate::act::PilotRecorder {
+                    recordings: &st.recordings,
+                    watch: st.record_watch(),
+                }),
         };
         crate::act::act(&deps, &req).await
     });
@@ -429,14 +461,16 @@ async fn status(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<Stat
         since_ms,
         locked: st.locked().await,
         daemon_version: DAEMON_VERSION.to_owned(),
-        recording: None,
+        recording: st.recordings.status(),
     }))
 }
 
 async fn stop(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<StopResponse> {
     let req: StopRequest = body(&bytes)?;
-    let cancelled = st.activity.in_flight();
     let generation = st.latch.stop();
+    // The supervisor also sees the new generation; this just ends it sooner.
+    let recording = st.recordings.signal(recorder::EndReason::Stopped);
+    let cancelled = st.activity.in_flight() || recording;
     tracing::info!(
         generation,
         cancelled,
@@ -447,6 +481,86 @@ async fn stop(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<StopRe
         generation,
         cancelled,
     }))
+}
+
+async fn record(State(st): State<Arc<AppState>>, bytes: Bytes) -> ApiResult<RecordResponse> {
+    let req: RecordRequest = body(&bytes)?;
+    req.validate()
+        .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, ErrorCode::BadRequest, e))?;
+    match req.action {
+        RecordAction::Status => Ok(Json(RecordResponse {
+            recording: st.recordings.status(),
+            result: st.recordings.last().map(|f| f.result.clone()),
+            sheet: None,
+        })),
+        RecordAction::Start => {
+            if st.locked().await {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    ErrorCode::Locked,
+                    "the session is locked; nothing is recorded while it is",
+                ));
+            }
+            // Own task: a client that disconnects during the prompt must not
+            // leave the slot half-reserved.
+            let task = tokio::spawn(async move {
+                let prompt = crate::record::PromptCtx {
+                    prompt: st.prompt.as_deref(),
+                    activity: &st.activity,
+                    timeout: st.act_config.prompt_timeout,
+                    now_ms,
+                };
+                st.recordings
+                    .start(
+                        &st.record_watch(),
+                        Some(&prompt),
+                        st.view.agent(),
+                        crate::record::StartRequest {
+                            target: req.target.clone().unwrap_or_default(),
+                            fps: req.fps_or_default(),
+                            max_secs: req.max_secs_or_default(),
+                            pilot: false,
+                        },
+                    )
+                    .await
+            });
+            let (_, status) = task.await.map_err(|e| {
+                ApiError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    ErrorCode::Internal,
+                    format!("record failed: {e}"),
+                )
+            })??;
+            Ok(Json(RecordResponse {
+                recording: Some(status),
+                result: None,
+                sheet: None,
+            }))
+        }
+        RecordAction::Stop => {
+            let st2 = Arc::clone(&st);
+            let done = tokio::spawn(async move {
+                st2.recordings
+                    .stop(recorder::EndReason::StopRequested)
+                    .await
+            })
+            .await
+            .ok()
+            .flatten();
+            match done {
+                Some(f) => Ok(Json(RecordResponse {
+                    recording: st.recordings.status(),
+                    result: Some(f.result.clone()),
+                    sheet: f.sheet.clone(),
+                })),
+                None => Err(ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    ErrorCode::NotFound,
+                    "nothing is being recorded, and nothing was recorded since the daemon started",
+                )),
+            }
+        }
+    }
 }
 
 /// Serializes `v` as one compact JSON line (for the CLI).

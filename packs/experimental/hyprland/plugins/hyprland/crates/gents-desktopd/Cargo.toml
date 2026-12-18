@@ -1,6 +1,6 @@
 [package]
 name = "gents-desktopd"
-description = "gents-desktop daemon: loopback HTTP API over the Hyprland backend, plus its CLI (run, attach, status, stop, doctor, windows)."
+description = "gents-desktop daemon: loopback HTTP API over the Hyprland backend (observe, act, pilot, record), plus its CLI (run, attach, status, stop, doctor, windows)."
 version.workspace = true
 edition.workspace = true
 # backend-wayland (kbvm 0.2) needs Rust 1.95.
@@ -20,6 +20,7 @@ backend-hyprland.workspace = true
 backend-wayland = { path = "../backend-wayland" }
 backend-atspi = { path = "../backend-atspi" }
 prompt-notify = { path = "../prompt-notify" }
+recorder = { path = "../recorder" }
 base64 = "0.22"
 async-trait.workspace = true
 serde.workspace = true

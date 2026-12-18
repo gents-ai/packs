@@ -778,6 +778,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "prompt-notify",
+ "recorder",
  "serde",
  "serde_json",
  "subtle",

@@ -370,6 +370,14 @@ impl Compositor for FakeCompositor {
         self.push(format!("mark {address} {on}"));
         Ok(())
     }
+    async fn show_recording(&self, text: &str, _: Duration) -> Result<(), BackendError> {
+        self.push(format!("show_recording {text}"));
+        Ok(())
+    }
+    async fn end_recording(&self, text: &str, ended: &str) -> Result<(), BackendError> {
+        self.push(format!("end_recording {text} -> {ended}"));
+        Ok(())
+    }
     async fn doctor(&self) -> Vec<DoctorCheck> {
         vec![]
     }
@@ -868,6 +876,7 @@ impl Env {
             view: &self.view,
             config: self.config,
             now_ms: now,
+            recorder: None,
         }
     }
 

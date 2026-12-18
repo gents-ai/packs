@@ -42,7 +42,7 @@ use desktop_core::grammar::{Chord, Command, Destination, WaitFor, mode_allows};
 use desktop_core::policy::{self, Context, ElementMeta, Reason, Verdict, WindowMeta, text_hazard};
 use desktop_core::protocol::{
     ActRequest, ActResponse, ActStatus, DaemonState, Element, ErrorCode, LineResult, LineStatus,
-    Mode, ViewReport, WindowInfo, codes,
+    Mode, PilotReport, ViewReport, WindowInfo, codes,
 };
 use desktop_core::snapshot::{StopLatch, StoredSnapshot, verify_target};
 use desktop_core::workspace::selector_for;
@@ -136,7 +136,8 @@ impl Drop for PilotSlot<'_> {
     }
 }
 
-struct PromptGuard<'a> {
+/// Holds the single prompt slot; frees it when dropped.
+pub(crate) struct PromptGuard<'a> {
     activity: &'a Activity,
     _held: tokio::sync::MutexGuard<'a, ()>,
 }
@@ -203,7 +204,7 @@ impl Activity {
     }
 
     /// The single prompt slot; `None` while another prompt is up.
-    fn try_prompt(&self, now_ms: u64) -> Option<PromptGuard<'_>> {
+    pub(crate) fn try_prompt(&self, now_ms: u64) -> Option<PromptGuard<'_>> {
         let held = self.prompt.try_lock().ok()?;
         self.lock().prompt_since = Some(now_ms);
         Some(PromptGuard {
@@ -241,6 +242,74 @@ pub struct ActDeps<'a> {
     pub config: ActConfig,
     /// Wall clock (ms since the epoch).
     pub now_ms: fn() -> u64,
+    /// Pilot audit recordings (`GENTS_DESKTOP_RECORD_PILOT=1`); `None`: off.
+    pub recorder: Option<PilotRecorder<'a>>,
+}
+
+/// What a pilot batch needs to record the window it drives.
+pub struct PilotRecorder<'a> {
+    /// The recorder.
+    pub recordings: &'a crate::record::Recordings,
+    /// What the recording's supervisor watches.
+    pub watch: crate::record::Watch,
+}
+
+/// A pilot audit recording: started (`id`, `path`) or why not.
+type Audit = Result<(u64, String), String>;
+
+/// Starts recording the window a pilot batch will drive (no prompt: the
+/// operator opted in; deny-listed windows are still refused).
+async fn start_audit(
+    deps: &ActDeps<'_>,
+    r: &PilotRecorder<'_>,
+    snapshot: Option<&StoredSnapshot>,
+    cmds: &[Command],
+) -> Audit {
+    let d = deps.compositor.desktop().await.map_err(|e| e.to_string())?;
+    let first = cmds.iter().find_map(Command::window);
+    let target =
+        crate::record::pilot_target(snapshot.map(|s| s.window.address.as_str()), first, &d)
+            .ok_or("no window to record")?;
+    if let Some(other) = r.recordings.status() {
+        return Err(format!("{} is already being recorded", other.target));
+    }
+    r.recordings
+        .start(
+            &r.watch,
+            None,
+            deps.view.agent(),
+            crate::record::StartRequest {
+                target: desktop_core::protocol::RecordTarget::Window(target),
+                fps: desktop_core::protocol::DEFAULT_RECORD_FPS,
+                max_secs: crate::record::PILOT_MAX_SECS,
+                pilot: true,
+            },
+        )
+        .await
+        .map(|(id, st)| (id, st.path))
+        .map_err(|e| e.body().message.clone())
+}
+
+/// Ends a pilot audit recording at the restore and notes it in the report.
+async fn finish_audit(r: &PilotRecorder<'_>, audit: Audit, report: &mut PilotReport) {
+    match audit {
+        Ok((id, path)) => {
+            let note = match r
+                .recordings
+                .stop_id(id, recorder::EndReason::PilotFinished)
+                .await
+            {
+                Some(f) if f.result.path == path => format!(
+                    "recorded to {path} ({} frames, {} dropped, ended by {})",
+                    f.result.frames, f.result.dropped, f.result.ended_by
+                ),
+                _ => format!("recorded to {path}"),
+            };
+            report.detail = format!("{}; {note}", report.detail);
+            report.recording = Some(path);
+        }
+        Err(e) => report.detail = format!("{}; not recorded: {e}", report.detail),
+    }
 }
 
 fn bad_request(msg: impl Into<String>) -> ApiError {
@@ -322,6 +391,11 @@ pub async fn act(deps: &ActDeps<'_>, req: &ActRequest) -> Result<ActResponse, Ap
     if slot.is_some() {
         run.pilot = Some(pilot::Pilot::start(deps, run.follow).await);
     }
+    // From lease start to restore: the audit recording of this batch.
+    let audit = match (&run.pilot, &deps.recorder) {
+        (Some(_), Some(r)) => Some(start_audit(deps, r, run.snapshot.as_ref(), &cmds).await),
+        _ => None,
+    };
     let follow = run.follow_view(&cmds).await;
     let outcome = AssertUnwindSafe(run.lines(&cmds)).catch_unwind().await;
     let report = match run.pilot.take() {
@@ -334,7 +408,11 @@ pub async fn act(deps: &ActDeps<'_>, req: &ActRequest) -> Result<ActResponse, Ap
                     .map(str::to_owned),
                 Err(_) => Some("internal_error".to_owned()),
             };
-            Some(p.finish(deps, ended_by).await)
+            let mut report = p.finish(deps, ended_by).await;
+            if let (Some(a), Some(r)) = (audit, &deps.recorder) {
+                finish_audit(r, a, &mut report).await;
+            }
+            Some(report)
         }
         None => None,
     };
