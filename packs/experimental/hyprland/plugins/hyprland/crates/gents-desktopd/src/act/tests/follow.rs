@@ -529,3 +529,26 @@ async fn pilot_background_call_restores_fully_even_with_follow_on() {
     );
     assert_released(&env);
 }
+
+#[tokio::test]
+async fn pilot_ignores_late_echoes_of_its_own_view_switch_and_actions() {
+    // Live on Hyprland 0.56: right after the follow switch (and after an
+    // AT-SPI action) the idle notifier reported activity and the cursor
+    // moved ~10-30 ms later, after the baseline was re-read, so every
+    // pilot batch ended at once with operator_took_over.
+    let mut env = named(true);
+    env.config.own_settle = Duration::from_millis(120);
+    other_agent_window_first(&env, "gents");
+    let input = env.input.clone();
+    let cursor = env.comp.cursor.clone();
+    *env.comp.late_echo.lock().unwrap() = Some((
+        Duration::from_millis(30),
+        Arc::new(move || {
+            input.foreign.fetch_add(3, Ordering::SeqCst);
+            *cursor.lock().unwrap() = DesktopPoint { x: 640.0, y: 400.0 };
+        }),
+    ));
+    let r = env.run(&["type \"hi\"", "key Return"], Mode::Pilot).await;
+    assert_eq!(r.status, ActStatus::Done, "{r:?}");
+    assert_eq!(env.input.keys(), ["key h", "key i", "key Return"]);
+}

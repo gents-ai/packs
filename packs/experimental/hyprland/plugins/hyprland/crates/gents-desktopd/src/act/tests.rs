@@ -99,6 +99,9 @@ struct FakeCompositor {
     previous: Mutex<Option<String>>,
     /// Where a workspace switch warps the cursor (`cursor:warp_on_change_workspace`).
     warp_to: Mutex<Option<DesktopPoint>>,
+    /// Runs on another thread shortly after a workspace switch: Hyprland's
+    /// late simulated pointer motion (idle `resumed`, a delayed warp).
+    late_echo: Mutex<Option<(Duration, Echo)>>,
 }
 
 impl FakeCompositor {
@@ -145,6 +148,7 @@ impl FakeCompositor {
             indicator_fails: AtomicBool::new(false),
             previous: Mutex::new(None),
             warp_to: Mutex::new(None),
+            late_echo: Mutex::new(None),
         }
     }
 
@@ -208,6 +212,12 @@ impl FakeCompositor {
         }
         if let Some(p) = *self.warp_to.lock().unwrap() {
             *self.cursor.lock().unwrap() = p;
+        }
+        if let Some((after, echo)) = self.late_echo.lock().unwrap().clone() {
+            std::thread::spawn(move || {
+                std::thread::sleep(after);
+                echo();
+            });
         }
     }
 
@@ -543,6 +553,9 @@ impl ConfirmPrompt for FakePrompt {
 
 // ------------------------------------------------------------------ fake input
 
+/// A late side effect of a workspace switch.
+type Echo = Arc<dyn Fn() + Send + Sync>;
+
 /// Shared state of the fake virtual input.
 struct FakeInput {
     log: Mutex<Vec<String>>,
@@ -854,6 +867,7 @@ impl Env {
                 launch_watch: Duration::from_millis(300),
                 poll: Duration::from_millis(10),
                 focus_settle: Duration::from_millis(150),
+                own_settle: Duration::ZERO,
                 ..ActConfig::default()
             },
             view,

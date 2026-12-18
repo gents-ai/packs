@@ -73,6 +73,11 @@ pub struct ActConfig {
     pub max_wait_for: Duration,
     /// Pilot: how long a borrowed focus (or an element's `grab_focus`) may take to land.
     pub focus_settle: Duration,
+    /// Pilot: after the daemon's own desktop changes (view switch, focus,
+    /// accessibility action, prompt) Hyprland re-simulates pointer motion,
+    /// which the idle notifier reports as activity and may warp the cursor.
+    /// The takeover baseline is re-read only after this quiet period.
+    pub own_settle: Duration,
 }
 
 impl Default for ActConfig {
@@ -84,6 +89,7 @@ impl Default for ActConfig {
             poll: Duration::from_millis(100),
             max_wait_for: Duration::from_millis(u64::from(desktop_core::grammar::MAX_WAIT_MS)),
             focus_settle: Duration::from_millis(800),
+            own_settle: Duration::from_millis(250),
         }
     }
 }
@@ -584,6 +590,21 @@ impl Run<'_, '_> {
                 continue;
             }
             let out = self.line(cmd).await;
+            if let Some(p) = self.pilot.as_mut() {
+                // A line that changed the desktop without our virtual input
+                // (accessibility action, launch, window move, show/hide)
+                // makes Hyprland re-simulate pointer motion: that was ours.
+                // Our own keys and clicks are tracked by the input session.
+                // Waits change nothing, so they keep the baseline.
+                if !(cmd.is_pointer()
+                    || matches!(
+                        cmd,
+                        Command::Type(_) | Command::Key { .. } | Command::Wait(_)
+                    ))
+                {
+                    p.own_change();
+                }
+            }
             let r = LineResult {
                 line: n,
                 command: cmd.to_string(),

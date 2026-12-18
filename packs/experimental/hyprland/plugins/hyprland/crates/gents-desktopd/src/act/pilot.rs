@@ -141,6 +141,9 @@ pub struct Pilot {
     marked: Vec<String>,
     /// This call follows the agent (keep the view at the end).
     follow: bool,
+    /// The daemon changed the desktop since the baseline was read; the next
+    /// check waits for it to settle and re-reads the baseline first.
+    stale: bool,
     notes: Vec<String>,
 }
 
@@ -328,6 +331,7 @@ impl Pilot {
             focused_by_us: Vec::new(),
             marked: Vec::new(),
             follow,
+            stale: false,
             notes: Vec::new(),
         }
     }
@@ -357,11 +361,18 @@ impl Pilot {
     /// After a view switch: the compositor may have warped the cursor, which
     /// is not the operator taking over.
     pub async fn rebaseline_after_view(&mut self, deps: &ActDeps<'_>) {
-        self.rebaseline(deps).await;
+        let _ = deps;
+        self.own_change();
+    }
+
+    /// Marks the baseline stale after a change the daemon made itself.
+    pub fn own_change(&mut self) {
+        self.stale = true;
     }
 
     /// After our own prompt: re-arm the takeover baseline and the indicator.
     pub async fn after_prompt(&mut self, deps: &ActDeps<'_>) {
+        self.own_change();
         self.rebaseline(deps).await;
         if self.indicator.is_ok()
             && let Err(e) = deps
@@ -374,6 +385,10 @@ impl Pilot {
     }
 
     async fn rebaseline(&mut self, deps: &ActDeps<'_>) {
+        if self.stale && !deps.config.own_settle.is_zero() {
+            tokio::time::sleep(deps.config.own_settle).await;
+        }
+        self.stale = false;
         if let Ok(p) = deps.compositor.cursor_pos().await {
             self.expected = Some(p);
         }
@@ -392,6 +407,9 @@ impl Pilot {
                 codes::PROMPT_PENDING,
                 "a confirmation prompt is waiting for the operator; no input is sent while it is up",
             ));
+        }
+        if self.stale {
+            self.rebaseline(deps).await;
         }
         let foreign = self.session()?.take_foreign_activity();
         if let Some(n) = foreign.filter(|n| *n > 0) {
@@ -550,6 +568,7 @@ impl Pilot {
             {
                 self.driving = Some(w.address.clone());
                 // Focusing may warp the cursor; that is ours, not the operator's.
+                self.own_change();
                 self.rebaseline(deps).await;
                 return Ok((w, d));
             }
