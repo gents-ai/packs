@@ -1,0 +1,25 @@
+{
+  "defs": "def surface($id): .config.datastore_tool_surfaces[] | select(.surface_id == $id) | (if (.entries | type) == \"array\" then .entries else .entries.entries end);",
+  "jq": [
+    {
+      "name": "the Bench page is one Page document declaring capability eval and shipped assets",
+      "expr": "(.config.pages | length) == 1 and (.config.pages[0] | .page_id == \"bench\" and .display_name == \"Bench\" and (.capabilities == [\"eval\"])) and (.config.pages[0].module == .assets[\"pages/bench/page.js\"]) and (.config.pages[0].css == .assets[\"pages/bench/page.css\"]) and (.assets[\"pack_config.json\"] | fromjson | .pages[0] | .module == \"./pages/bench/page.js\" and .css == \"./pages/bench/page.css\" and .capabilities == [\"eval\"]) and (.assets[\"pages/bench/page.js\"] | contains(\"id: 'bench'\")) and (.manifest | has(\"ux\") | not)"
+    },
+    {
+      "name": "the pack is a pure thin-client UI pack with no WASM plugins, agents, inference documents, or fabricated baseline fixtures",
+      "expr": "((.manifest.plugins // []) | length) == 0 and ((.config.agents // []) | length) == 0 and ((.config.inference_backends // []) | length) == 0 and ((.config.inference_profiles // []) | length) == 0 and ((.manifest.assets | any(contains(\"reference_baselines\"))) | not)"
+    },
+    {
+      "name": "the Bench page accesses only the pack-owned BenchBaseline datastore surface and never protected eval collections",
+      "expr": "(.config.pages[0].data | if type == \"object\" then .surfaces else . end) as $data | ($data | map(.surface)) == [\"bench-baselines\"] and (($data[0].tools | sort) == [\"list_bench_baselines\", \"upsert_bench_baseline\"]) and (($data[0].tools - (surface(\"bench-baselines\") | map(.tool_name))) == []) and ([surface(\"bench-baselines\")[] | .collection] | unique) == [\"BenchBaseline\"]"
+    },
+    {
+      "name": "BenchBaseline schema defines the expected model, suite, score, trial, and token/cost fields",
+      "expr": ".assets[\"schemas/bench_baseline.graphql\"] | contains(\"type BenchBaseline\") and contains(\"baseline_id: String @index\") and contains(\"model_id: String @index\") and contains(\"suite_category: String @index\") and contains(\"pass_rate_bp: Int\") and contains(\"passed_trials: Int\") and contains(\"total_trials: Int\") and contains(\"input_tokens: Int\") and contains(\"output_tokens: Int\") and contains(\"cost_usd_micros: Int\")"
+    },
+    {
+      "name": "page.js matches UxEval contract (no host-owned launch fields, no removed SDK hooks, shell-changed only, bench-baselines only)",
+      "expr": "(.assets[\"pages/bench/page.js\"] | (contains(\"allow_host_bash\") | not) and (contains(\"allow_node_oauth\") | not) and (contains(\"useEvalCatalog\") | not) and (contains(\"useEvalRun\") | not) and contains(\"shell-changed\") and (contains(\"setInterval\") | not) and (contains(\"client-updated\") | not) and contains(\"BASELINES_SURFACE = 'bench-baselines'\")) and ([.config.datastore_tool_surfaces[] | (if (.entries | type) == \"array\" then .entries else .entries.entries end)[] | .collection] | all(. == \"BenchBaseline\"))"
+    }
+  ]
+}

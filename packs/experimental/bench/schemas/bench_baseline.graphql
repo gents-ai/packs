@@ -1,0 +1,18 @@
+type BenchBaseline {
+  baseline_id: String @index
+  model_id: String @index
+  model_label: String
+  model_family: String
+  checkpoint: String
+  suite_id: String @index
+  suite_category: String @index
+  split: String
+  pass_rate_bp: Int
+  passed_trials: Int
+  total_trials: Int
+  input_tokens: Int
+  output_tokens: Int
+  cost_usd_micros: Int
+  recorded_at: String
+  notes: String
+}
