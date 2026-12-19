@@ -427,6 +427,21 @@ fn an_unbound_slot_skips_its_stage_and_says_so() {
 }
 
 #[test]
+fn removing_the_last_blocker_updates_priority_and_clears_the_change_request() {
+    let mut w = review(Script::Bug, json!({}));
+    let draft = w.draft();
+    let id = draft["draft_id"].as_str().unwrap();
+    let comments: Value = serde_json::from_str(draft["findings"].as_str().unwrap()).unwrap();
+    let edit = json!({"removed": [comments[0]["fingerprint"]], "body": "Resolved."});
+    w.execute(command("edit", "octo/app#7", id, "page", "2026-12-17T09:02:00Z", edit), &env());
+    assert_eq!(w.draft()["blockers_count"], 0);
+    w.execute(command("post", "octo/app#7", id, "page", "2026-12-17T09:03:00Z", Value::Null), &env());
+    assert_eq!(w.posted[0]["review"]["event"], "COMMENT");
+    let text = w.posted[0]["review"]["body"].as_str().unwrap();
+    assert!(text.contains("| **0** | 0 | 0 | 0 |"));
+}
+
+#[test]
 fn a_moved_head_makes_the_draft_stale_and_it_is_never_posted() {
     let mut w = review(Script::Bug, json!({}));
     let env = env();
@@ -780,6 +795,8 @@ fn a_receipt_requires_the_complete_reviewed_change_and_publishes_only_commitment
     assert_eq!(w.posted.len(), 1, "{:?}", w.events);
     assert_eq!(w.posted[0]["review"]["comments"], json!([]));
     let body = w.posted[0]["review"]["body"].as_str().unwrap();
+    assert!(body.starts_with("### Review priority · "));
+    assert!(body.contains("Files with findings"));
     let (summary, marker) = body.rsplit_once("\n\n<!-- gents-review-v1 ").unwrap();
     let record = &w.rows("LocalReview")[0];
     let digest = record["record_hash"].as_str().unwrap();
