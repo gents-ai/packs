@@ -299,9 +299,9 @@ test('validateAndBuildLaunch enforces exact supervisor caps, isolated/pooled rul
     seedBase: '7',
   })
   assert.equal(okSingle.ok, true)
+  assert.equal(okSingle.usesNodeOauth, true)
   assert.equal(okSingle.plannedSlots, 4)
   assert.deepEqual(okSingle.request, {
-    node_did: 'did:key:n1',
     definition_id: 'live_views',
     split: 'validation',
     case_ids: ['c-pooled'],
@@ -313,8 +313,6 @@ test('validateAndBuildLaunch enforces exact supervisor caps, isolated/pooled rul
     trials_per_case: 2,
     concurrency: 2,
     seed_base: 7,
-    allow_node_oauth: true,
-    allow_host_bash: false,
   })
 
   // Refuses explicit scope=pooled when an isolated case is selected or inside the suite

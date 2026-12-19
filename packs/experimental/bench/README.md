@@ -31,13 +31,13 @@ No inference slots, agents, or WASM plugins are installed. Installation creates:
 - **Pure thin-client UI pack:** Ships zero WASM plugins, zero agents, and zero host filesystem/shell access.
 - **Protected eval collections stay untouched:** `EvalDefinition`, `EvalRun`, `EvalTrial`, and `EvalVerdict` remain protected from `ctx.data`. All eval reads and mutations go through the explicit `"eval"` page capability (`ctx.eval.*`), which requires owner/admin authorization on the connected node.
 - **Pack-owned baselines via `ctx.data`:** Only the pack-owned `BenchBaseline` collection is accessed through `ctx.data` (`bench-baselines` surface via `useQuery` / `useWrite`).
-- **Fail-closed `host_bash` and OAuth safety:** Definitions requiring `host_bash` are refused over HTTP (`allow_host_bash` is always `false`). Selecting any profile with `uses_node_oauth: true` surfaces an explicit OAuth badge and relies on the trusted Desktop shell's single native consent modal before `allow_node_oauth: true` is sent.
+- **Fail-closed `host_bash` and OAuth safety:** Definitions requiring `host_bash` are refused in the UI and unconditionally refused over HTTP by the host. The page submits only `UxEvalLaunchInput` (the trusted Desktop shell injects `node_did`, forces `allow_host_bash: false`, and prompts natively before setting `allow_node_oauth: true` for any `uses_node_oauth` profile).
 
 ## Inputs and outputs
 
 ### `ctx.eval` port contract
 
-Matches `crates/gents-protocol/src/operations/eval.rs` and `crates/gents-desktop-bridge/src/eval_client.rs`:
+Matches `apps/gents-desktop/src/ui/sandbox/contract.ts`, `crates/gents-protocol/src/operations/eval.rs`, and `crates/gents-desktop-bridge/src/eval_client.rs`:
 
 - `catalog()` → `EvalCatalogResponse`
 - `caseDetail(definitionId, caseId)` → `EvalCaseDetailResponse`
@@ -48,7 +48,7 @@ Matches `crates/gents-protocol/src/operations/eval.rs` and `crates/gents-desktop
 - `runDetail(runId)` → `EvalRunDetailResponse`
 - `streamRun(runId, listener)` → `Promise<() => void>` (`EvalRunWatchEvent`: `snapshot`, `complete`, `reconnecting`, `error`)
 - `trialDetail(runId, trialId)` → `EvalTrialDetailResponse`
-- `openTrialTab({ runId, trialId, caseId?, definitionId?, cellId?, title? })` / `openTrialTabs(trials[])` → native Desktop trial tabs with graceful inline fallback
+- `openTrialTab({ runId, trialId, caseId?, definitionId?, cellId? })` → `Promise<void>` / `openTrialTabs(trials[])` → `Promise<{ opened: number }>` (native Desktop trial tabs with graceful inline fallback)
 
 ### `BenchBaseline` documents
 

@@ -632,7 +632,6 @@ export function validateAndBuildLaunch({
         return { ok: false, error: `Batch plans ${batchSlots} slots, exceeding the batch limit (${MAX_PLANNED_SLOTS_PER_BATCH}).` }
       }
       runs.push({
-        node_did: nodeDid,
         definition_id: defId,
         split,
         cells,
@@ -640,8 +639,6 @@ export function validateAndBuildLaunch({
         trials_per_case: trials,
         concurrency: conc,
         seed_base: seed,
-        allow_node_oauth: usesNodeOauth,
-        allow_host_bash: false,
       })
     }
     return {
@@ -700,7 +697,6 @@ export function validateAndBuildLaunch({
     usesNodeOauth,
     plannedSlots,
     request: {
-      node_did: nodeDid,
       definition_id: def.definition_id,
       split: effectiveSplit,
       ...(caseIds ? { case_ids: caseIds } : {}),
@@ -709,8 +705,6 @@ export function validateAndBuildLaunch({
       trials_per_case: trials,
       concurrency: conc,
       seed_base: seed,
-      allow_node_oauth: usesNodeOauth,
-      allow_host_bash: false,
     },
   }
 }
@@ -1001,39 +995,52 @@ export function supportsNativeTrialTabs(ctx) {
 }
 
 export async function openTrialTabWithFallback(ctx, target, onInlineFallback) {
+  let error = ''
   if (typeof ctx?.eval?.openTrialTab === 'function') {
     try {
       await ctx.eval.openTrialTab(target)
-      return { via: 'tab', opened: true }
-    } catch { /* fall through to inline when native tabs are unavailable */ }
+      return { via: 'tab', opened: true, error: '' }
+    } catch (err) {
+      error = String(err?.message ?? err)
+    }
   }
   onInlineFallback?.(target)
-  return { via: 'inline', opened: true }
+  return { via: 'inline', opened: true, error }
 }
 
 export async function openActiveTrialTabsWithFallback(ctx, targets, onInlineFallback) {
   const valid = (targets ?? []).filter((t) => t?.runId && t?.trialId)
-  if (valid.length === 0) return { via: 'none', count: 0 }
+  if (valid.length === 0) return { via: 'none', count: 0, error: '' }
   if (typeof ctx?.eval?.openTrialTabs === 'function') {
     try {
-      await ctx.eval.openTrialTabs(valid)
-      return { via: 'tabs', count: valid.length }
-    } catch { /* fall through to inline when native tabs are unavailable */ }
-    onInlineFallback?.(valid[0])
-    return { via: 'inline', count: 1 }
+      const res = await ctx.eval.openTrialTabs(valid)
+      const opened = typeof res?.opened === 'number' ? res.opened : 0
+      if (opened > 0) return { via: 'tabs', count: opened, error: '' }
+      onInlineFallback?.(valid[0])
+      return { via: 'inline', count: 1, error: 'Native trial tab cap reached; opened inline inspector.' }
+    } catch (err) {
+      onInlineFallback?.(valid[0])
+      return { via: 'inline', count: 1, error: String(err?.message ?? err) }
+    }
   }
   if (typeof ctx?.eval?.openTrialTab === 'function') {
     let opened = 0
+    let error = ''
     for (const target of valid) {
       try {
         await ctx.eval.openTrialTab(target)
         opened += 1
-      } catch { break }
+      } catch (err) {
+        error = String(err?.message ?? err)
+        break
+      }
     }
-    if (opened > 0) return { via: 'tabs', count: opened }
+    if (opened > 0) return { via: 'tabs', count: opened, error }
+    onInlineFallback?.(valid[0])
+    return { via: 'inline', count: 1, error }
   }
   onInlineFallback?.(valid[0])
-  return { via: 'inline', count: 1 }
+  return { via: 'inline', count: 1, error: '' }
 }
 
 // ---- view ----
@@ -1679,7 +1686,7 @@ function LauncherDrawer({ ctx, nodeDid, catalog, draft, setDraft, onClose, onLau
                     }),
                   }),
               anySelectedOauth
-                ? jsx('div', { className: 'bench-banner bench-banner-warn', children: 'OAuth profile selected: Desktop shell will prompt for native confirmation before sending allow_node_oauth: true.' })
+                ? jsx('div', { className: 'bench-banner bench-banner-warn', children: 'OAuth profile selected: Desktop shell will prompt for native confirmation before launching.' })
                 : null,
             ],
           }),
@@ -2036,13 +2043,13 @@ function LiveRunsView({ ctx, nodeDid, runs, catalogDefinitions, selectedRunId, o
     caseId: row.case_id,
     definitionId: selectedRun.definition_id,
     cellId: row.cell_id,
-    title: `${row.case_id} · ${row.cell_label}`,
   })
 
   const watchTrial = async (row) => {
     if (!selectedRun || !row?.trial_id) return
     const out = await openTrialTabWithFallback(ctx, trialTarget(row), (t) => setInlineTarget(t))
     if (out.via === 'tab') toast.success(`Opened ${row.case_id} in a Desktop tab`)
+    else if (out.error) toast.info(`Opened inline inspector (${out.error})`)
   }
 
   const openActiveTabs = async () => {
@@ -2051,7 +2058,7 @@ function LiveRunsView({ ctx, nodeDid, runs, catalogDefinitions, selectedRunId, o
     const chosen = (active.length > 0 ? active : merged.rows.filter((r) => r.trial_id)).slice(0, 8)
     const out = await openActiveTrialTabsWithFallback(ctx, chosen.map(trialTarget), (first) => setInlineTarget(first))
     if (out.via === 'tabs') toast.success(`Opened ${out.count} trial tab(s)`)
-    else if (out.via === 'inline') toast.info('Native trial tabs unavailable; opened inline Trial Inspector')
+    else if (out.via === 'inline') toast.info(out.error || 'Native trial tabs unavailable; opened inline Trial Inspector')
   }
 
   if (!hasEvalPort(ctx)) {

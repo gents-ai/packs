@@ -119,40 +119,53 @@ test('subscribeRunStream calls resolved stop immediately if unmounted before str
   assert.equal(stopCalls, 1)
 })
 
-test('openTrialTabWithFallback and openActiveTrialTabsWithFallback align with UxEvalOpenTrialTabRequest camelCase contract', async () => {
+test('openTrialTabWithFallback and openActiveTrialTabsWithFallback align with UxEvalOpenTrialTabRequest and { opened } return', async () => {
   const opened = []
-  const target = { runId: 'r1', trialId: 't1', caseId: 'c1', definitionId: 'live_views', cellId: 'cell-1', title: 'c1' }
+  const target = { runId: 'r1', trialId: 't1', caseId: 'c1', definitionId: 'live_views', cellId: 'cell-1' }
   const r1 = await openTrialTabWithFallback(
     { eval: { openTrialTab: async (t) => { opened.push(t) } } },
     target,
     () => { throw new Error('fallback should not run') },
   )
-  assert.deepEqual(r1, { via: 'tab', opened: true })
+  assert.deepEqual(r1, { via: 'tab', opened: true, error: '' })
   assert.deepEqual(opened, [target])
+  assert.equal('title' in target, false)
 
   let inlineTarget = null
   const r2 = await openTrialTabWithFallback({ eval: {} }, target, (t) => { inlineTarget = t })
-  assert.deepEqual(r2, { via: 'inline', opened: true })
+  assert.deepEqual(r2, { via: 'inline', opened: true, error: '' })
   assert.deepEqual(inlineTarget, target)
 
   const targets = [target, { runId: 'r1', trialId: 't2', caseId: 'c2' }]
   let batchReceived = null
   const b1 = await openActiveTrialTabsWithFallback(
-    { eval: { openTrialTabs: async (list) => { batchReceived = list } } },
+    { eval: { openTrialTabs: async (list) => { batchReceived = list; return { opened: 2 } } } },
     targets,
   )
-  assert.deepEqual(b1, { via: 'tabs', count: 2 })
+  assert.deepEqual(b1, { via: 'tabs', count: 2, error: '' })
   assert.equal(batchReceived.length, 2)
 
-  // Rejecting openTrialTabs falls back inline without double-calling openTrialTab
+  // Returning { opened: 0 } falls back inline without double-calling openTrialTab
   let singleCalled = false
   let fallback = null
   const b2 = await openActiveTrialTabsWithFallback(
-    { eval: { openTrialTabs: async () => { throw new Error('unavailable') }, openTrialTab: async () => { singleCalled = true } } },
+    { eval: { openTrialTabs: async () => ({ opened: 0 }), openTrialTab: async () => { singleCalled = true } } },
     targets,
     (t) => { fallback = t },
   )
-  assert.deepEqual(b2, { via: 'inline', count: 1 })
+  assert.equal(b2.via, 'inline')
+  assert.equal(b2.count, 1)
+  assert.match(b2.error, /tab cap/)
   assert.equal(singleCalled, false)
   assert.deepEqual(fallback, targets[0])
+
+  // Rejecting openTrialTabs surfaces error and falls back inline
+  let errFallback = null
+  const b3 = await openActiveTrialTabsWithFallback(
+    { eval: { openTrialTabs: async () => { throw new Error('requires user gesture') } } },
+    targets,
+    (t) => { errFallback = t },
+  )
+  assert.deepEqual(b3, { via: 'inline', count: 1, error: 'requires user gesture' })
+  assert.deepEqual(errFallback, targets[0])
 })

@@ -18,8 +18,8 @@
       "expr": ".assets[\"schemas/bench_baseline.graphql\"] | contains(\"type BenchBaseline\") and contains(\"baseline_id: String @index\") and contains(\"model_id: String @index\") and contains(\"suite_category: String @index\") and contains(\"pass_rate_bp: Int\") and contains(\"passed_trials: Int\") and contains(\"total_trials: Int\") and contains(\"input_tokens: Int\") and contains(\"output_tokens: Int\") and contains(\"cost_usd_micros: Int\")"
     },
     {
-      "name": "page.js keeps allow_host_bash strictly false, uses shell-changed (no polling/client-updated hammer), and routes ctx.data only through bench-baselines",
-      "expr": "(.assets[\"pages/bench/page.js\"] | contains(\"allow_host_bash: false\") and (contains(\"allow_host_bash: true\") | not) and contains(\"shell-changed\") and (contains(\"setInterval\") | not) and (contains(\"client-updated\") | not) and contains(\"BASELINES_SURFACE = 'bench-baselines'\")) and ([.config.datastore_tool_surfaces[] | (if (.entries | type) == \"array\" then .entries else .entries.entries end)[] | .collection] | all(. == \"BenchBaseline\"))"
+      "name": "page.js matches UxEval contract (no host-owned launch fields, no removed SDK hooks, shell-changed only, bench-baselines only)",
+      "expr": "(.assets[\"pages/bench/page.js\"] | (contains(\"allow_host_bash\") | not) and (contains(\"allow_node_oauth\") | not) and (contains(\"useEvalCatalog\") | not) and (contains(\"useEvalRun\") | not) and contains(\"shell-changed\") and (contains(\"setInterval\") | not) and (contains(\"client-updated\") | not) and contains(\"BASELINES_SURFACE = 'bench-baselines'\")) and ([.config.datastore_tool_surfaces[] | (if (.entries | type) == \"array\" then .entries else .entries.entries end)[] | .collection] | all(. == \"BenchBaseline\"))"
     }
   ]
 }
