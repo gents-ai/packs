@@ -10,7 +10,7 @@ use crate::config::Settings;
 use crate::{wire, Call, NO_TOKEN};
 
 const DRAFT_FIELDS: &[&str] = &[
-    "_docID", "draft_id", "target_id", "repo", "number", "head_sha", "event", "body", "findings", "status", "posted_url",
+    "_docID", "draft_id", "target_id", "repo", "number", "head_sha", "event", "body", "findings", "coverage", "status", "posted_url",
 ];
 const POSTABLE: &[&str] = &["draft", "approved", "failed"];
 
@@ -129,11 +129,15 @@ fn load(call: &Call) -> Value {
 /// the owner's own click or by an automatic post the owner allowed to
 /// request changes; everything else is a COMMENT. APPROVE is never sent.
 pub fn review_request(draft: &serde_json::Map<String, Value>, own_pull: bool, may_request_changes: bool, inline: bool) -> Value {
-    let comments: Vec<Comment> = serde_json::from_str(wire::text(draft, "findings")).unwrap_or_default();
+    let parsed = serde_json::from_str::<Vec<Comment>>(wire::text(draft, "findings"));
     let wants_changes = wire::text(draft, "event") == "REQUEST_CHANGES";
     let event = if wants_changes && may_request_changes && !own_pull { "REQUEST_CHANGES" } else { "COMMENT" };
     debug_assert!(EVENTS.contains(&event));
     let mut body = wire::text(draft, "body").to_owned();
+    if let (Ok(comments), Ok(coverage)) = (&parsed, serde_json::from_str(wire::text(draft, "coverage"))) {
+        body = format!("{}\n\n{body}", crate::overview::render(comments, &coverage));
+    }
+    let comments = parsed.unwrap_or_default();
     let mut inline_comments = Vec::new();
     for c in &comments {
         if inline {
@@ -264,6 +268,7 @@ fn head(call: &Call) -> Value {
             // The pull request is not what was read: the notes go as
             // commentary in the body, never as comments on its lines.
             inline = false;
+            draft.remove("coverage");
             let note = format!(
                 "These notes come from a review of a local state of this change that differs from the pull request's head `{}`; line references may not match.\n\n{}",
                 &head_now[..head_now.len().min(12)],
@@ -352,6 +357,32 @@ mod tests {
         .as_object()
         .cloned()
         .unwrap()
+    }
+
+    #[test]
+    fn overview_tracks_kept_comments_and_never_discloses_private_coverage() {
+        let mut draft = draft("COMMENT");
+        let mut scope = json!({"mode":"local", "complete":true, "skipped":[], "limitations":[], "beyond":[]});
+        draft.insert("coverage".into(), json!(scope.to_string()));
+        let review = review_request(&draft, false, true, true);
+        assert!(review["body"].as_str().unwrap().starts_with("### Review priority · 4/5"));
+        assert_eq!(review["event"], "COMMENT");
+        let mut comments: Vec<Value> = serde_json::from_str(wire::text(&draft, "findings")).unwrap();
+        comments.push(comments[0].clone());
+        draft.insert("findings".into(), json!(serde_json::to_string(&comments).unwrap()));
+        let folded = review_request(&draft, false, true, false);
+        let body = folded["body"].as_str().unwrap();
+        assert!(body.contains("5/5 · Multiple blockers"));
+        assert!(body.contains("| **2** | 0 | 0 | 1 |"));
+        scope["skipped"] = json!(["private/untouched"]);
+        draft.insert("coverage".into(), json!(scope.to_string()));
+        draft.insert("findings".into(), json!("[]"));
+        let partial = review_request(&draft, false, true, true);
+        let text = partial["body"].as_str().unwrap();
+        assert!(text.contains("Unscored"));
+        assert!(!text.contains("private/untouched"));
+        draft.remove("coverage");
+        assert_eq!(review_request(&draft, false, true, true)["body"], "Summary.");
     }
 
     #[test]

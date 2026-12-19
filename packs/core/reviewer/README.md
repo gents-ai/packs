@@ -28,7 +28,7 @@ formatted and what is posted.
 
 ```sh
 gents config pack build packs/core/reviewer
-gents config pack install ./packs/core/gents.reviewer-1.1.0.pack \
+gents config pack install ./packs/core/gents.reviewer-1.2.0.pack \
   --grant-authority \
   --inference-slot find=<strong profile> \
   --inference-slot verify=<careful profile> \
@@ -153,6 +153,30 @@ forces a review.
    - Neither action approves the PR.
 7. **Share.** Copy the review link from the local review page. The recipient
    needs access to the repository. Sharing the link grants no new access.
+
+## Review priority
+
+The draft shows a five-step meter, counts by severity and the number of
+distinct files with findings. Removing a point updates the preview. Save
+edits before posting. Removing the last blocker clears the change request.
+The original local record stays intact.
+
+| Priority | Retained review comments |
+| --- | --- |
+| 1/5 | None |
+| 2/5 | Nits only |
+| 3/5 | At least one issue, no blockers |
+| 4/5 | One blocker |
+| 5/5 | Multiple blockers |
+
+Partial, incremental and commit-only reviews are unscored. The score
+excludes free-form notes and does not predict whether a merge will succeed.
+A mismatched pull request receives only the earlier commentary.
+
+The GitHub review link opens the same breakdown. With **Post with receipt**,
+the digest covers the displayed breakdown and all submitted findings.
+Private coverage details stay local. The score carries no authority to approve
+or post a review.
 
 ## Verify a posted receipt
 

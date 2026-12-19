@@ -15,7 +15,7 @@ pub fn run(call: &Call) -> Value {
         return wire::data_round(
             vec![
                 target::query(&call.target_id),
-                wire::data_query("draft", "ReviewDraft", json!({ "draft_id": { "_eq": call.draft_id } }), &["_docID", "draft_id", "target_id", "status", "body", "findings"], 1),
+                wire::data_query("draft", "ReviewDraft", json!({ "draft_id": { "_eq": call.draft_id } }), &["_docID", "draft_id", "target_id", "status", "body", "findings", "event"], 1),
                 wire::data_query("running", "ReviewRun", json!({ "target_id": { "_eq": call.target_id }, "status": { "_eq": "running" } }), &["_docID"], 20),
             ],
             json!({ "step": "act" }),
@@ -88,6 +88,8 @@ fn edit(call: &Call, target: &serde_json::Map<String, Value>, draft: Option<serd
         }
     }
     comments.retain(|c| !removed.contains(&c.fingerprint));
+    let blockers = comments.iter().filter(|c| c.severity == crate::markdown::Severity::Blocker).count();
+    let event = if blockers > 0 && wire::text(&draft, "event") == "REQUEST_CHANGES" { "REQUEST_CHANGES" } else { "COMMENT" };
     let body = payload["body"].as_str().map(|b| wire::clip(b, MAX_BODY)).unwrap_or_else(|| wire::text(&draft, "body").to_owned());
     let mut dismissed = target::dismissed(target);
     for print in removed {
@@ -101,7 +103,7 @@ fn edit(call: &Call, target: &serde_json::Map<String, Value>, draft: Option<serd
         wire::update(
             "ReviewDraft",
             wire::text(&draft, "_docID"),
-            json!({ "body": body, "findings": serde_json::to_string(&comments).unwrap_or_default(), "findings_count": comments.len(), "status": "draft", "edited": true, "updated_at": call.now }),
+            json!({ "body": body, "findings": serde_json::to_string(&comments).unwrap_or_default(), "findings_count": comments.len(), "blockers_count": blockers, "event": event, "status": "draft", "edited": true, "updated_at": call.now }),
         ),
         wire::update("ReviewTarget", wire::text(target, "_docID"), json!({ "dismissed": serde_json::to_string(&dismissed).unwrap_or_default(), "updated_at": call.now })),
     ];

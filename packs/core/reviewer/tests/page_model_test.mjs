@@ -299,3 +299,25 @@ test('review links stay on the posted repository and pull request', () => {
   assert.equal(page.reviewLink({ ...draft, status: 'draft' }), '')
   assert.equal(page.reviewLink({ ...draft, posted_url: url.replace('github.com', 'example.org') }), '')
 })
+
+test('review priority tracks the retained draft without counting a file twice', () => {
+  const scope = { complete: true, mode: 'local', skipped: [], limitations: [], beyond: [] }
+  const draft = {
+    coverage: JSON.stringify(scope),
+    findings: JSON.stringify(['blocker', 'blocker', 'issue', 'nit'].map((severity, i) =>
+      ({ path: i === 3 ? 'b' : 'a', fingerprint: String(i), severity })))
+  }
+  assert.deepEqual(page.reviewOverview(draft), {
+    score: 5, label: 'Multiple blockers', blockers: 2, issues: 1, nits: 1, files: 2
+  })
+  const removed = []
+  for (let i = 0; i < 4; i++) {
+    removed.push(String(i))
+    assert.equal(page.reviewOverview(draft, removed).score, 4 - i)
+  }
+  assert.equal(page.reviewOverview(draft, [], true).score, null)
+  for (const change of [{ complete: false }, { mode: 'incremental' }, { skipped: ['x'] }, { limitations: ['x'] }]) {
+    assert.equal(page.reviewOverview({ ...draft, coverage: JSON.stringify({ ...scope, ...change }) }).score, null)
+  }
+  assert.equal(page.reviewOverview({ ...draft, findings: 'broken' }), null)
+})
