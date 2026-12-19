@@ -1,0 +1,68 @@
+# The workspace root package is the WASM plugin `hyprland` (the pack's plugin
+# `source` is this directory, so `gents config pack build` mirrors it and runs
+# a plain `cargo build`; `default-members` keeps that build to the plugin and
+# desktop-core). The daemon builds with `cargo build -p gents-desktopd`.
+[package]
+name = "hyprland"
+description = "Sandboxed WASM client half of the gents hyprland pack."
+version.workspace = true
+edition.workspace = true
+rust-version = "1.92"
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "hyprland"
+path = "source/main.rs"
+test = true
+
+[dependencies]
+desktop-core.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[workspace]
+members = [".", "crates/*"]
+default-members = ["."]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+publish = false
+repository = "https://github.com/gents-ai/packs"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+sha2 = { version = "0.10", default-features = false }
+proptest = "1"
+desktop-core = { path = "crates/desktop-core" }
+desktop-backend = { path = "crates/desktop-backend" }
+backend-hyprland = { path = "crates/backend-hyprland" }
+async-trait = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "signal", "sync", "fs"] }
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# The plugin is size-sensitive; the daemon keeps opt-level 3 for capture work.
+[profile.release.package.hyprland]
+opt-level = "s"

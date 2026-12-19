@@ -1,0 +1,32 @@
+# systemd user unit for gents-desktopd (design §2).
+# Install: /usr/lib/systemd/user/gents-desktopd.service, then
+#   systemctl --user enable --now gents-desktopd
+[Unit]
+Description=gents desktop-control daemon (gents/hyprland pack)
+Documentation=https://github.com/gents-ai/packs/tree/main/packs/experimental/hyprland
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/gents-desktopd run
+Restart=on-failure
+RestartSec=2
+# Stop: SIGTERM to the daemon only, so it can give a recording's ffmpeg EOF
+# and wait for the finished file; anything left gets SIGKILL after the timeout.
+KillMode=mixed
+TimeoutStopSec=45
+# Port override: systemctl --user edit gents-desktopd → Environment=GENTS_DESKTOP_PORT=18777
+# Agent workspace (default: the visible named workspace `gents`; a number, or
+# special:<name> for a hidden one): Environment=GENTS_DESKTOP_AGENT_WORKSPACE=gents
+# Follow view (default on: act switches your view to the agent workspace and
+# leaves it there): Environment=GENTS_DESKTOP_FOLLOW=0 keeps the agent silent.
+# Recordings (ffmpeg): Environment=GENTS_DESKTOP_RECORD_PILOT=1 records every
+# pilot batch as an audit trail; Environment=GENTS_DESKTOP_VIDEOS_DIR=/path
+# saves recordings there instead of $XDG_VIDEOS_DIR/gents/, and
+# Environment=GENTS_DESKTOP_PICTURES_DIR=/path screenshots instead of
+# $XDG_PICTURES_DIR/gents/.
+
+[Install]
+WantedBy=graphical-session.target

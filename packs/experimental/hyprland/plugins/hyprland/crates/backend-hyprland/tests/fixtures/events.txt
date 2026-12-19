@@ -1,0 +1,20 @@
+openwindow>>aaab40df87b0,special:gents,org.gnome.Papers,Document, Viewer >> x
+activewindow>>foot,~/projects
+activewindowv2>>aaab40d68810
+activewindowv2>>
+workspace>>4
+workspacev2>>4,4
+activespecial>>special:gents,eDP-1
+activespecialv2>>-97,special:gents,eDP-1
+activespecialv2>>,,eDP-1
+movewindow>>aaab40c4dd20,special:gents
+movewindowv2>>aaab40c4dd20,-97,special:gents
+windowtitle>>aaab40c4dd20
+windowtitlev2>>aaab40c4dd20,New Tab, with comma - Chromium
+monitoradded>>HDMI-A-1
+monitoraddedv2>>1,HDMI-A-1,Dell Inc. U2720Q
+monitorremoved>>HDMI-A-1
+monitorremovedv2>>1,HDMI-A-1,Dell Inc. U2720Q
+closewindow>>aaab40df87b0
+configreloaded>>
+futureevent>>a,b

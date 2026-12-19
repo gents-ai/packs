@@ -1,0 +1,25 @@
+[package]
+name = "backend-atspi"
+description = "AT-SPI2 backend of gents-desktop: a11y status, app discovery, window-to-frame matching, bounded tree walks and background element actions."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+desktop-core = { path = "../desktop-core" }
+thiserror.workspace = true
+# No `p2p`: every call goes through the a11y bus daemon (design §8).
+atspi = { version = "0.30", default-features = false, features = ["proxies", "connection", "tokio", "wrappers"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+tokio = { version = "1", default-features = false, features = ["sync", "macros", "time"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["sync", "macros", "time", "rt-multi-thread"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

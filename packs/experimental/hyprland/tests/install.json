@@ -1,0 +1,12 @@
+{
+  "install": {
+    "dependencies": [],
+    "documents": [
+      "Tools/hyprland-desktop"
+    ],
+    "plugins": [
+      "hyprland"
+    ],
+    "slots": []
+  }
+}

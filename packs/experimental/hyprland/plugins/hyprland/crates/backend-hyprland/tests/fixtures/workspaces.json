@@ -1,0 +1,45 @@
+[{
+    "id": 1,
+    "name": "1",
+    "monitor": "eDP-1",
+    "monitorID": 0,
+    "windows": 1,
+    "hasfullscreen": false,
+    "lastwindow": "0xaaab40b7abe0",
+    "lastwindowtitle": "Example Domain — Mozilla Firefox",
+    "ispersistent": false,
+    "tiledLayout": "dwindle"
+},{
+    "id": -98,
+    "name": "special:qconsole",
+    "monitor": "eDP-1",
+    "monitorID": 0,
+    "windows": 1,
+    "hasfullscreen": false,
+    "lastwindow": "0xaaab409c9ba0",
+    "lastwindowtitle": "Agent console",
+    "ispersistent": false,
+    "tiledLayout": "dwindle"
+},{
+    "id": 4,
+    "name": "4",
+    "monitor": "eDP-1",
+    "monitorID": 0,
+    "windows": 1,
+    "hasfullscreen": false,
+    "lastwindow": "0xaaab40d68810",
+    "lastwindowtitle": "~/projects",
+    "ispersistent": false,
+    "tiledLayout": "scrolling"
+},{
+    "id": -97,
+    "name": "special:gents",
+    "monitor": "eDP-1",
+    "monitorID": 0,
+    "windows": 3,
+    "hasfullscreen": false,
+    "lastwindow": "0xaaab40c4dd20",
+    "lastwindowtitle": "New Tab - Chromium",
+    "ispersistent": false,
+    "tiledLayout": "dwindle"
+}]

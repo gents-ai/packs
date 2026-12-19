@@ -1,0 +1,33 @@
+{
+  "defs": "def plug: .manifest.plugins[0]; def schema: plug.input_schema; def tool: .assets[\"plugins/hyprland/TOOL.md\"]; def readme: .assets[\"README.md\"];",
+  "jq": [
+    {
+      "name": "the pack ships one rust plugin attached to the gents-desktopd daemon and no hard dependencies",
+      "expr": ".manifest.name == \"hyprland\" and (.manifest.dependencies // []) == [] and [.manifest.plugins[] | {name, language, artifact, instructions}] == [{\"name\": \"hyprland\", \"language\": \"rust\", \"artifact\": \"plugins/hyprland.afb\", \"instructions\": \"plugins/hyprland/TOOL.md\"}]"
+    },
+    {
+      "name": "authority is loopback daemon HTTP plus child_process for the optional attach service",
+      "expr": "plug.manifold.child_process == true and plug.manifold.fs == \"None\" and plug.manifold.env == \"None\" and plug.manifold.net.OutboundHttp == [\"http://127.0.0.1:${GENTS_DESKTOP_PORT:-18776}\"] and plug.service.optional == true and plug.service.skip_when == {\"op\": \"help\"} and plug.service.argv[0:2] == [\"gents-desktopd\", \"attach\"]"
+    },
+    {
+      "name": "the schema is closed, mode defaults to assist and op defaults to help",
+      "expr": "schema.additionalProperties == false and schema.properties.mode.default == \"assist\" and schema.properties.mode.enum == [\"assist\", \"dry_run\", \"pilot\"] and schema.properties.op.default == \"help\""
+    },
+    {
+      "name": "op=record starts, stops and reports recordings with bounded fps and max_secs",
+      "expr": "(schema.properties.op.enum | index(\"record\")) != null and schema.properties.action.enum == [\"start\", \"stop\", \"status\"] and schema.properties.fps.maximum == 30 and schema.properties.max_secs.maximum == 600 and (tool | contains(\"contact sheet\")) and (readme | contains(\"GENTS_DESKTOP_RECORD_PILOT\"))"
+    },
+    {
+      "name": "op=screenshot saves files and the docs send looking to observe",
+      "expr": "(schema.properties.op.enum | index(\"screenshot\")) != null and (tool | contains(\"Use `screenshot` only\")) and (tool | contains(\"screenshot_outside_agent_workspace\")) and (readme | contains(\"GENTS_DESKTOP_PICTURES_DIR\"))"
+    },
+    {
+      "name": "documentation explains the agent workspace, modes, pilot-only input and the desktop prompt",
+      "expr": "tool as $t | readme as $r | ($t | contains(\"agent workspace `gents`\")) and ($t | contains(\"GENTS_DESKTOP_FOLLOW\")) and ($t | contains(\"needs_pilot\")) and ($t | contains(\"Allow/Deny\")) and ($r | contains(\"gents-desktopd\")) and ($r | contains(\"--force-renderer-accessibility\"))"
+    },
+    {
+      "name": "file work goes through browse and the file manager; deletes and a terminal's Return ask first",
+      "expr": "tool as $t | readme as $r | ($t | contains(\"`browse \\\"folder\\\"`\")) and ($t | contains(\"Never use a terminal to work around a missing tool\")) and ($t | contains(\"terminal_command\")) and ($t | contains(\"file_delete\")) and ($t | contains(\"permanent_delete\")) and ($t | contains(\"sensitive_folder\")) and ($r | contains(\"file_manager\"))"
+    }
+  ]
+}

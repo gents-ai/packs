@@ -1,0 +1,92 @@
+[
+    {
+        "address": "0xaaab40df87b0",
+        "mapped": true,
+        "hidden": false,
+        "visible": true,
+        "acceptsInput": true,
+        "at": [
+            363,
+            238
+        ],
+        "size": [
+            875,
+            600
+        ],
+        "workspace": {
+            "id": -97,
+            "name": "special:gents"
+        },
+        "floating": true,
+        "monitor": 0,
+        "class": "org.gnome.Papers",
+        "title": "Doc\u001b[31m red bell",
+        "initialClass": "org.gnome.Papers",
+        "initialTitle": "Document Viewer",
+        "pid": 250171,
+        "xwayland": false,
+        "pinned": false,
+        "pinFullscreened": false,
+        "fullscreen": 0,
+        "fullscreenClient": 0,
+        "fullscreenHandler": "default",
+        "allowedOverFullscreen": true,
+        "grouped": [],
+        "tags": [
+            "floating-window*"
+        ],
+        "swallowing": "0x0",
+        "focusHistoryID": 5,
+        "inhibitingIdle": false,
+        "xdgTag": "",
+        "xdgDescription": "",
+        "contentType": "none",
+        "tearingHint": false,
+        "stableId": "18000016"
+    },
+    {
+        "address": "0xaaab40c4dd20",
+        "mapped": true,
+        "hidden": false,
+        "visible": true,
+        "acceptsInput": true,
+        "at": [
+            12,
+            47
+        ],
+        "size": [
+            781,
+            981
+        ],
+        "workspace": {
+            "id": -97,
+            "name": "special:gents"
+        },
+        "floating": false,
+        "monitor": 0,
+        "class": "chromium",
+        "title": "tab\there \"quoted\" back\\slash",
+        "initialClass": "chromium",
+        "initialTitle": "about:blank - Chromium",
+        "pid": 250172,
+        "xwayland": false,
+        "pinned": false,
+        "pinFullscreened": false,
+        "fullscreen": 0,
+        "fullscreenClient": 0,
+        "fullscreenHandler": "default",
+        "allowedOverFullscreen": true,
+        "grouped": [],
+        "tags": [
+            "chromium-based-browser*"
+        ],
+        "swallowing": "0x0",
+        "focusHistoryID": 3,
+        "inhibitingIdle": false,
+        "xdgTag": "",
+        "xdgDescription": "",
+        "contentType": "none",
+        "tearingHint": false,
+        "stableId": "18000017"
+    }
+]

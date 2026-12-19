@@ -1,0 +1,12 @@
+{
+    "id": 4,
+    "name": "4",
+    "monitor": "eDP-1",
+    "monitorID": 0,
+    "windows": 1,
+    "hasfullscreen": false,
+    "lastwindow": "0xaaab40d68810",
+    "lastwindowtitle": "~/projects",
+    "ispersistent": false,
+    "tiledLayout": "scrolling"
+}

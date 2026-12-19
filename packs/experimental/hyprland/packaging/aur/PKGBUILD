@@ -1,0 +1,57 @@
+# Maintainer: gents contributors
+# Builds gents-desktopd, the native daemon of the gents `hyprland` pack, from
+# the gents-ai/packs repository. The pack itself (WASM plugin) is installed
+# through gents; this package only provides the daemon and its desktop files.
+pkgname=gents-desktop-git
+_pkgname=gents-desktop
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc='Desktop-control daemon for the gents hyprland pack (window capture, accessibility, safe actions)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/gents-ai/packs/tree/master/packs/experimental/hyprland'
+license=('Apache-2.0')
+depends=('gcc-libs' 'glibc' 'hyprland' 'at-spi2-core')
+makedepends=('cargo' 'git')
+optdepends=('uwsm: launches agent apps as systemd scopes when present'
+            'ffmpeg: screen recordings (op=record)')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+install="$_pkgname.install"
+source=("packs::git+https://github.com/gents-ai/packs.git")
+sha256sums=('SKIP')
+
+_ws=packs/packs/experimental/hyprland/plugins/hyprland
+
+pkgver() {
+  cd "$_ws"
+  local ver
+  ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+  printf '%s.r%s.g%s' "$ver" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd "$_ws"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$_ws"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p gents-desktopd
+}
+
+check() {
+  cd "$_ws"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo test --frozen --release -p desktop-core -p backend-hyprland -p gents-desktopd
+}
+
+package() {
+  cd "$_ws"
+  install -Dm755 target/release/gents-desktopd -t "$pkgdir/usr/bin/"
+  install -Dm644 crates/gents-desktopd/contrib/gents-desktopd.service -t "$pkgdir/usr/lib/systemd/user/"
+  install -Dm644 ../../packaging/hyprland/gents-desktop.lua -t "$pkgdir/usr/share/$_pkgname/hyprland/"
+  install -Dm644 ../../README.md "$pkgdir/usr/share/doc/$_pkgname/README.md"
+  install -Dm644 ../../notice.md -t "$pkgdir/usr/share/licenses/$pkgname/"
+}

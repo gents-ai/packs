@@ -1,0 +1,40 @@
+# cargo-deny policy for the gents-desktop worker workspace.
+# Run from this directory: `cargo deny check licenses` (CI also runs `bans` and `sources`).
+
+[graph]
+all-features = true
+
+[licenses]
+# Licences are an allow-list: anything not listed is rejected. That denies
+# every GPL, LGPL and AGPL variant (GPL-2.0*, GPL-3.0*, LGPL-*, AGPL-*), which
+# the shipped daemon must never link. Do not add them here.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "0BSD",
+    "CC0-1.0",
+    "MPL-2.0",
+]
+confidence-threshold = 0.93
+# The list is a policy, not an inventory: keep entries even when unused today.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Workspace crates are unpublished; check them like any dependency.
+ignore = false
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

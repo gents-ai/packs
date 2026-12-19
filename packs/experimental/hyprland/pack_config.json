@@ -1,0 +1,16 @@
+{
+  "tools": [
+    {
+      "tools_id": "hyprland-desktop",
+      "display_name": "Hyprland desktop control",
+      "integrations": {
+        "plugins": [
+          {
+            "plugin": "gents/hyprland",
+            "tool_calls": true
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+[package]
+name = "gents-desktopd"
+description = "gents-desktop daemon: loopback HTTP API over the Hyprland backend (observe, act, pilot, record, screenshot), plus its CLI (run, attach, status, stop, doctor, windows)."
+version.workspace = true
+edition.workspace = true
+# backend-wayland (kbvm 0.2) needs Rust 1.95.
+rust-version = "1.95"
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "gents-desktopd"
+path = "src/main.rs"
+
+[dependencies]
+desktop-core.workspace = true
+desktop-backend.workspace = true
+backend-hyprland.workspace = true
+backend-wayland = { path = "../backend-wayland" }
+backend-atspi = { path = "../backend-atspi" }
+prompt-notify = { path = "../prompt-notify" }
+recorder = { path = "../recorder" }
+base64 = "0.22"
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+clap = { version = "4", features = ["derive", "env"] }
+getrandom = "0.3"
+subtle = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+# catch_unwind for the pilot restore guard.
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+tokio = { workspace = true, features = ["process"] }
+
+[lints]
+workspace = true
