@@ -404,6 +404,7 @@ and is not published from this repository.
 | Pack | Purpose |
 | --- | --- |
 | [change_unit](packs/experimental/change_unit/README.md) | One exact-path repository change in a sealed workspace, reviewed and integrated after acceptance |
+| [claim_graph](packs/experimental/claim_graph/README.md) | Append-only graphs of checkable claims: gated admission with verified quotes, research and review agents, disputes, views and JSONL export |
 | [code_review](packs/experimental/code_review/README.md) | The review-changes workflow: recon, lens scans, verification and triage of a diff as one job |
 | [d3_decision](packs/experimental/d3_decision/README.md) | The d3_decision plugin, which asks the D3 decision model typed choice, yes/no and score questions about text or JSON on an operator-owned server and returns its probabilities |
 | [defending_code](packs/experimental/defending_code/README.md) | Discovery, verification and patch review |
