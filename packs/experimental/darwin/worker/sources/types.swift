@@ -7,6 +7,7 @@ struct Config {
     var port: UInt16 = 18775
     var stateDir: String = NSTemporaryDirectory()
     var fake: Bool = false
+    var checkScreenRecording: Bool = false
 }
 
 func parseArgs() -> Config {
@@ -27,12 +28,43 @@ func parseArgs() -> Config {
             }
         case "--fake":
             cfg.fake = true
+        case "--check-screen-recording":
+            cfg.checkScreenRecording = true
         default:
             break
         }
         i += 1
     }
     return cfg
+}
+
+/// macOS caches Screen Recording TCC grants per-process at launch.
+/// Spawns a fresh child of this compiled binary to check whether the grant is
+/// now live for newly spawned processes so a stale worker can recycle itself.
+func probeFreshScreenRecordingGrant() -> Bool {
+    guard let exePath = CommandLine.arguments.first,
+          FileManager.default.isExecutableFile(atPath: exePath) else {
+        return false
+    }
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: exePath)
+    proc.arguments = ["--check-screen-recording"]
+    proc.standardInput = FileHandle.nullDevice
+    proc.standardOutput = FileHandle.nullDevice
+    proc.standardError = FileHandle.nullDevice
+    let done = DispatchSemaphore(value: 0)
+    proc.terminationHandler = { _ in done.signal() }
+    do {
+        try proc.run()
+    } catch {
+        return false
+    }
+    if done.wait(timeout: .now() + .milliseconds(1500)) == .timedOut {
+        proc.terminate()
+        _ = done.wait(timeout: .now() + .milliseconds(250))
+        return false
+    }
+    return proc.terminationStatus == 0
 }
 
 func randomHexToken(byteCount: Int = 32) -> String {

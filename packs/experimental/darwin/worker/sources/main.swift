@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import Darwin
 import Foundation
 
@@ -12,6 +13,7 @@ func writeResponse(fd: Int32, status: Int, body: [String: Any]) {
         case 404: return "Not Found"
         case 409: return "Conflict"
         case 413: return "Payload Too Large"
+        case 503: return "Service Unavailable"
         default: return "Internal Server Error"
         }
     }()
@@ -145,24 +147,31 @@ func handleClient(clientFd: Int32, token: String, engine: DesktopEngine, fake: B
         return
     }
 
+    let (status, body): (Int, [String: Any])
     switch (req.method, req.path) {
     case ("POST", "/doctor"):
-        writeResponse(fd: clientFd, status: 200, body: engine.doctor(params: params))
+        (status, body) = (200, engine.doctor(params: params))
     case ("POST", "/apps"):
-        writeResponse(fd: clientFd, status: 200, body: engine.apps())
+        (status, body) = (200, engine.apps())
     case ("POST", "/observe"):
-        let (status, body) = engine.observe(params: params)
-        writeResponse(fd: clientFd, status: status, body: body)
+        (status, body) = engine.observe(params: params)
     case ("POST", "/inspect_elements"):
-        let (status, body) = engine.inspectElements(params: params)
-        writeResponse(fd: clientFd, status: status, body: body)
+        (status, body) = engine.inspectElements(params: params)
     case ("POST", "/act"):
-        let (status, body) = engine.act(params: params)
-        writeResponse(fd: clientFd, status: status, body: body)
+        (status, body) = engine.act(params: params)
     case ("POST", "/stop"):
-        writeResponse(fd: clientFd, status: 200, body: engine.stop())
+        (status, body) = (200, engine.stop())
+    case ("POST", "/restart"):
+        (status, body) = (200, ["restarting": true, "worker_restarting": true, "pid": Int(getpid())])
     default:
-        writeResponse(fd: clientFd, status: 404, body: ["error": "unknown route \(req.method) \(req.path)"])
+        (status, body) = (404, ["error": "unknown route \(req.method) \(req.path)"])
+    }
+    writeResponse(fd: clientFd, status: status, body: body)
+    if (body["worker_restarting"] as? Bool) == true {
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(50)) {
+            logErr("exiting cleanly to pick up fresh macOS TCC permissions")
+            exit(0)
+        }
     }
 }
 
@@ -240,4 +249,7 @@ func startServer(cfg: Config) {
 }
 
 let cfg = parseArgs()
+if cfg.checkScreenRecording {
+    exit(CGPreflightScreenCaptureAccess() ? 0 : 1)
+}
 startServer(cfg: cfg)

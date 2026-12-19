@@ -281,11 +281,19 @@ final class DesktopEngine: @unchecked Sendable {
         if let prompted = promptedPermission {
             resp["prompted_permission"] = prompted
         }
-        if !axTrusted && !screenGranted {
+        let staleTcc = !screenGranted && probeFreshScreenRecordingGrant()
+        if staleTcc {
+            resp["stale_tcc_detected"] = true
+            resp["screen_recording_granted_fresh"] = true
+            resp["worker_restarting"] = true
+        }
+        if staleTcc && axTrusted {
+            resp["next_step"] = "Screen Recording is now granted; the darwin worker is restarting to pick up the new permission. Retry op=doctor or op=observe now."
+        } else if !axTrusted && !screenGranted {
             resp["next_step"] = requestPerms
                 ? "Approve the macOS Accessibility prompt, then call op=doctor with request_permissions=true again to request Screen & System Audio Recording."
                 : "Call op=doctor with request_permissions=true to prompt for Accessibility first."
-            resp["setup_hint"] = "Grant Accessibility first (prompted now when request_permissions=true), then re-run op=doctor with request_permissions=true for Screen & System Audio Recording, then run `gents runtime service restart --home ~/.gents`."
+            resp["setup_hint"] = "Grant Accessibility first (prompted now when request_permissions=true), then re-run op=doctor with request_permissions=true for Screen & System Audio Recording."
         } else if !axTrusted {
             resp["next_step"] = requestPerms
                 ? "Approve the macOS Accessibility prompt, then re-run op=doctor to confirm."
@@ -293,9 +301,9 @@ final class DesktopEngine: @unchecked Sendable {
             resp["setup_hint"] = "Grant Accessibility in System Settings > Privacy & Security, then re-run op=doctor."
         } else if !screenGranted {
             resp["next_step"] = requestPerms
-                ? "Approve the macOS Screen & System Audio Recording prompt, then run `gents runtime service restart --home ~/.gents` so the worker picks up the new grant."
+                ? "Approve the macOS Screen & System Audio Recording prompt, then re-run op=doctor (the worker will auto-restart once the grant is detected)."
                 : "Call op=doctor with request_permissions=true to prompt for Screen & System Audio Recording."
-            resp["setup_hint"] = "Grant Screen & System Audio Recording in System Settings > Privacy & Security, then run `gents runtime service restart --home ~/.gents`."
+            resp["setup_hint"] = "Grant Screen & System Audio Recording in System Settings > Privacy & Security, then re-run op=doctor (the worker will auto-restart once the grant is detected)."
         }
         return resp
     }
@@ -656,13 +664,22 @@ final class DesktopEngine: @unchecked Sendable {
                 if let hint = why["hint"] as? String {
                     out["image_hint"] = hint
                 }
+                if (why["worker_restarting"] as? Bool) == true {
+                    out["worker_restarting"] = true
+                }
             } else {
                 let why = classifyCaptureFailure(pid: pid, appName: appName, windowId: nil, windows: windows, attemptedBringToFront: wantFront)
-                let code = CGPreflightScreenCaptureAccess() ? "capture_failed" : "screen_recording_denied"
-                out["image_error_code"] = code
-                out["image_error"] = code == "screen_recording_denied"
-                    ? "Screen Recording permission required to capture frames"
-                    : ((why["capture_error"] as? String).map { "display capture failed: \($0)" } ?? "display capture failed")
+                if !CGPreflightScreenCaptureAccess() && probeFreshScreenRecordingGrant() {
+                    out["image_error_code"] = "worker_restarting_for_permission"
+                    out["worker_restarting"] = true
+                    out["image_error"] = "Screen Recording permission is now granted; darwin worker is restarting to pick it up — retry this call."
+                } else {
+                    let code = CGPreflightScreenCaptureAccess() ? "capture_failed" : "screen_recording_denied"
+                    out["image_error_code"] = code
+                    out["image_error"] = code == "screen_recording_denied"
+                        ? "Screen Recording permission required to capture frames"
+                        : ((why["capture_error"] as? String).map { "display capture failed: \($0)" } ?? "display capture failed")
+                }
             }
         }
         return withFocus(200, out)

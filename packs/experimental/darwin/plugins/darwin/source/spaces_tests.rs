@@ -132,6 +132,28 @@ fn screen_recording_denied_is_distinct_and_has_no_bring_to_front_hint() {
 }
 
 #[test]
+fn worker_restarting_for_permission_propagates_flag_and_retry_hint() {
+    let worker = json!({
+        "error_code": "worker_restarting_for_permission",
+        "worker_restarting": true,
+        "error": "Screen Recording permission is now granted; darwin worker is restarting to pick it up",
+        "hint": "Retry this call now — the runtime will respawn the worker with live Screen Recording access.",
+        "windows": []
+    });
+    let out = run(&json!({
+        "op": "observe",
+        "private_mode": true,
+        "service": service(),
+        "http_calls": true,
+        "http_results": {"worker": {"status": 409, "body": worker.to_string()}}
+    }))
+    .unwrap();
+    assert_eq!(out["error_code"], "worker_restarting_for_permission");
+    assert_eq!(out["worker_restarting"], true);
+    assert_eq!(out["next_call"], json!({"op": "observe"}));
+}
+
+#[test]
 fn legacy_worker_errors_without_code_still_surface_as_errors() {
     let err = run(&json!({
         "op": "observe",

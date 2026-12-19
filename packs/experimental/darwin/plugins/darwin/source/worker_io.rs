@@ -127,13 +127,21 @@ pub fn worker_error_response(op: &str, results: &Value) -> Option<Value> {
         "error_code": code,
         "error": body.get("error").cloned().unwrap_or(Value::Null),
     });
-    for key in ["hint", "windows", "focus", "capture_error"] {
+    for key in [
+        "hint",
+        "windows",
+        "focus",
+        "capture_error",
+        "worker_restarting",
+    ] {
         if let Some(v) = body.get(key) {
             out[key] = v.clone();
         }
     }
     if code == "window_off_space" {
         out["next_call"] = json!({"op": op, "bring_to_front": true, "restore_focus": true});
+    } else if code == "worker_restarting_for_permission" {
+        out["next_call"] = json!({"op": op});
     }
     Some(out)
 }

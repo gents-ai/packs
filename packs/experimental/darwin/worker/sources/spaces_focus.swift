@@ -293,10 +293,19 @@ extension DesktopEngine {
             return out
         }
         if !CGPreflightScreenCaptureAccess() {
+            if !fake && probeFreshScreenRecordingGrant() {
+                var out = result(
+                    "worker_restarting_for_permission",
+                    "Screen Recording permission is now granted; darwin worker is restarting to pick it up",
+                    "Retry this call now — the runtime will respawn the worker with live Screen Recording access."
+                )
+                out["worker_restarting"] = true
+                return out
+            }
             return result(
                 "screen_recording_denied",
                 "window capture failed closed: Screen Recording is not granted to the darwin worker",
-                "Grant Screen & System Audio Recording in System Settings > Privacy & Security, then restart the runtime."
+                "Grant Screen & System Audio Recording in System Settings > Privacy & Security, then re-run op=doctor (the worker will auto-restart once the grant is detected)."
             )
         }
         let offSpaceHint = attemptedBringToFront
