@@ -1,0 +1,3 @@
+---- MODULE MCDarwinActionSafetyGreen ----
+EXTENDS DarwinActionSafety
+====

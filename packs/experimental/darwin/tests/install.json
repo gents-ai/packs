@@ -1,0 +1,14 @@
+{
+  "install": {
+    "dependencies": [
+      "decision"
+    ],
+    "documents": [
+      "Tools/darwin-desktop"
+    ],
+    "plugins": [
+      "darwin"
+    ],
+    "slots": []
+  }
+}

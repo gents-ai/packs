@@ -1,0 +1,1 @@
+{"input": {"context": "hello", "questions": {"q": {"type": "noul", "instructions": "ok"}}, "extra": true}, "expect": {"ok": false, "error": "the field \"extra\" is not known; valid fields are op, provider, endpoint, model, api_key_env, context, questions, schema, images, record, schema_name, schema_hash, triggered_by, tags, tag, limit, offset, since, until", "retryable": false}}

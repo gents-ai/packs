@@ -1,0 +1,1 @@
+{"input": {"questions": {"q": {"type": "noul", "instructions": "Is this risky?"}}}, "expect": {"ok": false, "error": "context is required for op=decide", "retryable": false}}

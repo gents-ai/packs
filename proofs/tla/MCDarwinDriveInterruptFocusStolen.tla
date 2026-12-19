@@ -1,0 +1,3 @@
+---- MODULE MCDarwinDriveInterruptFocusStolen ----
+EXTENDS DarwinDriveInterrupt
+====

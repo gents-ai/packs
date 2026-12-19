@@ -1,0 +1,3 @@
+---- MODULE MCDarwinActionSafetyUnstopped ----
+EXTENDS DarwinActionSafety
+====

@@ -1,0 +1,3 @@
+---- MODULE MCDarwinDriveInterruptGreen ----
+EXTENDS DarwinDriveInterrupt
+====
