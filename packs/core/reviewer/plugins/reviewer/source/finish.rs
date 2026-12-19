@@ -206,7 +206,7 @@ pub fn compose(run: &RunDoc, passes: &[Pass], outcome: &Outcome, settings: &Sett
                 kind: c.kind,
                 title: w.map(|w| w.title.clone()).unwrap_or_else(|| c.title.clone()),
                 point: w.map(|w| w.point.clone()).unwrap_or_else(|| c.claim.clone()),
-                evidence: w.and_then(|w| w.evidence.clone()).or_else(|| Some(f.verdict.evidence.clone())),
+                evidence: Some(f.verdict.evidence.clone()),
                 fix_kind: s.map(|s| s.fix_kind).or(w.map(|w| w.fix_kind)).unwrap_or(crate::answers::FixKind::None),
                 fix: s.and_then(|s| s.fix.clone()).or_else(|| w.and_then(|w| w.fix.clone())),
                 line_count: c.start_line.map_or(1, |s| c.line - s + 1),

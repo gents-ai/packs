@@ -5,10 +5,10 @@ and, if you turn it on, open pull requests in the GitHub repositories you
 allowlist. Each change is read in stages, every
 point is verified against the code, and the result is a draft. A draft is posted
 only when you press Post, or when automatic posting is on and every guardrail
-allows it. A local review also keeps a verifiable record: anyone with the same
-files can recompute every hash it cites and re-check every excerpt.
+allows it. A local review stores a private record. After pushing, the owner can
+share a receipt that others can check against the submitted revision.
 
-Everything runs inside the Gents node:
+Gents runs the review stages:
 
 - a clock actor schedules checks;
 - a main plugin discovers work, plans a review, assembles the draft and posts;
@@ -28,7 +28,7 @@ formatted and what is posted.
 
 ```sh
 gents config pack build packs/core/reviewer
-gents config pack install ./packs/core/gents.reviewer-1.0.0.pack \
+gents config pack install ./packs/core/gents.reviewer-1.1.0.pack \
   --grant-authority \
   --inference-slot find=<strong profile> \
   --inference-slot verify=<careful profile> \
@@ -38,7 +38,7 @@ gents config pack install ./packs/core/gents.reviewer-1.0.0.pack \
   --inference-slot suggest=<profile> \
   --inference-slot reviewer_agent=<profile>
 gents config pack plugin dirs add <folder holding your working trees>   # for local reviews
-GITHUB_TOKEN=<token> gents runtime server
+gents runtime server   # local reviews only
 ```
 
 Bind every slot to a profile with `reasoning_effort` set: `medium` for find,
@@ -48,9 +48,38 @@ budget thinking on a large slice and return no text. The stage then fails at
 once with a message naming the slot, instead of sending the same prompt again.
 
 `--grant-authority` approves the grants listed under Authority. Local reviews
-need no token. `GITHUB_TOKEN` is read only to share a review on a pull request
-(write access to pull requests) and, if you turn it on, to discover pull
-requests (read access to pull requests and contents).
+need no GitHub login.
+
+### Connect GitHub on desktop
+
+For remote reviews, stop the local server and run the following from a trusted
+packs checkout with Node.js 22+ and GitHub CLI installed. Sign in once with
+`gh auth login --hostname github.com` if needed.
+
+```sh
+node packs/core/reviewer/scripts/github-desktop.mjs --account YOUR_LOGIN --read OWNER/REPO
+```
+
+This starts the server and a helper on `127.0.0.1:18768`. Add the same repository
+to the Reviewer page. Repeat `--read` for more repositories. Add `--post OWNER/REPO`
+only to allow posting reviews for a repository already granted read access.
+Check the page's automatic posting settings first. Posts use your personal
+account. Add `--members OWNER` only for organization or team membership policies.
+
+Open **Reviewer → Settings → GitHub access** and choose **Check access**.
+Status and Activity show the verified account and the launcher's read and
+posting grants for saved repositories. This checks the local grants without
+posting anything or testing write access on GitHub. Use the discovery and
+automatic posting switches here, then save. Neither switch can expand the
+desktop grants.
+
+The helper uses the named GitHub CLI account. It ignores environment tokens,
+checks the account and never sends GitHub credentials to the plugins. The
+runtime receives temporary session keys. Only run this on a trusted personal
+node. Other plugins granted those same environment variables and loopback
+access could exercise the same permissions. Stop the helper to disconnect,
+then restart with new grants to change access. Reinstall the updated pack
+and review its changed authority if upgrading from direct token access.
 
 Each reading stage has its own slot, so each stage can use a different profile
 and effort. An unbound slot skips its stage, and the draft says so. `find` and
@@ -70,6 +99,8 @@ and effort. An unbound slot skips its stage, and the draft says so. `find` and
 | `reviewer_agent` | the `reviewer` agent, which explains the page | any |
 
 ## Local reviews
+
+Checks run periodically. They do not install a Git hook or prevent pushes.
 
 Add the working-tree folders of a repository to its `local_paths` setting, and
 allow that folder for plugins with `gents config pack plugin dirs add`. While
@@ -110,16 +141,55 @@ forces a review.
    **Check PR** re-reads every excerpt at a pull request's head. Either one also
    re-checks the record hash. The record is verified only when every excerpt
    matches.
-6. **Post.** GitHub is used only to share a finished review. Once the change is pushed, name its pull request and press
-   **Post**. Only the owner posts a local review, and only a verified one.
-   - When the pull request's head is the reviewed commit, or its changed files
-     have exactly the blobs the review read, the review is posted on the pull
-     request's head with comments on their lines.
-   - When the head differs, the review is posted only as `COMMENT` commentary in
-     the body, saying that its lines may not match.
-   - `APPROVE` is never sent.
-7. **Share.** The record's hashed Markdown summary can be copied from the page
-   and checked by anyone with the same files.
+6. **Post.** After pushing, enter the PR number. Only the owner can post a
+   verified local review. The pack reads the base and head before and after
+   listing the files. It stops if either revision moves or a page is missing.
+   - **Post** places comments inline only when the changed paths, statuses and
+     Git blobs match. The same commit can have different uncommitted edits.
+     If the file sets differ, the pack posts commentary with a warning.
+   - **Post with receipt** requires a matching change and merge base. It puts
+     the findings in one review body so they can be checked together. It
+     refuses mismatches instead of falling back to commentary.
+   - Neither action approves the PR.
+7. **Share.** Copy the review link from the local review page. The recipient
+   needs access to the repository. Sharing the link grants no new access.
+
+## Verify a posted receipt
+
+Run the verifier from a trusted checkout of the packs repository, with your
+working directory set to the project under review. You need Node, Git with
+`--no-lazy-fetch`, authenticated GitHub CLI access, and local history for
+both the PR head and the current base branch. The verifier never checks out
+the change, downloads Git objects or runs code from the project.
+
+```sh
+node /path/to/packs/packs/core/reviewer/scripts/verify-review.mjs \
+  'https://github.com/OWNER/REPO/pull/123#pullrequestreview-456' \
+  EXPECTED_GITHUB_LOGIN FULL_HEAD_SHA
+```
+
+Choose the author and commit you expect independently. If you have the local
+record, pass its full SHA-256 as a fourth argument. **Check tree** and **Check
+PR** recompute the local record hash before checking excerpts. A digest copied
+from the same GitHub post adds no independent evidence.
+
+The verifier checks the GitHub author and submission time, rejects edits or
+a moved head, and recomputes the review body hash and changed-file digest.
+It reads the unique merge base and file objects from Git history. Each entry
+contains status, path, old blob ID and new blob ID in that order, each followed
+by a zero byte. Missing IDs are empty. Paths sort by UTF-8 bytes. The digest
+is SHA-256 over the concatenated entries. The receipt supports up to 300
+regular-file additions, changes and deletions. Renames, submodules, symlinks
+and mode-only changes are outside this format.
+
+The posted review includes the text you choose to share. Its receipt adds only
+revision IDs and hashes. The pack does not attach the local record, workspace
+path or stored excerpts. Check the draft itself for sensitive details before
+posting. Anyone with repository access can read the submitted text.
+
+GitHub supplies the identity and time. A receipt cannot establish that a
+particular process ran, that the reviewer found every issue, or that the
+private record is authentic. This format carries no DefraDB signature.
 
 ## Pull-request reviews (optional)
 
@@ -151,8 +221,10 @@ forces a review.
    - `second_look` reads a slice where both found nothing. `audit` checks empty
      readings of risky slices (`min_risk`, up to `max_audits`).
    - Twelve lenses guide the readings, from failure paths to wiring.
-4. **Gather.** Candidates outside their slice, or with no evidence read, are
-   dropped. The rest are anchored to a changed line, deduplicated by
+4. **Gather.** Each citation must refer to complete lines returned by
+   `read_file` during that reading. Search hits, omitted output and lines beyond
+   the end of the file do not count. Candidates outside the slice or with
+   unsupported citations are dropped. The rest are anchored to a changed line, deduplicated by
    fingerprint and by nearby lines, and capped at `max_candidates`. Points you
    removed before are suppressed.
 5. **Verify** grades each candidate adversarially, without the finder's
@@ -162,11 +234,16 @@ forces a review.
    - It is a blocker only when all of these hold: both verdicts agree with at
      least `min_blocking_confidence`; the impact is critical or high; it is
      certain or likely; its kind can block; and a security point is reachable.
+   - Confirmations need evidence and a concrete failure mode. With
+     `confirm_findings` enabled (the default), a missing second verdict keeps
+     the finding non-blocking. For security blockers both passes must explain
+     reachability. Disabling confirmation permits a single verdict.
    - An unlikely point goes to **Also noticed** in the body, not on a line.
 6. **Triage** (re-reviews) decides what became of each earlier point. A point
    is fixed only by a listed commit, and not valid only with cited lines.
 7. **Write** and **suggest** word the verified points. The program assembles
-   the Markdown, lists what was not reviewed and why, and keeps an export of
+   the Markdown using evidence from verification. It does not execute the
+   reviewed code or run its tests. It lists what was not reviewed and why, and keeps an export of
    the findings (`{repo, number, head, findings: [{path, line, title,
    severity}]}`).
 8. **Post** re-reads the head first. A moved head or a closed pull request
@@ -242,7 +319,8 @@ Each repository (up to 16) has these settings:
 
 | Plugin | Grant | Why |
 |--------|-------|-----|
-| all review plugins | `net: OutboundHttp ["api.github.com"]`, `env: AllowList ["GITHUB_TOKEN"]` | Read GitHub. Only `reviewer` posts; stage plugins build GET requests only. |
+| `reviewer` | `http://127.0.0.1:18768`, `REVIEWER_MAIN` | Discover and read pull requests. Post only with the matching repository grant. |
+| reading stages | `http://127.0.0.1:18768`, `REVIEWER_READ` | Read through the desktop helper. Cannot post. |
 | all review plugins | `bind_dir` on the command's `path` field, read-only | A local working tree, only inside folders the operator allowed. |
 | all review plugins | `fs: None` otherwise, no child processes, no crypto | Nothing is checked out or executed. |
 | `reviewer` | data `query`, `insert` and `update` on its nine collections | It reads the settings but never writes them. |

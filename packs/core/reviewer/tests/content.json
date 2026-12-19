@@ -2,8 +2,8 @@
   "defs": "def plug($n): (.manifest.plugins[] | select(.name == $n));",
   "jq": [
     {
-      "name": "every review plugin reaches only api.github.com and reads only GITHUB_TOKEN",
-      "expr": "[.manifest.plugins[] | select(.name != \"reviewer_clock\") | .manifold | .net == {\"OutboundHttp\": [\"api.github.com\"]} and .env == {\"AllowList\": [\"GITHUB_TOKEN\"]} and .fs == \"None\" and .child_process == false] | all"
+      "name": "only the main reviewer receives the desktop posting grant",
+      "expr": "[.manifest.plugins[] | select(.name != \"reviewer_clock\") | .name as $name | .manifold | .net == {\"OutboundHttp\": [\"http://127.0.0.1:18768\"]} and .env == {\"AllowList\": [(if $name == \"reviewer\" then \"REVIEWER_MAIN\" else \"REVIEWER_READ\" end)]} and .fs == \"None\" and .child_process == false] | all"
     },
     {
       "name": "no plugin may delete documents",

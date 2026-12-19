@@ -38,7 +38,7 @@ pub struct Pull {
     pub opinions: Vec<Opinion>,
 }
 
-pub const PULLS_QUERY: &str = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title body url isDraft headRefOid baseRefName updatedAt authorAssociation reviewDecision isInMergeQueue author{login __typename} labels(first:20){nodes{name}} reviewRequests(first:20){nodes{requestedReviewer{... on User{login}}}} latestOpinionatedReviews(first:20){nodes{state submittedAt author{login}}}}}}}";
+pub const PULLS_QUERY: &str = include_str!("pulls.graphql");
 
 pub fn parse_pulls(repo: &str, body: &Value) -> Vec<Pull> {
     let nodes = body.pointer("/data/repository/pullRequests/nodes").and_then(Value::as_array).cloned().unwrap_or_default();

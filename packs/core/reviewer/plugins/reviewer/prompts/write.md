@@ -3,7 +3,7 @@
 Turn the verified findings in the JSON below into the review, in the voice and with the parts described above.
 
 - `findings`: exactly one entry per item of `confirmed_findings`, in the same order. Copy `kind`, `path`, `line`, `start_line`, `side`, `confidence` and `rule_citation` unchanged. Write `title` (a few words: it names the comment in the short list in the review body, and names a blocker in the one sentence about blockers) and the parts `point`, `evidence`, `related`, `fix_kind`, `fix`. Do not add findings that are not in `confirmed_findings`.
-- Each item of `confirmed_findings` carries the verifier's `evidence`. Use it; do not claim more than it shows. Give the author the context needed to judge the point: which code does what, and what follows.
+- Each item of `confirmed_findings` carries the verifier's `evidence`. Set the output field `evidence` to null. The program inserts the verifier's evidence directly. Do not claim to have executed code or tests. Give the author the context needed to judge the point: which code does what, and what follows.
 - A `house_rule` point names its rule file and section once, in passing.
 - When one finding covers several places, name the others in `related`.
 - `verdict_paragraph`: the lead-in, see the voice notes. `examined` lists what was read in substance, with an impression of what is sound; draw the one specific good thing from there if there is one. Never list what was read.

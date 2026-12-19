@@ -2,7 +2,7 @@
 //! and the documents the final output writes.
 use serde_json::{json, Map, Value};
 
-pub const API: &str = "https://api.github.com";
+pub const API: &str = "http://127.0.0.1:18768";
 const USER_AGENT: &str = "gents-reviewer";
 
 pub fn data_query(id: &str, collection: &str, filter: Value, fields: &[&str], limit: u32) -> Value {
@@ -137,7 +137,7 @@ impl Http {
             return format!("GitHub rate limit reached{reset}");
         }
         match self.status {
-            401 => "GitHub refused the token (401); check GITHUB_TOKEN".to_owned(),
+            401 => "GitHub refused access (401). Check the desktop gh login.".to_owned(),
             403 => format!("GitHub denied access (403){}", suffix(&message)),
             404 => "GitHub answered 404: the repository or pull request is missing or the token cannot see it".to_owned(),
             status => format!("GitHub answered {status}{}", suffix(&message)),

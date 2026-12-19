@@ -24,6 +24,7 @@ pub mod policy;
 pub mod post;
 pub mod prepare;
 pub mod prompts;
+mod receipt;
 pub mod record;
 pub mod run;
 pub mod slices;
@@ -150,7 +151,7 @@ impl<'a> Call<'a> {
     }
 }
 
-pub const NO_TOKEN: &str = "GITHUB_TOKEN is not available to the reviewer: set it in the environment the Gents node runs in and install the pack with --grant-authority";
+pub const NO_TOKEN: &str = "GitHub is disconnected. Start Gents with scripts/github-desktop.mjs to review pull requests.";
 
 /// Whether the host offered model rounds: it does only when the plugin's
 /// optional inference slot is bound to a profile.
@@ -189,7 +190,7 @@ pub fn main_for(stage: Option<&str>) {
     use std::io::{Read, Write};
     let mut raw = String::new();
     std::io::stdin().read_to_string(&mut raw).expect("read stdin");
-    let token = std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.trim().is_empty());
+    let token = std::env::var(if stage.is_some() { "REVIEWER_READ" } else { "REVIEWER_MAIN" }).ok().filter(|t| !t.trim().is_empty());
     let clock = time::system_now();
     let out = match serde_json::from_str(&raw) {
         Ok(input) => run(&input, &Env { token, clock }, stage),

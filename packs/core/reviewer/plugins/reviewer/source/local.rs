@@ -7,7 +7,7 @@
 //! by file by git blob hash, so a pushed pull request can later be matched by
 //! content, and every hash the record keeps can be recomputed by anyone with
 //! the same files.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -409,27 +409,46 @@ pub fn recheck(excerpts: &[Excerpt], read: &dyn Fn(&str) -> Option<String>) -> V
     bad
 }
 
-/// How a pull request relates to a local review: the same commit, the same
-/// file contents (every file the pull request changes has the blob the
-/// review read, and no other file), or neither.
+fn object_id(id: &str) -> bool {
+    is_sha(id) && id.bytes().any(|b| b != b'0')
+}
+
+/// GitHub reports the old blob for a deletion. Local renames are separate
+/// removals and additions, so a single rename row cannot attest to both.
+fn reviewed_blob(file: &LocalFile) -> Option<&str> {
+    match file.status.as_str() {
+        "added" if file.base_blob.is_empty() && object_id(&file.blob) => Some(&file.blob),
+        "modified" if object_id(&file.base_blob) && object_id(&file.blob) && file.base_blob != file.blob => Some(&file.blob),
+        "removed" if file.blob.is_empty() && object_id(&file.base_blob) => Some(&file.base_blob),
+        _ => None,
+    }
+}
+
+/// A matching HEAD alone says nothing about uncommitted edits. Consume
+/// each reviewed path exactly once before classifying the commit.
 pub fn pull_match(state: &LocalState, head_sha: &str, pull_files: &[Value]) -> &'static str {
-    if !state.commit.is_empty() && state.commit == head_sha {
-        return "same commit";
+    if !object_id(head_sha) || !object_id(&state.commit) || state.files.is_empty() || state.files.len() != pull_files.len() {
+        return "differs";
     }
-    let recorded: BTreeSet<(String, String)> = state.files.iter().map(|f| (f.path.clone(), if f.status == "removed" { "-".to_owned() } else { f.blob.clone() })).collect();
-    let pulled: BTreeSet<(String, String)> = pull_files
-        .iter()
-        .filter_map(|f| {
-            let path = f["filename"].as_str()?.to_owned();
-            let blob = if f["status"] == "removed" { "-".to_owned() } else { f["sha"].as_str()?.to_owned() };
-            Some((path, blob))
-        })
-        .collect();
-    if !recorded.is_empty() && recorded == pulled {
-        "same content"
-    } else {
-        "differs"
+    let mut expected = BTreeMap::new();
+    for file in &state.files {
+        let path = file.path.as_str();
+        let Some(blob) = reviewed_blob(file) else { return "differs" };
+        if path.is_empty() || crate::tools::confined(path).as_deref() != Ok(path)
+            || expected.insert(path, (file.status.as_str(), blob)).is_some()
+        {
+            return "differs";
+        }
     }
+    for row in pull_files {
+        let (Some(path), Some(status), Some(blob)) = (row["filename"].as_str(), row["status"].as_str(), row["sha"].as_str()) else {
+            return "differs";
+        };
+        if row.get("previous_filename").is_some() || expected.remove(path) != Some((status, blob)) {
+            return "differs";
+        }
+    }
+    if !state.uncommitted && state.commit == head_sha { "same commit" } else { "same content" }
 }
 
 // ---- the `local` command ----
@@ -731,23 +750,75 @@ mod tests {
         assert!(excerpt(text, "src/a.rs", 3, 9).is_none());
     }
 
-    #[test]
-    fn a_pull_request_matches_by_commit_or_by_content_only() {
+    fn reviewed_change() -> (LocalState, Vec<Value>) {
+        let before = blob_sha(b"before");
+        let after = blob_sha(b"after");
         let state = LocalState {
             commit: "c".repeat(40),
             files: vec![
-                LocalFile { path: "a.rs".into(), status: "modified".into(), blob: "b1".into(), base_blob: "b0".into() },
-                LocalFile { path: "old.rs".into(), status: "removed".into(), blob: String::new(), base_blob: "b2".into() },
+                LocalFile { path: "a.rs".into(), status: "modified".into(), blob: after.clone(), base_blob: before.clone() },
+                LocalFile { path: "old.rs".into(), status: "removed".into(), blob: String::new(), base_blob: before.clone() },
+                LocalFile { path: "new.rs".into(), status: "added".into(), blob: after.clone(), base_blob: String::new() },
             ],
             ..LocalState::default()
         };
-        let same = vec![json!({"filename": "a.rs", "status": "modified", "sha": "b1"}), json!({"filename": "old.rs", "status": "removed", "sha": "b2"})];
-        assert_eq!(pull_match(&state, &"c".repeat(40), &[]), "same commit");
-        assert_eq!(pull_match(&state, &"d".repeat(40), &same), "same content");
-        let edited = vec![json!({"filename": "a.rs", "status": "modified", "sha": "b9"}), same[1].clone()];
-        assert_eq!(pull_match(&state, &"d".repeat(40), &edited), "differs");
-        let more = [same.clone(), vec![json!({"filename": "x.rs", "status": "added", "sha": "b3"})]].concat();
-        assert_eq!(pull_match(&state, &"d".repeat(40), &more), "differs");
+        let rows = vec![
+            json!({"filename": "old.rs", "status": "removed", "sha": before}),
+            json!({"filename": "new.rs", "status": "added", "sha": after}),
+            json!({"filename": "a.rs", "status": "modified", "sha": after}),
+        ];
+        (state, rows)
+    }
+
+    #[test]
+    fn matching_a_commit_still_requires_the_exact_reviewed_files() {
+        let (mut state, mut rows) = reviewed_change();
+        assert_eq!(pull_match(&state, &state.commit, &rows), "same commit");
+        assert_eq!(pull_match(&state, &"d".repeat(40), &rows), "same content");
+        assert_eq!(pull_match(&state, "", &rows), "differs");
+        assert_eq!(pull_match(&state, &state.commit, &[]), "differs");
+        assert_eq!(pull_match(&state, &state.commit, &rows[..2]), "differs");
+        state.uncommitted = true;
+        assert_eq!(pull_match(&state, &state.commit, &rows), "same content");
+        rows[2]["sha"] = json!(blob_sha(b"committed version"));
+        assert_eq!(pull_match(&state, &state.commit, &rows), "differs");
+    }
+
+    #[test]
+    fn incomplete_or_ambiguous_pull_files_never_match() {
+        let (state, rows) = reviewed_change();
+        for replacement in [
+            Value::Null,
+            rows[1].clone(),
+            json!({"filename": "old.rs", "status": "removed"}),
+            json!({"filename": "old.rs", "sha": rows[0]["sha"]}),
+            json!({"filename": "old.rs", "status": "removed", "sha": blob_sha(b"other")}),
+            json!({"filename": "old.rs", "status": "added", "sha": rows[0]["sha"]}),
+            json!({"filename": "old.rs", "status": "renamed", "previous_filename": "other.rs", "sha": rows[0]["sha"]}),
+        ] {
+            let mut edited = rows.clone();
+            edited[0] = replacement;
+            assert_eq!(pull_match(&state, &state.commit, &edited), "differs", "{edited:?}");
+        }
+        let mut extra = rows.clone();
+        extra.push(Value::Null);
+        assert_eq!(pull_match(&state, &state.commit, &extra), "differs");
+    }
+
+    #[test]
+    fn malformed_records_fail_even_with_identical_pull_rows() {
+        let (mut state, mut rows) = reviewed_change();
+        state.files.push(state.files[0].clone());
+        rows.push(rows[2].clone());
+        assert_eq!(pull_match(&state, &state.commit, &rows), "differs");
+        let (mut state, mut rows) = reviewed_change();
+        state.files[0].blob = "0".repeat(40);
+        rows[2]["sha"] = json!(state.files[0].blob);
+        assert_eq!(pull_match(&state, &state.commit, &rows), "differs");
+        let (mut state, mut rows) = reviewed_change();
+        state.files[0].path = "../a.rs".into();
+        rows[2]["filename"] = json!(state.files[0].path);
+        assert_eq!(pull_match(&state, &state.commit, &rows), "differs");
     }
 
     #[test]

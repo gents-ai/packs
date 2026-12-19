@@ -12,7 +12,7 @@ use crate::local::{self, Excerpt, LocalState};
 use crate::run::{Pass, RunDoc};
 use crate::{wire, Call, NO_TOKEN};
 
-pub const PACK_VERSION: &str = "1.0.0";
+pub const PACK_VERSION: &str = "1.1.0";
 const MAX_EVIDENCE_RANGES: usize = 3;
 const MAX_RANGE_LINES: u32 = 40;
 pub const FIELDS: &[&str] = &[

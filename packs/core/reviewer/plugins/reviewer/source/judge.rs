@@ -70,14 +70,16 @@ pub fn judge(candidate: &Candidate, first: &Verdict, second: Option<&Verdict>, t
         }
         j.confidence = first.confidence.min(second.confidence);
     }
-    let verifier_blocks = |v: &Verdict| v.blocking && v.blocking_confidence >= t.min_blocking_confidence;
-    let reached = candidate.kind != Kind::Security || first.reachability.trim().len() >= MIN_REACHABILITY;
+    let verifier_blocks = |v: &Verdict| {
+        v.blocking
+            && v.blocking_confidence >= t.min_blocking_confidence
+            && (candidate.kind != Kind::Security || v.reachability.trim().len() >= MIN_REACHABILITY)
+    };
     j.blocking = candidate.blocking
         && verifier_blocks(first)
         && second.is_none_or(verifier_blocks)
         && grade_allows_blocking(grade.0, grade.1)
-        && !candidate.kind.never_blocks()
-        && reached;
+        && !candidate.kind.never_blocks();
     if grade.1 == Likelihood::Unlikely {
         j.placement = Placement::Observation;
         j.blocking = false;
@@ -186,7 +188,10 @@ mod tests {
         assert!(!judge(&candidate(Kind::Security, true), &strong, None, T).blocking);
         let mut reached = strong.clone();
         reached.reachability = "a request body enters at api.rs:10 and reaches parse() at lib.rs:40 unchecked".into();
-        assert!(judge(&candidate(Kind::Security, true), &reached, None, T).blocking);
+        let security = candidate(Kind::Security, true);
+        assert!(judge(&security, &reached, Some(&reached), T).blocking);
+        assert!(!judge(&security, &reached, Some(&strong), T).blocking);
+        assert!(!judge(&security, &strong, Some(&reached), T).blocking);
     }
 
     #[test]
