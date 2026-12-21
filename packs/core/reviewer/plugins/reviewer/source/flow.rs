@@ -223,10 +223,17 @@ pub struct Next {
     pub total: usize,
 }
 
-/// The first stage with units still to run. Every unit of every earlier
-/// stage has a pass when this returns a later stage.
+/// The host requires plugin slots to be optional at install time. When a
+/// required unit is skipped, its slot is unbound for the entire stage.
+pub fn unbound_required_slot(passes: &[Pass]) -> Option<&str> {
+    passes.iter().find(|p| p.status == "skipped" && matches!(p.stage.as_str(), "find" | "verify")).map(|p| p.stage.as_str())
+}
+
+/// The first stage with units still to run. On a missing binding, go
+/// straight to the main plugin to fail the run without a draft.
 pub fn next(plan: &Plan, passes: &[Pass], settings: &Settings) -> Option<Next> {
-    for stage in STAGES {
+    let stages = if unbound_required_slot(passes).is_some() { &["finish"][..] } else { STAGES };
+    for stage in stages {
         let units = units(stage, plan, passes, settings);
         let missing: Vec<String> = units.iter().filter(|u| pass(passes, stage, u).is_none()).cloned().collect();
         if !missing.is_empty() {

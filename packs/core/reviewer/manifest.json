@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "name": "reviewer",
   "namespace": "gents",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "A pull-request reviewer: reviews local changes before they are pushed and pull requests in allowlisted GitHub repositories, reads them in stages with read-only access, verifies every point, keeps a verifiable record of local reviews, and posts only when you or your automatic-posting rules allow.",
   "authors": [
     "gents contributors"
@@ -26,7 +26,7 @@
     {
       "name": "find",
       "optional": true,
-      "description": "First reading of each slice, with read-only reads of the head commit. Prefer a strong reasoning profile. Unbound, reviews cannot run."
+      "description": "First reading of each slice, with read-only reads of the head commit. Required for reviews. On Gents RC8 use a strong OpenAI-compatible Chat Completions profile."
     },
     {
       "name": "cross_check",
@@ -46,7 +46,7 @@
     {
       "name": "verify",
       "optional": true,
-      "description": "Adversarial verification of each candidate. Prefer an independent, careful profile. Unbound, reviews cannot run."
+      "description": "Adversarial verification of each candidate. Required when there are candidates. On Gents RC8 use an independent OpenAI-compatible Chat Completions profile."
     },
     {
       "name": "escalate",
@@ -68,7 +68,7 @@
       "agents": [
         "reviewer"
       ],
-      "description": "The Reviewer agent whose identity the plugins run under; it answers questions about the page. Any profile."
+      "description": "The Reviewer agent whose identity the plugins run under; it answers questions about the page. Any agent profile. This does not bind the review stages."
     }
   ],
   "plugins": [

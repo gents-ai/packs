@@ -26,9 +26,17 @@ formatted and what is posted.
 
 ## Installation
 
+**Bind the stage slots, not just `reviewer_agent`.** The agent answers questions
+about the page. It does not read the change or serve as a fallback model.
+On Gents v1.0.0-rc8 the host accepts only OpenAI-compatible **Chat Completions**
+profiles for plugin slots. ChatGPT (Responses) and Claude subscription profiles
+can run the agent but not the stages. Preview the install with the intended
+bindings first. If the host rejects a stage profile, omitting the binding
+will not enable reviews.
+
 ```sh
 gents config pack build packs/core/reviewer
-gents config pack install ./packs/core/gents.reviewer-1.2.0.pack \
+gents config pack install ./packs/core/gents.reviewer-1.2.1.pack \
   --grant-authority \
   --inference-slot find=<strong profile> \
   --inference-slot verify=<careful profile> \
@@ -81,9 +89,12 @@ access could exercise the same permissions. Stop the helper to disconnect,
 then restart with new grants to change access. Reinstall the updated pack
 and review its changed authority if upgrading from direct token access.
 
-Each reading stage has its own slot, so each stage can use a different profile
-and effort. An unbound slot skips its stage, and the draft says so. `find` and
-`verify` are the stages that matter most; without them nothing is raised.
+Each stage can use a different profile and effort. Plugin slots are optional
+at install time, but an unbound `find` stops a review with slices to read,
+and an unbound `verify` stops one with candidates to check. Bind `escalate`
+for a second verdict and `write` for wording. Other unbound stages are skipped
+and listed in the draft. The profile suggestions below are subject to the
+host's plugin restrictions.
 
 | Slot | Stage | Suggested profile |
 |------|-------|-------------------|
@@ -366,8 +377,12 @@ Each repository (up to 16) has these settings:
 
 ## Completion and failure
 
+- If a required stage has no binding, or no stage returns a valid answer,
+  the run fails without a draft, local record or post. After fixing the
+  bindings, use **Review again** for an unchanged local tree or **Re-review**
+  for a pull request.
 - A unit that fails, or answers outside its schema after two corrections, is
-  recorded as failed. The run continues and the draft names the limitation.
+  recorded as failed. Partial drafts name the limitation.
 - A unit idle for 25 minutes is retried at most twice. A run idle after its
   retries, or older than 4 hours, fails. The same head is not retried until you
   press **Re-review** or **Retry**.
