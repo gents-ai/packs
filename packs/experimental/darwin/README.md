@@ -35,6 +35,13 @@ macOS 14+ with Apple Command Line Tools (`/usr/bin/swift`). Grant the launching
 host (Terminal or Gents Desktop) **Screen Recording** and **Accessibility** in
 System Settings > Privacy & Security.
 
+If `op=doctor` reports a missing permission and `host_signing.ad_hoc: true`,
+check the entry for the launching app. If the toggle is already on, the grant
+may belong to a differently signed build. Use a consistently signed build or
+remove and re-add the launching app for that permission, then relaunch it and
+retry `doctor`. The check uses Security.framework to inspect the worker’s
+immediate `gents` parent, not saved grants or which app macOS attributes them to.
+
 ```sh
 gents config pack install ./packs/experimental/darwin --home <home> --preview
 gents config pack install ./packs/experimental/darwin --home <home> --grant-authority
@@ -205,6 +212,17 @@ cargo test --manifest-path packs/experimental/darwin/plugins/darwin/Cargo.toml
 gents config pack check packs/experimental/darwin
 gents config pack test packs/experimental/darwin
 GENTS=gents scripts/test-pack.sh packs/experimental/darwin
+```
+
+Test doctor signing hints offline without starting the worker (macOS):
+
+```sh
+(
+  cd packs/experimental/darwin/worker || exit 1
+  tmp=$(mktemp -d) || exit 1
+  trap 'rm -f "$tmp/test"; rmdir "$tmp"' EXIT
+  swiftc sources/doctor_signing.swift tests/doctor_signing_tests.swift -o "$tmp/test" && "$tmp/test"
+)
 ```
 
 Smoke-testing the Swift worker offline in `--fake` mode (macOS):
