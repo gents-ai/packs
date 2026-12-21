@@ -305,6 +305,7 @@ final class DesktopEngine: @unchecked Sendable {
                 : "Call op=doctor with request_permissions=true to prompt for Screen & System Audio Recording."
             resp["setup_hint"] = "Grant Screen & System Audio Recording in System Settings > Privacy & Security, then re-run op=doctor (the worker will auto-restart once the grant is detected)."
         }
+        addHostSigningHint(to: &resp)
         return resp
     }
 

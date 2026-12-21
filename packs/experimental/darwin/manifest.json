@@ -12,12 +12,14 @@
     "worker/sources/activity_overlay.swift",
     "worker/sources/capture.swift",
     "worker/sources/desktop_engine.swift",
+    "worker/sources/doctor_signing.swift",
     "worker/sources/human_input_tap.swift",
     "worker/sources/inspect_and_label.swift",
     "worker/sources/main.swift",
     "worker/sources/ocr_and_keyboard.swift",
     "worker/sources/spaces_focus.swift",
-    "worker/sources/types.swift"
+    "worker/sources/types.swift",
+    "worker/tests/doctor_signing_tests.swift"
   ],
   "authors": [
     "gents contributors"

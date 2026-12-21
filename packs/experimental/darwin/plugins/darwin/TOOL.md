@@ -9,10 +9,13 @@ third-party packages.
 ## Recommended loop
 
 1. Call `{"op": "doctor"}` once to check Screen Recording and Accessibility
-   permissions and displays. If either is `false`, call
+   permissions and displays. If a permission is `false` but already enabled
+   and `host_signing.ad_hoc` is true, follow `setup_hint` instead of repeating
+   prompts: the grant may belong to a differently signed build. For a new grant, call
    `{"op": "doctor", "request_permissions": true}` to trigger macOS's native
    prompt one permission at a time (Accessibility first; once trusted, call it
-   again for Screen & System Audio Recording, then restart the runtime service).
+   again for Screen & System Audio Recording). If `worker_restarting` is true,
+   retry `doctor` after the automatic restart.
 2. Call `{"op": "observe", "target_app": "Safari", "private_mode": true}` to
    capture a downscaled JPEG frame and the app's Accessibility elements
    (`#1..#N`). Password and secure text fields are never read.
