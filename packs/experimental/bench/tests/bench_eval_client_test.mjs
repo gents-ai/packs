@@ -26,14 +26,16 @@ function fullEvalStub(over = {}) {
   }
 }
 
-test('hasEvalPort verifies all 9 required ctx.eval methods and resolveDataNodeDid prefers ctx.data.nodeDid', () => {
+test('hasEvalPort allows polling without streamRun; eval and data pins precede shell selection', () => {
   assert.equal(hasEvalPort({}), false)
   assert.equal(hasEvalPort({ eval: fullEvalStub() }), true)
-  for (const missing of ['catalog', 'caseDetail', 'launch', 'launchBatch', 'cancel', 'listRuns', 'runDetail', 'streamRun', 'trialDetail']) {
+  for (const missing of ['catalog', 'caseDetail', 'launch', 'launchBatch', 'cancel', 'listRuns', 'runDetail', 'trialDetail']) {
     const partial = fullEvalStub()
     delete partial[missing]
     assert.equal(hasEvalPort({ eval: partial }), false, `should require ${missing}`)
   }
+  assert.equal(hasEvalPort({ eval: fullEvalStub({ streamRun: undefined }) }), true)
+  assert.equal(resolveDataNodeDid({ eval: { nodeDid: '' }, data: { nodeDid: 'stale' } }), '')
   assert.equal(supportsNativeTrialTabs({ eval: fullEvalStub() }), false)
   assert.equal(supportsNativeTrialTabs({ eval: fullEvalStub({ openTrialTab: async () => true }) }), true)
 
@@ -168,4 +170,31 @@ test('openTrialTabWithFallback and openActiveTrialTabsWithFallback align with Ux
   )
   assert.deepEqual(b3, { via: 'inline', count: 1, error: 'requires user gesture' })
   assert.deepEqual(errFallback, targets[0])
+})
+
+test('trial lookup needs a session and node and does not borrow the node of a different session', () => {
+  assert.equal(bench.sessionAddress(null, { trial_id: 'not-a-session' }, 'current'), null)
+  assert.equal(bench.sessionAddress({ session_id: 'a' }, null, ''), null)
+  const other = { session_id: 'b', trial_node_did: 'different' }
+  assert.deepEqual(bench.sessionAddress({ session_id: 'a' }, other, 'current'), { session_id: 'a', node_did: 'current' })
+  assert.deepEqual(bench.sessionAddress({ trial: other }, null, 'current'), { session_id: 'b', node_did: 'different' })
+  assert.deepEqual(bench.sessionEvents([{ role: 'assistant', blocks: [{ type: 'thinking', text: 'private' }] }]), [])
+})
+
+test('an interrupted stream reports the structured failure once and stops accepting snapshots', async () => {
+  const calls = []
+  const api = { streamRun: async (_, listener) => {
+    listener({ kind: 'snapshot', detail: { run_id: 'elsewhere' } })
+    listener({ kind: 'error', error: { detail: 'Disconnected', code: 503 } })
+    listener({ kind: 'snapshot', detail: { run_id: 'selected' } })
+    return () => calls.push('stopped')
+  } }
+  const stop = subscribeRunStream(api, 'selected', {
+    onSnapshot: () => calls.push('unexpected snapshot'),
+    onStatus: (state, message) => { if (state === 'error') calls.push(message) },
+    onFallbackLoad: (kind) => calls.push(kind),
+  })
+  await Promise.resolve()
+  stop()
+  assert.deepEqual(calls, ['Disconnected (503)', 'snapshot', 'stopped'])
 })

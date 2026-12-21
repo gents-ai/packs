@@ -1,73 +1,47 @@
 # Gents Bench (`gents/bench`)
 
-Gents Bench is the Desktop UI pack for running, inspecting, and comparing Gents evaluations on the currently connected runtime node.
+Follow evaluations on the connected node, inspect individual trials, browse cases, and launch new runs from Gents Desktop. This is an experimental UI pack. It does not install suites, profiles, agents, inference slots or plugins.
 
-## Purpose
+## Use Bench
 
-- **Scorecard (Model × Suite Heatmap):** Compare completed live `EvalRun` results against pinned `BenchBaseline` records stored on the connected node across the `val28` suite categories (`composite-apps`, `access-matrix`, `org-lifecycle`, `breaking-migration`, `live-views`, `operations-triage`, `inherited-node-repair`, `pack-release-lifecycle`) and any other installed suites. Distinguishes actual trial pass rate (`passed / scored`) from mean reduced score (`headline_bp`).
-- **Catalog & Case Inspector (Single-Case First):** Browse installed `EvalDefinition` suites with execution-class badges (`Isolated`, `Pooled`, `Multi-Node`), read each case's exact outcome prompt, `definition_fixtures`, `case_fixtures`, stage continuations, and check criteria side-by-side, and launch a single-trial run with live streaming in one click.
-- **Launcher Drawer:** Select one or more configured inference profiles on the connected node (clearly badging `OAuth` subscription accounts), choose single case, selected cases, full suite, or multi-suite batch, pick execution scope (`auto` / `isolated` / `pooled`) and trial counts, and launch through the node's supervisor.
-- **Live Run Matrix & Native Tabs:** Follow active runs over SSE (`ctx.eval.streamRun`) with active, passed, failed, and not-evidence slot counts, cancel active runs, pin completed runs as `BenchBaseline` records with run provenance, open any active or completed trial in a native Desktop tab (`ctx.eval.openTrialTab`), or fan out active trials into tabs (`ctx.eval.openTrialTabs`). When native trial tabs are unavailable, an inline Trial Inspector renders `OutcomeKind`-classified verdicts, unmet checks, evidence, node `trial_home` path, and retained transcripts.
+- **Runs** opens first. Live progress counts recorded outcomes, including non-evidence. History shows passes out of scored trials. Use **Columns** to change the model, split, start time and historical mean score columns. Search includes full titles, run IDs and profiles. Open a row for run metadata, trial results, checks, session evidence and cancellation with confirmation.
+- **Suites → All cases** lists visible cases across definitions. Sort by a heading (ascending, descending, then default), or use **Sort by** on small screens. Filter by split or execution class, or search by suite, tag, case ID or prompt preview. **Checks** sums acceptance and development check counts, not trial outcomes. **Columns** can show those counts separately, plus the suite category and definition tags. Missing counts are not zeroes.
+- **Suites → Groups** organizes cases by suite category, split, execution class or available tags. Tags can overlap. Choose a group and, if necessary, a suite to get the same table scoped to that selection. Held-out cases are not browsable. Select a row to load the exact case, then use **Previous case**, **Next case** or **Back to cases** without losing the current sort and filters. View preferences are local to the mounted Page.
+- **New Run** configures one case, selected cases, a whole suite or a batch, with profiles, scope and trial counts. Catalog filters do not change launch scope. Check the selected cases, split and planned slots before submitting. The inspector also offers a one-trial shortcut. Host-bash suites must use the CLI. Desktop owns the destination and OAuth confirmation.
+- **Comparison** separates mean reduced scores from actual trial pass rates. Compare completed node runs and pinned `BenchBaseline` documents, or drill back into the source runs. Pinning a completed single-cell run with scored trials records its provenance. There are no seeded baselines.
 
-## Installation
+## Requirements and installation
 
-```sh
-gents config pack install bench --home <initialized-home>
+Use a Desktop host and connected node supporting the `eval` Page capability and the eval operator API. Install eval definitions and enable inference profiles on the destination for launches. The host and node enforce authorization.
+
+Build from the repository root and review the pack with the Gents `config` tool:
+
+```text
+["pack", "check", "packs/experimental/bench"]
+["pack", "build", "packs/experimental/bench"]
+["pack", "preview", "install", "./packs/experimental/gents.bench-0.3.0.pack"]
 ```
 
-No inference slots, agents, or WASM plugins are installed. Installation creates:
+Use the actual `out` path from the build. For an existing `gents/bench` installation, preview `update` instead of `install`. Check the destination, digest, grants, schema changes and edited documents. Back up local changes before choosing overwrite; keeping a locally edited Page may retain an older UI. After approval, follow the ready preview's apply instructions. Open Packs once, then choose Bench in the sidebar.
 
-- `BenchBaseline` collection schema (`schemas/bench_baseline.graphql`)
-- `DatastoreToolSurface/bench-baselines` (`list_bench_baselines`, `upsert_bench_baseline`)
-- `Page/bench` declaring `"capabilities": ["eval"]` and data access narrowed to `bench-baselines`
+## Authority and data handling
 
-## Bindings and prerequisites
+`Page/bench` uses `ctx.eval` for catalog, case detail, run listings, run and trial detail, launching, cancelling, live run events and native trial tabs. It never reads protected eval collections via datastore tools. If streaming is absent, quiet or interrupted, Bench can refresh run snapshots instead. The run list refreshes periodically. Node changes reset the selection and close old subscriptions.
 
-- A connected Gents runtime exposing the `/eval/*` operator seam (`gents-protocol::operations::eval`) and a Desktop host exposing `ctx.eval` to pages that declare `"capabilities": ["eval"]`.
-- At least one installed `EvalDefinition` and one configured `InferenceProfile` on the connected node to launch runs. Until runs complete or baselines are pinned, the Scorecard shows an empty state.
+The Page receives only these datastore tools:
 
-## Tool and workspace authority
+| Surface | Tools | Access |
+| --- | --- | --- |
+| `bench-baselines` | `list_bench_baselines`, `upsert_bench_baseline` | Pack-owned `BenchBaseline` schema. Rates are integer basis points and costs are micro-dollars. |
+| `bench-trial-messages` | `list_bench_trial_messages` | Read-only query on the node's existing `AgentMessage` collection. Requires both `session_id` and `node_did`; projects those fields plus `sequence`, `role`, `blocks` and `created_at`. |
 
-- **Pure thin-client UI pack:** Ships zero WASM plugins, zero agents, and zero host filesystem/shell access.
-- **Protected eval collections stay untouched:** `EvalDefinition`, `EvalRun`, `EvalTrial`, and `EvalVerdict` remain protected from `ctx.data`. All eval reads and mutations go through the explicit `"eval"` page capability (`ctx.eval.*`), which requires owner/admin authorization on the connected node.
-- **Pack-owned baselines via `ctx.data`:** Only the pack-owned `BenchBaseline` collection is accessed through `ctx.data` (`bench-baselines` surface via `useQuery` / `useWrite`).
-- **Fail-closed `host_bash` and OAuth safety:** Definitions requiring `host_bash` are refused in the UI and unconditionally refused over HTTP by the host. The page submits only `UxEvalLaunchInput` (the trusted Desktop shell injects `node_did`, forces `allow_host_bash: false`, and prompts natively before setting `allow_node_oauth: true` for any `uses_node_oauth` profile).
-
-## Inputs and outputs
-
-### `ctx.eval` port contract
-
-Matches `apps/gents-desktop/src/ui/sandbox/contract.ts`, `crates/gents-protocol/src/operations/eval.rs`, and `crates/gents-desktop-bridge/src/eval_client.rs`:
-
-- `catalog()` → `EvalCatalogResponse`
-- `caseDetail(definitionId, caseId)` → `EvalCaseDetailResponse`
-- `launch(UxEvalLaunchInput)` → `EvalLaunchReceipt`
-- `launchBatch(UxEvalLaunchBatchInput)` → `EvalBatchLaunchReceipt`
-- `cancel(runId)` → `EvalCancelReceipt`
-- `listRuns()` → `EvalRunsListResponse`
-- `runDetail(runId)` → `EvalRunDetailResponse`
-- `streamRun(runId, listener)` → `Promise<() => void>` (`EvalRunWatchEvent`: `snapshot`, `complete`, `reconnecting`, `error`)
-- `trialDetail(runId, trialId)` → `EvalTrialDetailResponse`
-- `openTrialTab({ runId, trialId, caseId?, definitionId?, cellId? })` → `Promise<void>` / `openTrialTabs(trials[])` → `Promise<{ opened: number }>` (native Desktop trial tabs with graceful inline fallback)
-
-### `BenchBaseline` documents
-
-Pack-owned baseline records stored in DefraDB (`schemas/bench_baseline.graphql`) with integer basis points (`pass_rate_bp`, `0..10000`) and micro-dollars (`cost_usd_micros`). No fabricated placeholder baselines are shipped; baselines are pinned from real completed runs or written directly by the operator with provenance in `notes`.
-
-## Completion and failure semantics
-
-- Node switches are observed via `ctx.onEvent('shell-changed', ...)`, immediately clearing node-scoped catalog, run, and draft state and closing active SSE streams.
-- Missing `ctx.eval` capability degrades cleanly: pinned `BenchBaseline` records remain viewable in Scorecard while Catalog, Launcher, and Live Runs report the required `"eval"` capability.
-- Unavailable `openTrialTab` / `openTrialTabs` falls back automatically to the inline Trial Inspector using `ctx.eval.trialDetail`.
+**Review message access before installation**, especially when upgrading from a baseline-only build. Session messages and tool payloads may be sensitive. The two required filters narrow the query but do not authorize it or prove a session is an eval. Install only where the Page is trusted with message access under the node's policies. The inspector uses a session ID reported for the trial, checks returned rows against both IDs and can fall back to retained eval evidence if messages are unavailable.
 
 ## Validation
 
 ```sh
-gents config pack ux lint packs/experimental/bench/pages/bench/page.js
-gents config pack check packs/experimental/bench
+node --test packs/experimental/bench/tests/*_test.mjs
 make test-bench
 ```
 
-## Operational history
-
-- `0.1.0`: Initial release for Gents Bench Desktop UI (Scorecard heatmap, Catalog & single-case inspector, Launcher drawer, Live Run Matrix with SSE streaming, native trial tabs, and inline fallback inspector).
+The repository suite checks pack build and verification, config and authority contracts, installation in a fresh test home, and UI model behavior. For a manual smoke test, open a case from a sorted table, return to the same row, then open a case through **Groups**. Confirm the rows and counts change with the filters without starting a run.

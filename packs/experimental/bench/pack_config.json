@@ -3,7 +3,7 @@
     {
       "page_id": "bench",
       "display_name": "Bench",
-      "description": "Compare model scorecards, inspect eval cases and criteria, launch trials, and watch live runs.",
+      "description": "Follow live eval runs, explore run history and trial results, and browse eval suites.",
       "module": "./pages/bench/page.js",
       "css": "./pages/bench/page.css",
       "capabilities": [
@@ -15,6 +15,12 @@
           "tools": [
             "list_bench_baselines",
             "upsert_bench_baseline"
+          ]
+        },
+        {
+          "surface": "bench-trial-messages",
+          "tools": [
+            "list_bench_trial_messages"
           ]
         }
       ]
@@ -146,6 +152,37 @@
           ]
         }
       ]
+    },
+    {
+      "display_name": "Bench · trial session messages",
+      "enabled": true,
+      "entries": [
+        {
+          "collection": "AgentMessage",
+          "description": "On opening a Bench trial, read visible messages by exact session ID and node DID.",
+          "fields": [
+            "session_id",
+            "node_did",
+            "sequence",
+            "role",
+            "blocks",
+            "created_at"
+          ],
+          "filter_fields": [
+            {
+              "name": "session_id",
+              "required": true
+            },
+            {
+              "name": "node_did",
+              "required": true
+            }
+          ],
+          "kind": "query",
+          "tool_name": "list_bench_trial_messages"
+        }
+      ],
+      "surface_id": "bench-trial-messages"
     }
   ]
 }

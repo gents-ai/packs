@@ -2,8 +2,8 @@
   "manifest_version": 1,
   "name": "bench",
   "namespace": "gents",
-  "version": "0.1.0",
-  "description": "Gents Bench desktop UI pack: compare live eval runs against pinned BenchBaseline records, inspect eval cases and criteria, launch single-case or batch trials, and watch live runs.",
+  "version": "0.3.0",
+  "description": "Follow live and past eval runs, inspect trial sessions and checks, browse and launch cases, and compare results with pinned baselines in Gents Desktop.",
   "authors": [
     "gents-ai contributors"
   ],

@@ -477,7 +477,7 @@ test('normalizeStreamEvent and formatting helpers cover bridge watch events clea
   assert.equal(normalizeStreamEvent({ kind: 'snapshot', detail: snap }).detail.run_id, 'r1')
   assert.equal(normalizeStreamEvent({ kind: 'complete' }).type, 'complete')
   assert.match(normalizeStreamEvent({ kind: 'reconnecting', delay_ms: 2000 }).message, /2s/)
-  assert.equal(normalizeStreamEvent({ kind: 'error', code: 'unauthorized', message: 'denied' }).message, 'denied')
+  assert.equal(normalizeStreamEvent({ kind: 'error', code: 'unauthorized', message: 'denied' }).message, 'denied (unauthorized)')
   assert.equal(formatExecutionClass({ kind: 'multi_node', nodes: 4 }).label, 'Multi-Node (4)')
   assert.equal(formatPassRate(5714), '57.1%')
   assert.equal(formatTokens(184000, 22500), '206.5k tok')
@@ -485,4 +485,54 @@ test('normalizeStreamEvent and formatting helpers cover bridge watch events clea
   assert.equal(formatCostUsd(0), 'local')
   assert.equal(heatmapTone(7500), 'high')
   assert.equal(heatmapTone(null), 'empty')
+})
+
+test('catalog groups overlap by tag, but the sheet lists each visible definition/case once', () => {
+  const defs = [
+    { definition_id: 'team_a', tags: ['suite:workflows', 'access', 'access', 'smoke'], cases: [
+      { case_id: 'review', split: 'train', execution_class: { kind: 'multi_node', nodes: 3 }, stage_count: 2, acceptance_check_count: 10, development_check_count: 0 },
+      { case_id: 'private', split: 'held_out' },
+    ] },
+    { definition_id: 'team_b', tags: ['suite:workflows', 'smoke'], cases: [
+      { case_id: 'review', split: 'validation', execution_class: { kind: 'pooled' }, stage_count: 1, acceptance_check_count: 0, development_check_count: 2 },
+    ] },
+  ]
+  const visible = filterCatalogDefinitions(defs)
+  const groups = (by) => bench.groupCatalog(visible, by).map((g) => [g.label, g.count])
+  assert.deepEqual(groups('suite'), [['Workflows', 2]])
+  assert.deepEqual(groups('tag'), [['access', 1], ['smoke', 2]])
+  assert.deepEqual(groups('split'), [['Train', 1], ['Validation', 1]])
+  assert.deepEqual(groups('class'), [['Multi-Node', 1], ['Pooled', 1]])
+  const rows = bench.catalogRows(visible)
+  assert.deepEqual(rows.map((r) => [r.name, r.tags, r.stages, r.checks]), [
+    ['review', 'access, smoke', 2, 10], ['review', 'smoke', 1, 2],
+  ])
+  assert.notEqual(rows[0].key, rows[1].key)
+  assert.equal(bench.catalogRows(filterCatalogDefinitions(defs, { search: 'private' })).length, 0)
+  const sorted = bench.orderedRows(rows, { key: 'checks', desc: false })
+  assert.equal(sorted[0].def.definition_id, 'team_b')
+  assert.equal(sorted[0].preview, defs[1].cases[0])
+  assert.equal(rows[0].def.definition_id, 'team_a')
+})
+
+test('an unknown check count is distinct from zero and sorts last in either direction', () => {
+  const rows = bench.catalogRows(filterCatalogDefinitions([{ definition_id: 'suite', cases: [
+    { case_id: 'unknown', acceptance_check_count: 1 },
+    { case_id: 'zero', acceptance_check_count: 0, development_check_count: 0 },
+    { case_id: 'one', acceptance_check_count: 1, development_check_count: 0 },
+  ] }]))
+  const counts = (desc) => bench.orderedRows(rows, { key: 'checks', desc }).map((r) => r.checks)
+  assert.deepEqual(counts(false), [0, 1, null])
+  assert.deepEqual(counts(true), [1, 0, null])
+})
+
+test('compact runs preserve full search terms and separate outcomes from scored trial counts', () => {
+  const run = { run_id: 'run-9', definition_id: 'access-matrix', definition_title: 'Access matrix: long label',
+    cells: [{ inference_profile_id: 'p', model_name: 'raw-model' }], status: 'completed' }
+  const options = { query: 'long run-9 raw-model friendly', profileNames: new Map([['p', 'Friendly name']]) }
+  assert.deepEqual(bench.browseRuns([run], options).history, [run])
+  const slots = { planned: 4, passed: 0, failed: 2, not_evidence: 1 }
+  assert.equal(bench.runPassed(slots), '0 / 2')
+  assert.equal(bench.runPassed({ passed: 0, failed: 0 }), '—')
+  assert.deepEqual(bench.getRunProgress(slots), { planned: 4, recorded: 3 })
 })
