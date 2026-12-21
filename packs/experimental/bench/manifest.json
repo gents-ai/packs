@@ -1,0 +1,32 @@
+{
+  "manifest_version": 1,
+  "name": "bench",
+  "namespace": "gents",
+  "version": "0.3.0",
+  "description": "Follow live and past eval runs, inspect trial sessions and checks, browse and launch cases, and compare results with pinned baselines in Gents Desktop.",
+  "authors": [
+    "gents-ai contributors"
+  ],
+  "tags": [
+    "eval",
+    "benchmark",
+    "desktop"
+  ],
+  "config": "pack_config.json",
+  "dependencies": [],
+  "schemas": [
+    "schemas/bench_baseline.graphql"
+  ],
+  "assets": [
+    "README.md",
+    "pack_config.json",
+    "pages/bench/page.css",
+    "pages/bench/page.js",
+    "schemas/bench_baseline.graphql",
+    "tests/bench_eval_client_test.mjs",
+    "tests/bench_model_test.mjs",
+    "tests/contract.json",
+    "tests/install.json",
+    "tests/page_logic.mjs"
+  ]
+}

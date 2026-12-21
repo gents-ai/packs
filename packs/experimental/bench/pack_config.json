@@ -1,0 +1,188 @@
+{
+  "pages": [
+    {
+      "page_id": "bench",
+      "display_name": "Bench",
+      "description": "Follow live eval runs, explore run history and trial results, and browse eval suites.",
+      "module": "./pages/bench/page.js",
+      "css": "./pages/bench/page.css",
+      "capabilities": [
+        "eval"
+      ],
+      "data": [
+        {
+          "surface": "bench-baselines",
+          "tools": [
+            "list_bench_baselines",
+            "upsert_bench_baseline"
+          ]
+        },
+        {
+          "surface": "bench-trial-messages",
+          "tools": [
+            "list_bench_trial_messages"
+          ]
+        }
+      ]
+    }
+  ],
+  "datastore_tool_surfaces": [
+    {
+      "surface_id": "bench-baselines",
+      "display_name": "Bench reference baselines",
+      "tags": [
+        "eval",
+        "benchmark"
+      ],
+      "entries": [
+        {
+          "kind": "query",
+          "tool_name": "list_bench_baselines",
+          "collection": "BenchBaseline",
+          "description": "List pack-owned BenchBaseline reference scores on the connected node.",
+          "fields": [
+            "baseline_id",
+            "model_id",
+            "model_label",
+            "model_family",
+            "checkpoint",
+            "suite_id",
+            "suite_category",
+            "split",
+            "pass_rate_bp",
+            "passed_trials",
+            "total_trials",
+            "input_tokens",
+            "output_tokens",
+            "cost_usd_micros",
+            "recorded_at",
+            "notes"
+          ],
+          "filter_fields": [
+            {
+              "name": "baseline_id"
+            },
+            {
+              "name": "model_id"
+            },
+            {
+              "name": "suite_id"
+            },
+            {
+              "name": "suite_category"
+            },
+            {
+              "name": "split"
+            }
+          ]
+        },
+        {
+          "kind": "upsert",
+          "tool_name": "upsert_bench_baseline",
+          "collection": "BenchBaseline",
+          "key_fields": [
+            "baseline_id"
+          ],
+          "description": "Record or update a BenchBaseline reference score on the connected node.",
+          "fields": [
+            {
+              "name": "baseline_id",
+              "required": true
+            },
+            {
+              "name": "model_id",
+              "required": true
+            },
+            {
+              "name": "model_label",
+              "required": true
+            },
+            {
+              "name": "model_family",
+              "required": true
+            },
+            {
+              "name": "checkpoint",
+              "required": false
+            },
+            {
+              "name": "suite_id",
+              "required": true
+            },
+            {
+              "name": "suite_category",
+              "required": true
+            },
+            {
+              "name": "split",
+              "required": true
+            },
+            {
+              "name": "pass_rate_bp",
+              "required": true
+            },
+            {
+              "name": "passed_trials",
+              "required": true
+            },
+            {
+              "name": "total_trials",
+              "required": true
+            },
+            {
+              "name": "input_tokens",
+              "required": false
+            },
+            {
+              "name": "output_tokens",
+              "required": false
+            },
+            {
+              "name": "cost_usd_micros",
+              "required": false
+            },
+            {
+              "name": "recorded_at",
+              "required": true
+            },
+            {
+              "name": "notes",
+              "required": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "display_name": "Bench · trial session messages",
+      "enabled": true,
+      "entries": [
+        {
+          "collection": "AgentMessage",
+          "description": "On opening a Bench trial, read visible messages by exact session ID and node DID.",
+          "fields": [
+            "session_id",
+            "node_did",
+            "sequence",
+            "role",
+            "blocks",
+            "created_at"
+          ],
+          "filter_fields": [
+            {
+              "name": "session_id",
+              "required": true
+            },
+            {
+              "name": "node_did",
+              "required": true
+            }
+          ],
+          "kind": "query",
+          "tool_name": "list_bench_trial_messages"
+        }
+      ],
+      "surface_id": "bench-trial-messages"
+    }
+  ]
+}
