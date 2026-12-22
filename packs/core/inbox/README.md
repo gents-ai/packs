@@ -5,10 +5,12 @@ finished, a run failed, a result needs a look. Filing again about the same subje
 instead of adding another, a page lists what is open and lets a person acknowledge or dismiss it, and a
 notice nobody clears expires on its own.
 
-The pack is optional: nothing in Gents needs it, and a node without it simply has no inbox. Questions are
-not its job. When an Agent needs a person to decide, approve or answer, it calls the core `ask` tool, which
+The pack is optional: nothing in Gents needs it, and a node without it simply has no inbox. Asking is not
+its job. When an Agent needs a person to decide, approve or answer, it calls the core `ask` tool, which
 files a question for the right person and brings the answer back to its session; the inbox refuses
-anything that looks like a question and names `ask` instead.
+anything that looks like a question and names `ask` instead. The Inbox page only lists the open questions
+put to the person reading it, each with a link to its session: a question stays in core and is answered
+in the session that asked it, never on the page.
 
 | Part | What it is |
 | --- | --- |
@@ -16,7 +18,7 @@ anything that looks like a question and names `ask` instead.
 | `NoticeAction` (`schemas/notice_action.graphql`) | a person's request to acknowledge or dismiss one notice |
 | `inbox` plugin | the model tool: `file`, `list`, `get`, `update`, `dismiss`, `delete` and `help` |
 | `inbox_actor` plugin | a background actor that applies acknowledge and dismiss actions and marks open notices past their expiry as `expired` |
-| Inbox page (`ux/inbox/`) | the open and acknowledged notices by what they need, with search, acknowledge, dismiss and a link to each notice's session |
+| Inbox page (`ux/inbox/`) | the open core questions put to the reader, then the open and acknowledged notices by what they need, with search, acknowledge, dismiss and a link to each row's session |
 | `gents::inbox` skill | when to file a notice, one notice per subject, and why decisions go to `ask` |
 
 ## Install
@@ -120,18 +122,37 @@ Agent's own `dismiss` verb is narrower: it changes only the notices that Agent f
 
 ## The Inbox page
 
-The page follows the desktop's mailbox design: a greeting and a line of what is waiting ("1 went wrong ·
-2 worth a look"), tabs for All, Went wrong, Worth a look and Done with their counts, a search over titles,
+The page follows the desktop's mailbox design: a greeting and a line of what is waiting ("1 needs an
+answer · 1 went wrong · 2 worth a look"), tabs for All, Went wrong, Worth a look and Done with their counts, a search over titles,
 summaries and keys, and one row per notice with its title, summary, kind, filing Agent, age and a link to
 its session. It shows the open and acknowledged notices of the selected runtime and says when that
 runtime is connecting, unreachable or refusing the app.
 
-Its surface, `inbox-page`, has three tools: the `list_notices` and `list_actions` queries and the
-`act_on_notice` create. Acknowledge and Dismiss create a `pending` `NoticeAction` on the runtime the
+Its surface, `inbox-page`, has four tools: the `list_notices`, `list_actions` and `list_questions`
+queries and the `act_on_notice` create. Acknowledge and Dismiss create a `pending` `NoticeAction` on the runtime the
 notice was read from; the row shows the action as pending until the actor has moved the notice on. The
 page never writes a `Notice`: an upsert updates only a document its own writer signed, and a notice is
 signed by the Agent that filed it, so the change goes through the actor instead. The desktop draws no
 count on a pack page's navigation entry, so the counts are on the page itself.
+
+### Needs an answer
+
+Above the notices, "Needs an answer" lists the open questions Agents put to the person reading the page
+with the core `ask` tool: each row has the question's title, its prompt, the asking Agent, its age and
+"Open session". The page reads core `Question` through `list_questions` as that person, and the node's
+question policy lets a person read only the questions put to them, so two people on one node see
+different lists and nobody sees another person's questions. The query names only the fields the row
+shows; a question whose text does not parse shows its title alone.
+
+The page has no way to answer, dismiss or withdraw a question. An answer is final and is given where the
+full question, its options and its context are shown, in the session that asked; "Open session" goes
+there. Gents refuses a page or surface that would write a question, and this pack declares no such
+entry. It adds no notification for a question either: the desktop raises those itself.
+
+On a runtime whose Gents has no core questions, or that refuses the query, the page still lists its
+notices and says in one line that open questions are not listed for that runtime. On a home without
+this pack there is no single list of open questions: a person finds them through notifications and each
+session's attention mark.
 
 ## Lifecycle
 
@@ -197,4 +218,5 @@ build carries it the runner refuses the definition before any trial starts.
 ## History
 
 - 0.1.0: first version. Notices move out of the core mailbox into this pack; questions moved to the core
-  `ask` tool. The core `MailboxItem` rows are not carried over.
+  `ask` tool, and the Inbox page lists the open ones put to the reader. The core `MailboxItem` rows are
+  not carried over.

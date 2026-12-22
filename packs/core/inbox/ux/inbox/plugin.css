@@ -19,3 +19,5 @@
 .inbox-row:hover .inbox-row-actions, .inbox-row:focus-within .inbox-row-actions { opacity: 1 }
 .inbox-row-actions.inbox-pending { opacity: 1 }
 @media (hover: none) { .inbox-row-actions { opacity: 1 } }
+.inbox-questions { margin: 8px 0 16px }
+.inbox-section-title { margin: 0; font-size: 13px; font-weight: 500; color: var(--text) }

@@ -2,7 +2,7 @@
   "datastore_tool_surfaces": [
     {
       "surface_id": "inbox-page",
-      "display_name": "Read the inbox and act on notices",
+      "display_name": "Read the inbox, act on notices and list the questions put to you",
       "entries": [
         {
           "kind": "query",
@@ -25,6 +25,14 @@
           "collection": "NoticeAction",
           "description": "Ask the inbox actor to acknowledge or dismiss a notice: action is acknowledge or dismiss, status is pending.",
           "fields": [{"name": "notice_id", "required": true}, {"name": "action", "required": true}, {"name": "status", "required": true}, {"name": "created_at", "required": true}]
+        },
+        {
+          "kind": "query",
+          "tool_name": "list_questions",
+          "collection": "Question",
+          "description": "Read the core questions put to the reader, optionally only those in one status. A person reads only the questions put to them; a page lists them and never answers.",
+          "fields": ["title", "question", "status", "asker_did", "session_id", "created_at", "updated_at"],
+          "filter_fields": [{"name": "status"}]
         }
       ]
     }
@@ -33,13 +41,13 @@
     {
       "page_id": "inbox",
       "display_name": "Inbox",
-      "description": "Notices Agents filed: what finished, what failed and what needs a look.",
+      "description": "Questions put to you and notices Agents filed: what needs an answer, what finished, what failed and what needs a look.",
       "module": "./ux/inbox/plugin.js",
       "css": "./ux/inbox/plugin.css",
       "data": [
         {
           "surface": "inbox-page",
-          "tools": ["list_notices", "list_actions", "act_on_notice"]
+          "tools": ["list_notices", "list_actions", "act_on_notice", "list_questions"]
         }
       ]
     }

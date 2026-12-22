@@ -26,7 +26,7 @@
   ],
   "config": "pack_config.json",
   "dependencies": [],
-  "description": "An inbox of notices: an Agent files what finished, what failed and what needs a look, filing again under the same key updates the open notice, a page lists them, and old notices expire. Questions are asked with the core ask tool, never here.",
+  "description": "An inbox of notices: an Agent files what finished, what failed and what needs a look, filing again under the same key updates the open notice, a page lists them, and old notices expire. Questions are asked with the core ask tool, never here; the page lists the open ones put to the reader and links to their sessions, where they are answered.",
   "manifest_version": 1,
   "name": "inbox",
   "namespace": "gents",

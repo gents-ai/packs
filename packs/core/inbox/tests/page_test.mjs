@@ -19,6 +19,7 @@ for (const [original, replacement] of Object.entries(stubs)) {
 const module = await import(`data:text/javascript;base64,${Buffer.from(testSource).toString('base64')}`)
 const { loadNotices, loadInbox, sortNotices, openCount, sessionRoute, unseenOpen } = module
 const { greeting, triage, waiting, matches, ago, connectionState, agentName, actionsFor, act, pendingActions } = module
+const { loadQuestions, questionPrompt, sortQuestions } = module
 const plugin = module.default
 
 function context(call) {
@@ -221,21 +222,141 @@ test('shows an action as pending until the notice it names changes status', () =
   assert.deepEqual([...pendingActions(rows, actions)], [['a#1', 'dismiss'], ['b#1', 'dismiss']])
 })
 
-test('reads open and acknowledged notices and the pending actions, all from one node', async () => {
+test('reads open and acknowledged notices, the pending actions and the open questions, all from one node', async () => {
   const calls = []
   const { ctx } = context(async (surface, tool, args, node) => {
     calls.push([tool, args.status, node])
     if (tool === 'list_actions') return { kind: 'query', output: { results: [{ notice_id: 'a#1', action: 'dismiss' }] } }
+    if (tool === 'list_questions') return { kind: 'query', output: { results: [question('Release channel', '2026-12-17T08:00:00Z')] } }
     return { kind: 'query', output: { results: [notice(args.status === 'open' ? 'a#1' : 'b#1', args.status, '2026-12-17T08:00:00Z')] } }
   })
   const inbox = await loadInbox(ctx)
   assert.equal(inbox.node, 'node-a')
   assert.deepEqual(inbox.notices.map((row) => row.notice_id), ['a#1', 'b#1'])
   assert.deepEqual(inbox.actions, [{ notice_id: 'a#1', action: 'dismiss' }])
-  assert.deepEqual(calls, [['list_notices', 'open', 'node-a'], ['list_notices', 'acknowledged', 'node-a'], ['list_actions', 'pending', 'node-a']])
+  assert.deepEqual(inbox.questions.map((row) => row.title), ['Release channel'])
+  assert.equal(inbox.questionsUnavailable, false)
+  assert.deepEqual(calls, [['list_notices', 'open', 'node-a'], ['list_notices', 'acknowledged', 'node-a'], ['list_actions', 'pending', 'node-a'], ['list_questions', 'open', 'node-a']])
   const switched = context(async (_surface, tool) => {
     if (tool === 'list_actions') switched.setNode('node-b')
     return { kind: 'query', output: { results: [] } }
   })
   await assert.rejects(loadInbox(switched.ctx), /runtime changed/)
+})
+
+const question = (title, created_at, extra = {}) => ({
+  title,
+  question: JSON.stringify({ prompt: `${title}?`, options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] }),
+  status: 'open',
+  asker_did: 'did:key:z6Mkagent01',
+  session_id: 'session-1',
+  created_at,
+  updated_at: created_at,
+  ...extra,
+})
+
+test('reads every page of the open questions put to the reader, newest first, on the node it started on', async () => {
+  const calls = []
+  const { ctx } = context(async (surface, tool, args, node) => {
+    calls.push({ surface, tool, args, node })
+    if (args.offset === 0) return { kind: 'query', output: { results: [question('Older', '2026-12-17T08:00:00Z')], next_offset: 1 } }
+    return { kind: 'query', output: { results: [question('Newer', '2026-12-17T09:00:00Z')] } }
+  })
+  const rows = await loadQuestions(ctx, 'node-a')
+  assert.deepEqual(rows.map((row) => row.title), ['Newer', 'Older'])
+  assert.deepEqual(rows.map((row) => row.prompt), ['Newer?', 'Older?'])
+  assert.deepEqual(calls.map(({ args }) => args.offset), [0, 1])
+  assert.ok(calls.every(({ surface, tool, node, args }) => surface === 'inbox-page' && tool === 'list_questions' && node === 'node-a' && args.status === 'open'))
+  assert.deepEqual(calls[0].args.fields, ['title', 'question', 'status', 'asker_did', 'session_id', 'created_at', 'updated_at'])
+  assert.deepEqual(sortQuestions([question('b', '2026-12-17T08:00:00Z'), question('a', '2026-12-17T08:00:00Z')]).map((row) => row.title), ['a', 'b'])
+})
+
+test('refuses a runtime switch and a cursor that does not advance while reading questions', async () => {
+  const changed = context(async () => {
+    changed.setNode('node-b')
+    return { kind: 'query', output: { results: [] } }
+  })
+  await assert.rejects(loadQuestions(changed.ctx, 'node-a'), /runtime changed/)
+  const stuck = context(async () => ({ kind: 'query', output: { results: [], next_offset: 0 } }))
+  await assert.rejects(loadQuestions(stuck.ctx, 'node-a'), /paged safely/)
+})
+
+test('shows the prompt a question asks, and only its title when the question does not parse, never throwing', () => {
+  assert.equal(questionPrompt(question('Release channel', '')), 'Release channel?')
+  assert.equal(questionPrompt({ title: 'Plain', question: 'not json {' }), null)
+  assert.equal(questionPrompt({ title: 'No prompt', question: JSON.stringify({ options: [] }) }), null)
+  assert.equal(questionPrompt({ title: 'Odd prompt', question: JSON.stringify({ prompt: 7 }) }), null)
+  assert.equal(questionPrompt({ title: 'Blank prompt', question: JSON.stringify({ prompt: '  ' }) }), null)
+  assert.equal(questionPrompt({ title: 'A list', question: '[1, 2]' }), null)
+  assert.equal(questionPrompt({ title: 'Null', question: 'null' }), null)
+  assert.equal(questionPrompt({ title: 'Missing' }), null)
+  assert.equal(questionPrompt({ title: 'Number', question: 12 }), null)
+})
+
+test('marks a question the host cut short and keeps its title', async () => {
+  const { ctx } = context(async () => ({ kind: 'query', output: {
+    results: [question('Long one', '2026-12-17T08:00:00Z', { question: '{"prompt": "cut sho' })],
+    field_recovery: [{ row: 0, doc_id: 'physical', field: 'question', total_bytes: 90000 }],
+  } }))
+  const [row] = await loadQuestions(ctx, 'node-a')
+  assert.equal(row.cut, true)
+  assert.equal(row.title, 'Long one')
+  assert.equal(row.prompt, null)
+})
+
+test('opens the session a question was asked in, and offers no link for a question without one', () => {
+  assert.deepEqual(sessionRoute(question('q', '')), { name: 'session', sessionId: 'session-1' })
+  assert.equal(sessionRoute(question('q', '', { session_id: null })), null)
+  assert.equal(sessionRoute(question('q', '', { session_id: '' })), null)
+})
+
+test('still loads the notices when the runtime refuses the question query or has no Question collection', async () => {
+  for (const failure of ['surface "inbox-page" has no tool "list_questions"', 'Cannot query field "Question" on type "Query"', 'collection "Question" not found']) {
+    const { ctx } = context(async (_surface, tool, args) => {
+      if (tool === 'list_questions') throw new Error(failure)
+      if (tool === 'list_actions') return { kind: 'query', output: { results: [] } }
+      return { kind: 'query', output: { results: args.status === 'open' ? [notice('a#1', 'open', '2026-12-17T08:00:00Z')] : [] } }
+    })
+    const inbox = await loadInbox(ctx)
+    assert.deepEqual(inbox.notices.map((row) => row.notice_id), ['a#1'])
+    assert.deepEqual(inbox.questions, [])
+    assert.equal(inbox.questionsUnavailable, true)
+  }
+  const odd = context(async (_surface, tool) => (tool === 'list_questions' ? { kind: 'create', output: {} } : { kind: 'query', output: { results: [] } }))
+  const inbox = await loadInbox(odd.ctx)
+  assert.equal(inbox.questionsUnavailable, true)
+  const switched = context(async (_surface, tool) => {
+    if (tool === 'list_questions') {
+      switched.setNode('node-b')
+      throw new Error('gone')
+    }
+    return { kind: 'query', output: { results: [] } }
+  })
+  await assert.rejects(loadInbox(switched.ctx), /runtime changed/)
+})
+
+test('counts the open questions with the notices that need a look', () => {
+  const groups = triage([
+    notice('fail#1', 'open', '', { kind: 'failed' }),
+    notice('flag#1', 'open', '', { kind: 'flag' }),
+    notice('done#1', 'open', '', { kind: 'finished' }),
+  ])
+  assert.equal(waiting(groups, 2), '2 need an answer · 1 went wrong · 1 worth a look')
+  assert.equal(waiting(groups, 1), '1 needs an answer · 1 went wrong · 1 worth a look')
+  assert.equal(waiting([], 3), '3 need an answer')
+  assert.equal(waiting(groups), '1 went wrong · 1 worth a look')
+  assert.equal(waiting([], 0), 'All caught up')
+})
+
+test('searches a question by its title and prompt', () => {
+  const row = { ...question('Release channel', ''), prompt: 'Which channel ships first?' }
+  assert.equal(matches(row, 'release'), true)
+  assert.equal(matches(row, 'SHIPS'), true)
+  assert.equal(matches(row, 'nightly'), false)
+})
+
+test('the page offers no way to answer, dismiss or withdraw a question and adds no notification for one', () => {
+  assert.doesNotMatch(source, /question_reply|answer_question|withdraw|ctx\.send|\.send\(/)
+  assert.deepEqual(plugin.notifications.map((kind) => kind.kind), ['notice'])
+  assert.match(source, /'Needs an answer'/)
 })
