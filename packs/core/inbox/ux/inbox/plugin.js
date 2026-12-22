@@ -8,6 +8,9 @@ const LIST_ACTIONS = 'list_actions'
 const ACT = 'act_on_notice'
 const FIELDS = ['notice_id', 'key', 'kind', 'title', 'summary', 'status', 'agent_did', 'session_id', 'expires_at', 'created_at', 'updated_at']
 const ACTION_FIELDS = ['notice_id', 'action', 'status', 'created_at']
+/* core questions put to the person reading the page: listed here, answered in their session */
+const QUESTIONS = 'list_questions'
+const QUESTION_FIELDS = ['title', 'question', 'status', 'asker_did', 'session_id', 'created_at', 'updated_at']
 const PAGE_SIZE = 200
 const MAX_ROWS = 5000
 const STATUS_ORDER = { open: 0, acknowledged: 1, dismissed: 2, expired: 3 }
@@ -71,14 +74,32 @@ export async function loadNotices(ctx, status) {
   return { node, notices: sortNotices(rows) }
 }
 
+/** The open core questions put to the person reading the page, on `node`,
+    newest first, each with the prompt it asks when that can be read. */
+export async function loadQuestions(ctx, node) {
+  const rows = await readAll(ctx, node, QUESTIONS, { fields: QUESTION_FIELDS, status: 'open' })
+  return sortQuestions(rows.map((row) => ({ ...row, prompt: questionPrompt(row) })))
+}
+
 /** What the page shows: the open and acknowledged notices of the selected
-    runtime and the actions on them its actor has not applied yet. */
+    runtime, the actions on them its actor has not applied yet, and the open
+    questions put to the reader. A runtime that refuses the question query,
+    or has no questions at all (an older Gents), still shows its notices:
+    `questionsUnavailable` says so. */
 export async function loadInbox(ctx) {
   const node = boundNode(ctx)
   const open = await readAll(ctx, node, LIST, { fields: FIELDS, status: 'open' })
   const seen = await readAll(ctx, node, LIST, { fields: FIELDS, status: 'acknowledged' })
   const actions = await readAll(ctx, node, LIST_ACTIONS, { fields: ACTION_FIELDS, status: 'pending' })
-  return { node, notices: sortNotices([...open, ...seen]), actions }
+  let questions = []
+  let questionsUnavailable = false
+  try {
+    questions = await loadQuestions(ctx, node)
+  } catch (error) {
+    if (ctx.shell.selectedDeployment()?.nodeDid !== node) throw new Error('The selected runtime changed while loading the inbox.')
+    questionsUnavailable = true
+  }
+  return { node, notices: sortNotices([...open, ...seen]), actions, questions, questionsUnavailable }
 }
 
 const createdAt = (row) => Date.parse(row.created_at ?? '') || 0
@@ -87,6 +108,24 @@ const newestFirst = (a, b) => createdAt(b) - createdAt(a) || String(a.notice_id)
 export function sortNotices(rows) {
   const rank = (row) => STATUS_ORDER[row.status] ?? 4
   return [...rows].sort((a, b) => rank(a) - rank(b) || newestFirst(a, b))
+}
+
+export function sortQuestions(rows) {
+  return [...rows].sort((a, b) => createdAt(b) - createdAt(a) || String(a.title ?? '').localeCompare(String(b.title ?? '')))
+}
+
+/** The prompt a core question asks, read from its `question` JSON; null when
+    it does not parse or has no prompt, and the row shows its title alone. */
+export function questionPrompt(row) {
+  if (typeof row?.question !== 'string') return null
+  let parsed
+  try {
+    parsed = JSON.parse(row.question)
+  } catch {
+    return null
+  }
+  const prompt = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed.prompt : null
+  return typeof prompt === 'string' && prompt.trim() ? prompt.trim() : null
 }
 
 export function openCount(rows) {
@@ -123,11 +162,12 @@ export function triage(rows) {
   })).filter((group) => group.items.length > 0)
 }
 
-/** What is still open, worst first, in a few words: "1 went wrong · 2
-    worth a look", or "All caught up". A finished notice waits on no one. */
-export function waiting(groups) {
+/** What is still open, worst first, in a few words: "2 need an answer · 1
+    went wrong · 2 worth a look", or "All caught up". A finished notice waits
+    on no one. */
+export function waiting(groups, questions = 0) {
   const count = (key) => groups.find((group) => group.key === key)?.items.filter((row) => row.status === 'open').length ?? 0
-  const said = [[count('wrong'), 'went wrong'], [count('look'), 'worth a look']]
+  const said = [[questions, questions === 1 ? 'needs an answer' : 'need an answer'], [count('wrong'), 'went wrong'], [count('look'), 'worth a look']]
     .filter(([n]) => n > 0)
     .map(([n, what]) => `${n} ${what}`)
   return said.length ? said.join(' · ') : 'All caught up'
@@ -136,7 +176,7 @@ export function waiting(groups) {
 export function matches(row, query) {
   const q = query.trim().toLowerCase()
   if (!q) return true
-  return [row.title, row.summary, row.key, row.notice_id]
+  return [row.title, row.summary, row.key, row.notice_id, row.prompt]
     .filter((text) => typeof text === 'string' && text)
     .some((text) => text.toLowerCase().includes(q))
 }
@@ -277,16 +317,43 @@ function NoticeList({ rows, ...rest }) {
   return jsx('ul', { className: 'inbox-list', children: rows.map((notice) => jsx(NoticeRow, { notice, pending: rest.pending.get(notice.notice_id), error: rest.errors[notice.notice_id], ...rest }, notice.notice_id)) })
 }
 
+function QuestionRow({ ctx, question, now, deployment }) {
+  const route = sessionRoute(question)
+  return jsxs('li', { className: 'inbox-row inbox-open inbox-question', children: [
+    jsxs('div', { className: 'inbox-row-main', children: [
+      jsx('span', { className: 'inbox-title', children: question.title ?? 'Question' }),
+      question.prompt ? jsx('p', { className: 'inbox-summary', children: question.prompt }) : null,
+      jsxs('div', { className: 'inbox-meta', children: [
+        jsx('span', { children: agentName(question.asker_did, deployment) }),
+        route ? jsx('span', { 'aria-hidden': true, children: '·' }) : null,
+        route ? jsx(Button, { size: 'xs', variant: 'link', onClick: () => ctx.shell.navigate(route), children: 'Open session' }) : null,
+      ] }),
+    ] }),
+    jsx('div', { className: 'inbox-row-side', children: jsx('time', { className: 'inbox-time', dateTime: question.created_at, title: fullTime(question.created_at), children: ago(question.created_at, now) }) }),
+  ] })
+}
+
+/** The open questions put to the reader, above the notices. Each opens the
+    session that asked it, where it is answered; the page answers nothing. */
+function Questions({ ctx, rows, unavailable, now, deployment }) {
+  if (unavailable) return jsx('p', { className: 'inbox-quiet', children: 'Open questions are not listed for this runtime.' })
+  if (rows.length === 0) return null
+  return jsxs('section', { className: 'inbox-questions', 'aria-label': 'Needs an answer', children: [
+    jsxs('h2', { className: 'inbox-section-title', children: ['Needs an answer', jsx(Count, { n: rows.length })] }),
+    jsx('ul', { className: 'inbox-list', children: rows.map((question, index) => jsx(QuestionRow, { ctx, question, now, deployment }, `${question.session_id ?? ''}:${question.created_at ?? ''}:${question.title ?? ''}:${index}`)) }),
+  ] })
+}
+
 function Welcome({ ctx }) {
   return jsx(EmptyState, {
     title: 'Nothing needs your attention',
-    message: 'When an Agent finishes or fails work, or flags something for you, it shows up here. To give an Agent new work, start a session.',
+    message: 'When an Agent asks you something, finishes or fails work, or flags something for you, it shows up here. To give an Agent new work, start a session.',
     action: jsx(Button, { variant: 'brand', onClick: () => ctx.shell.navigate({ name: 'session', sessionId: null }), children: 'Start a session' }),
   })
 }
 
 function InboxPage({ ctx }) {
-  const [state, setState] = useState({ loading: true, node: null, notices: [], actions: [], error: null })
+  const [state, setState] = useState({ loading: true, node: null, notices: [], actions: [], questions: [], questionsUnavailable: false, error: null })
   const [mine, setMine] = useState([])
   const [errors, setErrors] = useState({})
   const [query, setQuery] = useState(null)
@@ -327,22 +394,23 @@ function InboxPage({ ctx }) {
 
   const deployment = ctx.shell.selectedDeployment()
   const items = state.notices
-  const connection = connectionState(deployment, items.length > 0)
-  if (items.length === 0) {
+  const connection = connectionState(deployment, items.length + state.questions.length > 0)
+  if (items.length === 0 && state.questions.length === 0) {
     let body
     if (connection && connection.kind === 'loading') body = jsx(LoadingState, { label: `${connection.line}…` })
     else if (connection) body = jsx(EmptyState, { title: connection.line, message: connection.detail })
     else if (state.error) body = jsx(ErrorState, { title: 'Could not load the inbox', message: state.error, onRetry: refresh })
     else if (state.loading) body = jsx(LoadingState, { label: 'Loading the inbox' })
     else body = jsx(Welcome, { ctx })
-    return jsx(Page, { title: 'Inbox', children: body })
+    return jsxs(Page, { title: 'Inbox', children: [body, state.questionsUnavailable ? jsx(Questions, { ctx, rows: [], unavailable: true }) : null] })
   }
 
+  const questions = state.questions.filter((row) => matches(row, query ?? ''))
   const searched = items.filter((row) => matches(row, query ?? ''))
   const groups = triage(searched)
   const list = { ctx, now, deployment, pending, errors, onAct }
   const content = (rows) => {
-    if (searched.length === 0) return jsxs('p', { className: 'inbox-quiet', children: ['Nothing matches. ', jsx(Button, { size: 'xs', variant: 'link', onClick: () => setQuery(null), children: 'Clear the search' })] })
+    if (searched.length === 0 && questions.length === 0) return jsxs('p', { className: 'inbox-quiet', children: ['Nothing matches. ', jsx(Button, { size: 'xs', variant: 'link', onClick: () => setQuery(null), children: 'Clear the search' })] })
     if (rows.length === 0) return jsx('p', { className: 'inbox-quiet', children: 'Nothing here.' })
     return jsx(NoticeList, { rows, ...list })
   }
@@ -356,7 +424,7 @@ function InboxPage({ ctx }) {
   return jsx(Page, {
     title: greeting(new Date(now).getHours()),
     description: jsxs('span', { className: 'inbox-summary-line', children: [
-      waiting(triage(items)),
+      waiting(triage(items), state.questions.length),
       connection?.kind === 'stale' ? jsx('span', { role: 'status', className: 'inbox-stale', children: `${connection.line}. This may be out of date.` }) : null,
     ] }),
     actions: jsx(Button, { size: 'sm', variant: 'ghost', 'aria-expanded': query !== null, onClick: () => setQuery(query === null ? '' : null), children: 'Search' }),
@@ -366,7 +434,8 @@ function InboxPage({ ctx }) {
         jsx(Button, { size: 'sm', variant: 'ghost', onClick: () => setQuery(null), children: 'Clear' }),
       ] }, 'search') : null,
       state.error ? jsx(ErrorState, { title: 'Could not refresh the inbox', message: state.error, onRetry: refresh }, 'error') : null,
-      jsx(Tabs, { items: tabs, value: tab, onChange: setTab }, 'tabs'),
+      jsx(Questions, { ctx, rows: questions, unavailable: state.questionsUnavailable, now, deployment }, 'questions'),
+      items.length > 0 ? jsx(Tabs, { items: tabs, value: tab, onChange: setTab }, 'tabs') : questions.length === 0 ? jsx('div', { children: content([]) }, 'nothing') : null,
     ],
   })
 }
@@ -374,7 +443,7 @@ function InboxPage({ ctx }) {
 export default {
   id: 'inbox',
   name: 'Inbox',
-  description: 'Notices Agents filed: what finished, what failed and what needs a look.',
+  description: 'Questions put to you and notices Agents filed: what needs an answer, what finished, what failed and what needs a look.',
   defaultEnabled: true,
   notifications: [{ kind: 'notice', label: 'New notices', description: 'A notice an Agent filed in the inbox of the selected runtime.' }],
   register(ctx) {

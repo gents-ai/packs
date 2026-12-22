@@ -26,6 +26,10 @@ Never file a question. When you need a person to choose, approve or answer befor
 session. The inbox refuses a question, a list of options or a request for approval and points you at
 `ask`.
 
+A question you ask shows on the Inbox page of the person it is put to, under "Needs an answer", with a
+link back to your session. They answer it there, in your session, not on the page, so do not file a
+notice to point at your question.
+
 ## Who sees a notice
 
 Every notice is readable by anyone who can read this node. Do not put secrets or another person's private
