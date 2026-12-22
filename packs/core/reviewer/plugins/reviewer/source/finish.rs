@@ -129,6 +129,22 @@ fn load(call: &Call) -> Value {
         return call.finish(Vec::new(), "info", "this run was replaced or stopped; no draft", Vec::new());
     }
     let passes = run::passes_from(call.input, "passes");
+    let failure = if let Some(slot) = flow::unbound_required_slot(&passes) {
+        Some(format!("The {slot} inference slot is not bound. Bind find and verify to plugin-compatible profiles and review again. Binding reviewer_agent alone does not run the stages."))
+    } else if !passes.iter().any(|p| p.status == "done") {
+        Some("No review stage returned an answer. Check the stage errors and inference bindings before retrying.".to_owned())
+    } else {
+        None
+    };
+    if let Some(why) = failure {
+        let failed_sha = run.plan.local.as_ref().map(|l| &l.tree_hash).unwrap_or(&run.head_sha);
+        return call.fail(&why, vec![
+            wire::update("ReviewRun", &run.doc, json!({ "status": "failed", "stage": "failed", "error": why, "updated_at": call.now })),
+            wire::update("ReviewTarget", wire::text(&target, "_docID"), json!({
+                "stage": "failed", "stage_note": why, "needs_you": why, "failed_sha": failed_sha, "updated_at": call.now,
+            })),
+        ]);
+    }
     let outcome = flow::outcome(&run.plan, &passes, &settings);
     let (draft, export, facts) = compose(&run, &passes, &outcome, &settings, &target, wire::rows(call.input, "posted_today").map(|r| r.len()).unwrap_or(usize::MAX));
     let mut writes = Vec::new();
@@ -163,6 +179,7 @@ fn load(call: &Call) -> Value {
             "stage": "reviewed",
             "stage_note": format!("{} point(s), {} blocker(s)", facts.inline, facts.blockers),
             "reviewed_sha": run.plan.pr.head_sha,
+            "failed_sha": "",
             "draft_id": draft_id,
             "review_count": wire::int(&target, "review_count") + 1,
             "last_review_at": call.now,

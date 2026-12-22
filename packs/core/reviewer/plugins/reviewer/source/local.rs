@@ -544,6 +544,11 @@ fn load(call: &Call) -> Value {
     };
     let tree = tree_hash(&blobs);
     let forced = call.origin == "page";
+    // A failed run has no LocalReview. Suppress automatic retries of that
+    // exact tree, not of HEAD: uncommitted edits can change the review.
+    if !forced && wire::rows(call.input, "target").unwrap_or_default().iter().any(|t| wire::text(t, "failed_sha") == tree) {
+        return call.finish(Vec::new(), "info", "the review of this tree failed; use Review again to retry", Vec::new());
+    }
     if !forced && wire::rows(call.input, "records").unwrap_or_default().iter().any(|r| wire::text(r, "tree_hash") == tree) {
         return call.finish(Vec::new(), "info", "the working tree is as it was at its last review", Vec::new());
     }

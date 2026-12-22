@@ -407,9 +407,28 @@ fn remote_review_stops_when_access_disappears_between_rounds() {
 fn malformed_answers_fail_the_unit_and_never_become_findings() {
     let w = review(Script::Garbage, json!({}));
     assert!(w.rows("ReviewPass").iter().any(|p| p["status"] == "failed"), "{:#?}", w.rows("ReviewPass"));
-    if let Some(draft) = w.rows("ReviewDraft").into_iter().next() {
-        assert_eq!(draft["findings_count"], 0);
-        assert!(!draft["body"].as_str().unwrap().is_empty());
+    assert_eq!(w.rows("ReviewRun")[0]["status"], "failed");
+    assert!(w.rows("ReviewDraft").is_empty());
+    assert!(w.posted.is_empty());
+}
+
+#[test]
+fn an_unbound_required_stage_stops_the_run_even_when_clean_posts_are_allowed() {
+    for stage in ["find", "verify"] {
+        let mut w = World::new(Script::Bug, config(json!({
+            "auto_post": true, "post_clean_reviews": true, "auto_post_quality_holds": false,
+            "repos": [{ "name": "octo/app", "scope": "all", "autopost": "all" }],
+        })));
+        w.execute(command("review", "octo/app#7", "", "page", "2026-12-17T09:00:00Z", Value::Null), &env());
+        w.drain(&env(), "2026-12-17T09:01:00Z", &[stage]);
+        assert!(w.posted.is_empty(), "missing {stage} led to a public review");
+        assert!(w.rows("ReviewDraft").is_empty());
+        assert_eq!(w.rows("ReviewRun")[0]["status"], "failed");
+        let target = w.target("octo/app#7");
+        assert_eq!(target["stage"], "failed");
+        assert_eq!(target["failed_sha"], HEAD);
+        assert!(target["needs_you"].as_str().unwrap().contains(stage));
+        assert!(!w.stages_run().iter().any(|s| s == "write"));
     }
 }
 
@@ -550,6 +569,34 @@ fn local_review(w: &mut World, root: &str, tid: &str) {
     c["path"] = json!(root);
     w.execute(c, &env);
     w.drain(&env, "2026-12-17T09:01:00Z", &[]);
+}
+
+#[test]
+fn an_agent_only_install_cannot_certify_an_unread_tree() {
+    let tree = working_tree("unbound");
+    let (mut w, root, tid) = local_world(&tree);
+    let check = |origin, now| {
+        let mut c = command("local", &tid, "", origin, now, Value::Null);
+        c["path"] = json!(root);
+        c
+    };
+    w.execute(check("sync", "2026-12-17T09:00:00Z"), &env());
+    w.drain(&env(), "2026-12-17T09:01:00Z", READING_STAGES);
+    assert!(w.prompts.is_empty());
+    assert!(w.rows("LocalReview").is_empty(), "no verified record without a reader");
+    assert!(w.rows("ReviewDraft").is_empty());
+    assert_eq!(w.target(&tid)["stage"], "failed");
+    assert!(w.target(&tid)["stage_note"].as_str().unwrap().contains("find"));
+
+    // No retry storm while the slot is unbound. The owner can retry after binding.
+    w.execute(check("sync", "2026-12-17T09:10:00Z"), &env());
+    assert_eq!(w.rows("ReviewRun").len(), 1);
+    w.execute(check("page", "2026-12-17T09:11:00Z"), &env());
+    w.drain(&env(), "2026-12-17T09:12:00Z", &[]);
+    assert_eq!(w.target(&tid)["stage"], "reviewed");
+    assert_eq!(w.target(&tid)["failed_sha"], "");
+    assert_eq!(w.rows("LocalReview")[0]["verified"], true);
+    assert_eq!(w.draft()["blockers_count"], 1);
 }
 
 #[test]
