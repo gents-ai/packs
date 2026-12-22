@@ -104,8 +104,28 @@
   "manifest_version": 1,
   "name": "defending_code",
   "namespace": "gents",
+  "schemas": [
+    "schemas/defending_code_job.graphql",
+    "schemas/defending_finding.graphql",
+    "schemas/defense_candidate_finding.graphql",
+    "schemas/defense_contract_review.graphql",
+    "schemas/defense_finding_verdict.graphql",
+    "schemas/defense_patch_assignment.graphql",
+    "schemas/defense_patch_candidate.graphql",
+    "schemas/defense_patch_review.graphql",
+    "schemas/defense_patch_security_review.graphql",
+    "schemas/defense_patch_validation.graphql",
+    "schemas/defense_report.graphql",
+    "schemas/defense_review_area.graphql",
+    "schemas/defense_root_cause_cluster.graphql",
+    "schemas/defense_scan_result.graphql",
+    "schemas/defense_threat_model.graphql",
+    "schemas/defense_triage_summary.graphql",
+    "schemas/defense_verification_assignment.graphql",
+    "schemas/defense_verification_completion.graphql"
+  ],
   "tags": [
     "example"
   ],
-  "version": "1.0.3"
+  "version": "1.0.4"
 }
