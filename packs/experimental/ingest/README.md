@@ -151,8 +151,15 @@ documents sync like any others.
 
 ## Limits
 
-- A plugin call writes at most 100 documents, so a file of a million rows is
-  ten thousand calls. Loop inside one `script` call, not by hand.
+- A plugin call writes at most 100 documents, and a `script` call makes at
+  most 64 tool calls, so one `script` call moves 32 batches, 3,200 rows. A
+  larger file takes several `script` calls, each returning the cursor for the
+  next. `script`'s `input` arrives as a JSON string: parse it before reading
+  the cursor from it.
+- After installing a dataset's pack, wire it to the calling agent with
+  `config pack wire <pack name>`; `install --wire` records the plugin but the
+  writer is not callable until that. It appears on the agent's next top-level
+  call.
 - Dates without a time zone, and dates in other styles, stay text.
 - One row may be at most 1 MiB once typed, and must end within 64 MiB of where
   it starts.
