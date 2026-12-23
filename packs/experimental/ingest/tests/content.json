@@ -1,0 +1,25 @@
+{
+  "defs": "def plug($n): (.manifest.plugins[] | select(.name == $n));",
+  "jq": [
+    {
+      "name": "only the fetch plugin may start a process, and it reaches nothing but its loopback worker",
+      "expr": "(plug(\"ingest_fetch\") | .manifold.child_process == true and .manifold.fs == \"None\" and (.manifold.net.OutboundHttp | length == 1 and (.[0] | startswith(\"http://127.0.0.1:\"))) and .manifold.env == {\"AllowList\": [\"GENTS_INGEST_DIR\", \"GENTS_INGEST_HEADERS\"]}) and (plug(\"ingest_rows\") | has(\"manifold\") | not)"
+    },
+    {
+      "name": "the reader binds its folder read-only and no plugin may update or delete",
+      "expr": "(plug(\"ingest_rows\") | .bind_dir.access == \"read\") and ([.manifest.plugins[] | .data.ops[] | select(. == \"update\" or . == \"delete\")] | length == 0)"
+    },
+    {
+      "name": "each plugin writes only the pack's own bookkeeping rows",
+      "expr": "(plug(\"ingest_fetch\") | .data.collections == [\"IngestFile\"]) and (plug(\"ingest_rows\") | .data.collections == [\"IngestDataset\"])"
+    },
+    {
+      "name": "the worker ships with the pack and takes no path from the caller",
+      "expr": "(.manifest.assets | index(\"worker/ingest_worker.py\") != null) and (plug(\"ingest_fetch\") | .service.argv | (index(\"{pack}/worker/ingest_worker.py\") != null) and (map(select(test(\"spool|path\"))) | length == 0))"
+    },
+    {
+      "name": "the tools document offers both plugins and reads of both bookkeeping collections",
+      "expr": ".config.tools[0] | (.integrations.plugins | map(.plugin) == [\"gents/ingest_fetch\", \"gents/ingest_rows\"]) and (.datastore.defra_query_collections == [\"IngestFile\", \"IngestDataset\"])"
+    }
+  ]
+}

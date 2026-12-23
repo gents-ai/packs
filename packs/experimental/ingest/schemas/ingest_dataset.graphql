@@ -1,0 +1,13 @@
+type IngestDataset {
+  dataset_id: String @index(unique: true) @immutable
+  collection: String @index @immutable
+  format: String @immutable
+  rows: Int @immutable
+  bytes: Int @immutable
+  file_sha256: String @index @immutable
+  key: String @immutable
+  fields: JSON @immutable
+  sdl: String @immutable
+  writer: String @immutable
+  profiled_at: String @immutable
+}

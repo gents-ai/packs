@@ -1,0 +1,9 @@
+{
+  "input": {
+    "url": "https://example.org/rows.json"
+  },
+  "expect": {
+    "status": "failed",
+    "error": "this runtime started no download worker for the ingest pack; install the pack with --grant-authority on a runtime that manages pack services"
+  }
+}

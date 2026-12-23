@@ -1,0 +1,13 @@
+type IngestFile @index(fields: ["url", "sha256"], unique: true) {
+  sha256: String @index @immutable
+  url: String @index @immutable
+  final_url: String @immutable
+  name: String @immutable
+  path: String @immutable
+  bytes: Int @immutable
+  pages: Int @immutable
+  content_type: String @immutable
+  etag: String @immutable
+  last_modified: String @immutable
+  fetched_at: String @immutable
+}

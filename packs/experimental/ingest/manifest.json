@@ -1,0 +1,222 @@
+{
+  "assets": [
+    "README.md",
+    "pack_config.json",
+    "plugins/ingest_fetch.afb",
+    "plugins/ingest_fetch/TOOL.md",
+    "plugins/ingest_rows.afb",
+    "plugins/ingest_rows/TOOL.md",
+    "schemas/ingest_dataset.graphql",
+    "schemas/ingest_file.graphql",
+    "worker/ingest_worker.py"
+  ],
+  "authors": [
+    "gents contributors"
+  ],
+  "config": "pack_config.json",
+  "dependencies": [],
+  "description": "Structured data ingestion: download a file of any size through a pack-owned worker, work out its structure (typed columns, key, DefraDB type), and read its rows as those columns for a generated per-dataset writer to file in a typed collection.",
+  "manifest_version": 1,
+  "name": "ingest",
+  "namespace": "gents",
+  "plugins": [
+    {
+      "artifact": "plugins/ingest_fetch.afb",
+      "data": {
+        "collections": [
+          "IngestFile"
+        ],
+        "ops": [
+          "insert"
+        ],
+        "stamped": {}
+      },
+      "description": "Downloads one http or https URL of any size into the node's ingest folder and records it as an IngestFile row (path, bytes, sha256). A JSON list served in pages (Link: rel=next) is followed to its last page and stored whole, one row per line. Returns status ok with file, status fetching with a fetch_id to call again with, or status failed with the reason.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "fetch_id": {
+            "description": "The fetch_id of a download a previous call left running, to keep waiting on it.",
+            "type": "string"
+          },
+          "max_mib": {
+            "default": 2048,
+            "description": "Largest body to accept, in MiB; a larger one fails and nothing is kept.",
+            "maximum": 1048576,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "url": {
+            "description": "The http or https URL to download. Leave it out when continuing with fetch_id.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "instructions": "plugins/ingest_fetch/TOOL.md",
+      "language": "rust",
+      "limits": {
+        "max_output_mib": 1,
+        "memory_mib": 64,
+        "wall_clock_secs": 600
+      },
+      "manifold": {
+        "child_process": true,
+        "crypto": false,
+        "env": {
+          "AllowList": [
+            "GENTS_INGEST_DIR",
+            "GENTS_INGEST_HEADERS"
+          ]
+        },
+        "fs": "None",
+        "http_timeout_ms": 20000,
+        "net": {
+          "OutboundHttp": [
+            "http://127.0.0.1:${GENTS_INGEST_WORKER_PORT:-18769}"
+          ]
+        }
+      },
+      "name": "ingest_fetch",
+      "service": {
+        "argv": [
+          "python3",
+          "{pack}/worker/ingest_worker.py",
+          "--port",
+          "${GENTS_INGEST_WORKER_PORT:-18769}"
+        ],
+        "optional": true,
+        "startup_timeout_secs": 30
+      },
+      "source": "plugins/ingest_fetch"
+    },
+    {
+      "artifact": "plugins/ingest_rows.afb",
+      "bind_dir": {
+        "access": "read",
+        "description": "The file to load, or the folder holding it; only folders the operator allowed for plugins can be bound.",
+        "input_field": "path",
+        "original_field": "path_original"
+      },
+      "data": {
+        "collections": [
+          "IngestDataset"
+        ],
+        "ops": [
+          "query",
+          "insert"
+        ],
+        "stamped": {}
+      },
+      "description": "Reads one JSON, NDJSON, CSV or TSV file. op profile works out its structure (a typed column per field, the key, the DefraDB type), records it as the IngestDataset row and returns the pack that declares the collection and its writer plugin. op read returns the next batch of rows as those typed columns.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "profile: UTC timestamp recorded as profiled_at; defaults to now.",
+            "type": "string"
+          },
+          "collection": {
+            "description": "profile: the collection to file the rows in; defaults to the dataset_id in capitals, such as StarlinkGp.",
+            "pattern": "^[A-Z][A-Za-z0-9]{0,63}$",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "read: next.cursor of the previous read, to continue where it stopped.",
+            "type": "object"
+          },
+          "dataset_id": {
+            "description": "The dataset's name. Use a new one for every file or version of a file.",
+            "pattern": "^[a-z0-9][a-z0-9_.:-]{0,63}$",
+            "type": "string"
+          },
+          "file": {
+            "description": "The file's name inside the folder path names, when path is a folder.",
+            "type": "string"
+          },
+          "file_sha256": {
+            "description": "profile: file.sha256 from ingest_fetch, recorded on the dataset so its rows trace back to the downloaded file.",
+            "type": "string"
+          },
+          "format": {
+            "default": "auto",
+            "description": "auto goes by the file name's extension. json is one top-level array; ndjson one JSON value per line; csv and tsv take their first record as column names.",
+            "enum": [
+              "auto",
+              "json",
+              "ndjson",
+              "csv",
+              "tsv"
+            ],
+            "type": "string"
+          },
+          "key": {
+            "description": "profile: the field that identifies a row; defaults to the first Int or String field present in every row and never repeated.",
+            "type": "string"
+          },
+          "limit": {
+            "default": 100,
+            "description": "read: most rows to return.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_depth": {
+            "default": 2,
+            "description": "profile: how many levels of nested objects become columns of their own; deeper objects are kept whole as JSON.",
+            "maximum": 6,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "op": {
+            "description": "profile reads the whole file and returns its structure and the pack that declares its collection. read returns the next batch of typed rows for the dataset's writer plugin.",
+            "enum": [
+              "profile",
+              "read"
+            ],
+            "type": "string"
+          },
+          "path": {
+            "description": "The file to read (file.path from ingest_fetch), or a folder the operator allowed for plugins when file names the file inside it.",
+            "type": "string"
+          },
+          "path_original": {
+            "description": "Set by the host to the real path of what path names; leave it out.",
+            "type": "string"
+          },
+          "schema": {
+            "description": "read: the dataset's fields array, when the host offers no data access to look it up.",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "path",
+          "dataset_id"
+        ],
+        "type": "object"
+      },
+      "instructions": "plugins/ingest_rows/TOOL.md",
+      "language": "rust",
+      "limits": {
+        "max_output_mib": 4,
+        "memory_mib": 1024,
+        "wall_clock_secs": 900
+      },
+      "name": "ingest_rows",
+      "source": "plugins/ingest_rows"
+    }
+  ],
+  "schemas": [
+    "schemas/ingest_dataset.graphql",
+    "schemas/ingest_file.graphql"
+  ],
+  "tags": [
+    "data",
+    "ingest"
+  ],
+  "version": "0.1.0"
+}

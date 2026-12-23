@@ -1,0 +1,10 @@
+{
+  "input": {
+    "path": "rows.json",
+    "dataset_id": "d"
+  },
+  "expect": {
+    "status": "failed",
+    "error": "op must be profile, to work out a file's structure, or read, to take its next rows"
+  }
+}

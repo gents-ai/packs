@@ -1,0 +1,25 @@
+{
+  "tools": [
+    {
+      "datastore": {
+        "defra_query_collections": [
+          "IngestFile",
+          "IngestDataset"
+        ],
+        "enable_defra_query": true
+      },
+      "display_name": "Ingest tools: download files and read their rows as typed columns",
+      "integrations": {
+        "plugins": [
+          {
+            "plugin": "gents/ingest_fetch"
+          },
+          {
+            "plugin": "gents/ingest_rows"
+          }
+        ]
+      },
+      "tools_id": "ingest-tools"
+    }
+  ]
+}
