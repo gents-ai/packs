@@ -1,8 +1,11 @@
 name: Publish tested packs
 
-# Every successful push CI run on master publishes the packs it built whose
-# manifest version the registry does not have yet, so the registry follows
-# master. A version already published is skipped: bump it to publish changes.
+# Every push CI run on master publishes the packs it tested and built on Linux
+# x64 whose manifest version the registry does not have yet, so the registry
+# follows master. The run need not be green: a pack is published on its own
+# Linux x64 job, whatever the other packs and the other runners did. A version
+# already published is skipped: bump it to publish changes. The job fails,
+# naming the pack, when master has a version the run could not publish.
 on:
   workflow_run:
     workflows: [CI]
@@ -11,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       ci_run_id:
-        description: Successful CI run on the current master commit (artifacts must still exist)
+        description: Finished CI run on the current master commit (artifacts must still exist)
         required: true
         type: string
       packs:
@@ -35,7 +38,6 @@ jobs:
   publish:
     if: >-
       github.event_name == 'workflow_dispatch' || (
-        github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
@@ -56,7 +58,7 @@ jobs:
           [[ "$CI_RUN_ID" =~ ^[0-9]+$ ]] || exit 1
           gh api "repos/$GH_REPO/actions/runs/$CI_RUN_ID" > run.json
           jq -e --arg repo "$GH_REPO" '
-            .conclusion == "success" and .head_branch == "master" and
+            .status == "completed" and .head_branch == "master" and
             .head_repository.full_name == $repo and
             .path == ".github/workflows/ci.yml"
           ' run.json >/dev/null
@@ -69,15 +71,19 @@ jobs:
             exit 0
           fi
           echo "sha=$master_sha" >> "$GITHUB_OUTPUT"
-          # The run's surviving artifacts name the packs that can be published.
-          # They never say which packs exist: an artifact expires.
+          # A pack's Linux x64 job uploads its pack only after its tests pass
+          # (ci.yml), so the run's surviving artifacts name the packs that can
+          # be published. They never say which packs exist: an artifact expires.
           BUILT_PACKS="$(gh api --paginate "repos/$GH_REPO/actions/runs/$CI_RUN_ID/artifacts" \
             --jq '.artifacts[].name | select(test("^pack-.+-Linux$")) | sub("^pack-"; "") | sub("-Linux$"; "")' \
             | sort -u | xargs)"
-          [[ -n "$BUILT_PACKS" ]] || { echo 'The run built no packs.' >&2; exit 1; }
+          [[ -n "$BUILT_PACKS" ]] || { echo "CI run $CI_RUN_ID holds no tested pack build, so nothing is published from it." >&2; exit 1; }
           PACK_NAMES="${PACK_NAMES:-$BUILT_PACKS}"
           for pack in $BUILT_PACKS $PACK_NAMES; do
             [[ "$pack" =~ ^[a-z][a-z0-9_]*$ ]] || { echo 'Invalid pack name.' >&2; exit 1; }
+          done
+          for pack in $PACK_NAMES; do
+            [[ " $BUILT_PACKS " == *" $pack "* ]] || { echo "CI run $CI_RUN_ID holds no tested build of $pack." >&2; exit 1; }
           done
           echo "BUILT_PACKS=$BUILT_PACKS" >> "$GITHUB_ENV"
           echo "PACK_NAMES=$PACK_NAMES" >> "$GITHUB_ENV"
@@ -183,7 +189,8 @@ jobs:
           shopt -s nullglob
           manifests=(master/packs/core/*/manifest.json master/packs/experimental/*/manifest.json)
           (( ${#manifests[@]} )) || { echo 'The master checkout holds no pack manifest; nothing is yanked.' >&2; exit 1; }
-          LIVE_PACKS="$(jq -r 'select((.namespace // "gents") == "gents") | .name' "${manifests[@]}" | sort -u | xargs)"
+          jq -r 'select((.namespace // "gents") == "gents") | "\(.name) \(.version)"' "${manifests[@]}" | sort -u > master-packs.txt
+          LIVE_PACKS="$(cut -d' ' -f1 master-packs.txt | xargs)"
           [[ -n "$LIVE_PACKS" ]] || { echo 'The master checkout names no gents pack; nothing is yanked.' >&2; exit 1; }
           for pack in $LIVE_PACKS; do
             [[ "$pack" =~ ^[a-z][a-z0-9_]*$ ]] || { echo 'Invalid pack name on master.' >&2; exit 1; }
@@ -202,3 +209,32 @@ jobs:
               gents-bin/gents config pack yank "gents/$pack@$version" --registry "$REGISTRY"
             done
           done
+
+      # The registry follows master only when it has every version master has.
+      # A pack the run holds no tested build of (its Linux x64 job failed or
+      # never ran) was not published above, which fails the job when the
+      # registry lacks the version master has. A run for named packs publishes
+      # those alone and skips this.
+      - name: Fail when master has a version the registry lacks
+        if: steps.source.outputs.stale != 'true' && !inputs.packs
+        run: |
+          set -euo pipefail
+          missing=()
+          while read -r pack version; do
+            [[ " $BUILT_PACKS " == *" $pack "* ]] && continue
+            [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "Invalid version of $pack on master." >&2; exit 1; }
+            status="$(curl -sS -o /dev/null -w '%{http_code}' "$REGISTRY/api/v1/packs/gents/$pack/$version")"
+            case "$status" in
+              200) ;;
+              404)
+                echo "::error::gents/$pack@$version is not published: CI run $CI_RUN_ID holds no tested build of it. Its Linux x64 job must pass first."
+                missing+=("$pack@$version") ;;
+              *)
+                echo "::error::Checking gents/$pack@$version on the registry returned HTTP $status."
+                missing+=("$pack@$version") ;;
+            esac
+          done < master-packs.txt
+          if (( ${#missing[@]} )); then
+            echo "Not published: ${missing[*]}" >&2
+            exit 1
+          fi
