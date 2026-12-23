@@ -352,7 +352,10 @@ pack's suite as its own job, on every push, pull request and daily. A pack
 with plugins compiles them to `wasm32-wasip1` in its job, with the compiler
 `rust-toolchain.toml` pins. Compiled plugins embed build paths, so a pack's
 digest is stable per build machine; the artifact to publish is the one CI
-builds.
+builds. After each push run on master, `.github/workflows/publish.yml`
+publishes every pack whose Linux x64 job passed and whose version the
+registry does not have yet, and fails when master has a version it could not
+publish.
 
 ## Proofs
 

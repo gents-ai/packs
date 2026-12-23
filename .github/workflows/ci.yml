@@ -198,6 +198,9 @@ jobs:
   scenarios:
     name: Check live scenario packs
     needs: [resolve, gents]
+    # Needs the Linux x64 CLI only, so a failed CLI build on another runner
+    # (a hosted macOS runner is at times never assigned) does not skip it.
+    if: ${{ !cancelled() && needs.resolve.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -281,7 +284,11 @@ jobs:
   pack:
     name: ${{ matrix.pack.tier }}/${{ matrix.pack.name }} (${{ matrix.os }})
     needs: [resolve, gents]
-    if: needs.resolve.outputs.packs != '[]'
+    # A leg needs the CLI of its own runner only. When the CLI build of one
+    # runner fails (a hosted macOS runner is at times never assigned), the legs
+    # of the other runners still run and that runner's legs fail at the
+    # download, so publish.yml still gets the packs tested on Linux x64.
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.packs != '[]' }}
     runs-on: ${{ matrix.os }}
     # The ocr pack links two OCR models and a PDF renderer: its wasm build and
     # native tests need more than the 20 minutes every other pack fits in.
