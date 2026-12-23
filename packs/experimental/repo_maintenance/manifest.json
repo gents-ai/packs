@@ -70,8 +70,22 @@
   "manifest_version": 1,
   "name": "repo_maintenance",
   "namespace": "gents",
+  "schemas": [
+    "schemas/maintenance_area.graphql",
+    "schemas/maintenance_candidate.graphql",
+    "schemas/maintenance_execution_result.graphql",
+    "schemas/maintenance_execution_summary.graphql",
+    "schemas/maintenance_finding.graphql",
+    "schemas/maintenance_job.graphql",
+    "schemas/maintenance_pull_request.graphql",
+    "schemas/maintenance_report.graphql",
+    "schemas/maintenance_scan_result.graphql",
+    "schemas/maintenance_verdict.graphql",
+    "schemas/maintenance_verification_summary.graphql",
+    "schemas/maintenance_work_package.graphql"
+  ],
   "tags": [
     "example"
   ],
-  "version": "1.1.2"
+  "version": "1.1.3"
 }
