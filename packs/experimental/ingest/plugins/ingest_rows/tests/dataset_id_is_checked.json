@@ -1,0 +1,11 @@
+{
+  "input": {
+    "op": "profile",
+    "path": "rows.json",
+    "dataset_id": "Not Valid"
+  },
+  "expect": {
+    "status": "failed",
+    "error": "dataset_id must be 1 to 64 characters of a-z, 0-9, _ - . : and start with a letter or digit"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "input": {
+    "service": {
+      "status": "unavailable",
+      "error": "python3: not found",
+      "code_executed": false
+    },
+    "url": "https://example.org/rows.json"
+  },
+  "expect": {
+    "status": "failed",
+    "error": "the download worker did not start: python3: not found"
+  }
+}

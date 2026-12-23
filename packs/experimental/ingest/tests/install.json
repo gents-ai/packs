@@ -1,0 +1,12 @@
+{
+  "install": {
+    "documents": [
+      "Tools/ingest-tools"
+    ],
+    "plugins": [
+      "ingest_fetch",
+      "ingest_rows"
+    ],
+    "slots": []
+  }
+}

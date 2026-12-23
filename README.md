@@ -413,6 +413,7 @@ and is not published from this repository.
 | [defra_migration](packs/experimental/defra_migration/README.md) | Rewrite SQLite application storage for embedded DefraDB and rehearse the on-device upgrade |
 | [docs](packs/experimental/docs/README.md) | Headless document revisions and reviewable agent suggestions |
 | [eval_author](packs/experimental/eval_author/README.md) | Drafts an eval definition with the operator (gents utils eval init) |
+| [ingest](packs/experimental/ingest/README.md) | Download a file of any size, infer its structure and file its rows in a typed collection made for it |
 | [prompt_proposer](packs/experimental/prompt_proposer/README.md) | Rewrites a behavior's instruction from training feedback |
 | [repo_maintenance](packs/experimental/repo_maintenance/README.md) | Repository work through reviewed PR |
 | [security_scan](packs/experimental/security_scan/README.md) | Whole-codebase discovery and verification |
