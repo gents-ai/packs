@@ -166,22 +166,36 @@ answers `status: "ok"` with `file`, `"fetching"` with a `fetch_id`, or
 What the pack is for, and where its edges are. Every "no" below is a
 decision, with its reason and what to do instead.
 
-### Requirements
+### Functional requirements
+
+What the pack does.
 
 | # | The pack must | Status |
 | --- | --- | --- |
-| R1 | Take a file of any size: bounded by disk and `max_mib`, never by a plugin's memory | Met |
-| R2 | Take a whole list from an API that pages with `Link: rel="next"` | Met |
-| R3 | Survive an interruption: a cut download resumes, a stopped load continues from its cursor, a repeated batch writes nothing twice | Met |
-| R4 | Reach public addresses only, and send no credentials the operator did not set | Met |
-| R5 | Need no schema from anyone: types and key come from reading every row | Met |
-| R6 | Store one document per row in a typed collection with a unique index | Met |
-| R7 | Let any stored value be traced to its dataset, its file's hash and its URL | Met |
-| R8 | Parse untrusted content only inside the sandbox; the worker moves bytes and never interprets them, except to split a paged list into rows | Met |
-| R9 | Run on a stock gents runtime, with no change to gents | Met |
-| R10 | Refresh a stored dataset when its source changes | Not met, on purpose: see Updating |
-| R11 | Load millions of rows in reasonable time | Not met: see Loading |
-| R12 | Let the caller choose which columns to keep, or add derived ones | Not met, on purpose: see Structure |
+| F1 | Download the file at an http or https URL into the node's ingest folder | Met |
+| F2 | Download every page of a list that pages with `Link: rel="next"`, as one file | Met |
+| F3 | Read rows from a JSON array, a JSON object wrapping one array, NDJSON, CSV and TSV | Met |
+| F4 | Work out a type for every column and a key for the rows from the rows alone, with no schema supplied | Met |
+| F5 | Create a collection of that type and store one document per row in it, under a unique index | Met |
+| F6 | Record, for every dataset, its source URL, its file's SHA-256, and the structure that was inferred | Met |
+| F7 | Continue an interrupted download, and continue an interrupted load from where it stopped | Met, except across a worker restart: see Fetching |
+| F8 | Refresh a stored dataset when its source changes | Not met, on purpose: see Updating |
+| F9 | Let the caller choose which columns to keep, or add derived ones | Not met, on purpose: see Structure |
+
+### Non-functional requirements
+
+How well, how safely, and within what.
+
+| # | Quality | The pack must | Status |
+| --- | --- | --- | --- |
+| N1 | Size | Take a file of any size: bounded by disk and `max_mib`, with no stage holding the whole file in memory | Met for fetch and read (an 8 MiB window). The profile keeps per-column statistics, not rows |
+| N2 | Network safety | Reach public addresses only, on every hop, and send no credentials the operator did not set | Met |
+| N3 | Isolation | Parse untrusted content only inside the sandbox; the worker moves bytes and interprets none, except to split a paged list into rows | Met |
+| N4 | Idempotence | Write nothing twice when a fetch or a batch is repeated | Met |
+| N5 | Replication | Keep every stored document small enough to sync between nodes: a row is at most 1 MiB, against a 16 MiB transport limit | Met |
+| N6 | Compatibility | Run on a stock gents runtime with no change to gents, and a worker that needs only `python3` | Met |
+| N7 | Throughput | Load millions of rows in reasonable time | Not met: about 140 rows a second on the node, and 3,200 rows a `script` call. See Loading |
+| N8 | Correctness of types | Give a column a type only if every value in the file fits it | Met: no sampling. The cost is in Structure |
 
 ### Fetching
 
