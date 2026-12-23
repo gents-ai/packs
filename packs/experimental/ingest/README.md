@@ -1,99 +1,105 @@
 # Ingest
 
-Structured data ingestion. Download a file of any size, work out its structure
-from the data, and file its rows in a typed DefraDB collection made for it.
+Your agent needs a dataset, not a web page: a satellite catalogue, a radio
+licence register, every pull request of a repository. A web fetch gives it one
+truncated blob of text. Ingest gives it a typed DefraDB collection it can
+filter, sort and count, built from the data with no schema written by anyone.
 
-No schema is written by hand. `ingest_rows` reads every row, decides a type for
-each column and a key for the rows, and returns a small pack that declares the
-collection and a plugin to write into it.
+```
+"Ingest https://db.satnogs.org/api/transmitters/?format=json as
+ satnogs-transmitters, then list the live transmitters between 435 and 438 MHz."
+```
 
-## The steps
+On a node with this pack, that request ends with a `SatnogsTransmitters`
+collection of 5,224 documents, keyed on `uuid`, where `downlink_low` is an
+`Int`, `alive` a `Boolean` and `updated` a `DateTime`, and with this answered
+in under a second:
 
-1. **Fetch.** `ingest_fetch` asks the pack's download worker for a URL. The
-   worker streams the body into the ingest folder and names it by its SHA-256.
-2. **Profile.** `ingest_rows` with `op: "profile"` reads the whole file and
-   returns the dataset's structure and the files of a pack for it.
-3. **Install the dataset pack.** Write those files to a folder, then run
-   `gents config pack build` and `gents config pack install --grant-authority`
-   on it. That creates the typed collection and the dataset's writer plugin.
-4. **Read and write, repeated.** `ingest_rows` with `op: "read"` returns up to
-   100 typed rows and a cursor. Pass the rows unchanged to the writer. Repeat
-   with the cursor until `done`.
+```json
+{"argv": ["query", "find"], "options": {
+  "collection": "SatnogsTransmitters",
+  "fields": ["description", "mode", "downlink_low", "norad_cat_id"],
+  "filter": {"alive": {"_eq": true}, "downlink_low": {"_ge": 435000000, "_le": 438000000}},
+  "order": [{"downlink_low": "ASC"}], "limit": 5}}
+```
 
-A plugin can write only to collections its own pack declares, which is why each
-dataset gets a pack of its own. An agent with a shell can run step 3 itself.
+## When to reach for it
 
-## Setting it up
-
-- Install with `--grant-authority`. `ingest_fetch` starts a worker process and
-  reaches it over loopback HTTP; `ingest_rows` asks for nothing but a bound
-  folder.
-- The worker needs `python3` on the runtime's `PATH`. It uses the standard
-  library only.
-- Set `GENTS_INGEST_DIR` in the runtime's environment to the folder downloads
-  go to (default `~/gents-ingest`), and allow that folder for plugins:
-  `gents config pack plugin dirs add <folder>`.
-- Optional: `GENTS_INGEST_HEADERS` holds headers the worker sends to a named
-  host over HTTPS, as JSON, for a source that needs a token:
-  `{"api.github.com": {"Authorization": "Bearer ..."}}`.
-- Wire the two plugins into the agent that will use them:
-  `gents config pack wire gents/ingest_fetch --agent <agent>`, and the same
-  for `gents/ingest_rows`. Wire each dataset's writer the same way after
-  installing its pack.
-
-## `ingest_fetch`
-
-| Input | Meaning |
+| You have | Ingest does |
 | --- | --- |
-| `url` | The http or https URL to download |
-| `max_mib` | Largest body to accept; default 2048 |
-| `fetch_id` | Continue waiting on a download a previous call left running |
+| A file too big to fetch as a page (the host stops a plugin's fetch at 1 MiB) | Downloads any size to disk through its own worker, resuming if cut off |
+| An API that answers a page at a time (GitHub, GitLab) | Follows `rel="next"` to the last page and keeps the whole list |
+| A source that rate-limits | Waits out the limit and carries on |
+| JSON, NDJSON, CSV or TSV with no schema | Works out a type per column and a key, from every row |
+| Rows wrapped in an object, comment lines, `-` for "no value" | Reads through them |
+| Numbers you want to compare and dates you want to order | Stores them as `Int`, `Float`, `DateTime`, not text |
 
-It answers `status: "ok"` with `file` (`path`, `name`, `bytes`, `sha256`,
-`pages`, `content_type`, `final_url`, `fetched_at`) and writes one `IngestFile`
-row; `status: "fetching"` with a `fetch_id` when the download outlasts the call;
-or `status: "failed"` with the reason.
+It is not for prose. A PDF, an HTML page or a document belongs to `ocr` or
+`web`. Ingest still helps there as a downloader: `ingest_fetch` leaves the file
+in a folder those packs can read.
 
-What the worker does:
+## What an ingest looks like
 
-- **Any size.** The body goes to disk as it arrives. A transfer that is cut off
-  resumes with a range request where the server allows one, and starts over
-  where it does not.
-- **Paged lists.** A JSON answer that names a next page
-  (`Link: <...>; rel="next"`, as GitHub and GitLab send) is followed to the last
-  page on the same host. All rows are written, one per line, as a single NDJSON
-  file.
-- **Rate limits.** A 403 or 429 that names a wait is waited out, up to about an
-  hour at a time; the `fetching` answer says what it is waiting for.
-- **Public addresses only.** Every hop, redirects included, is refused if its
-  host resolves to an internal address, and the connection goes to the address
-  that was checked. `--allow-host HOST:PORT` on the worker admits one on
-  purpose.
-- **No credentials** except the headers the operator set for a host.
+Four steps, which the agent runs itself. The run above took about a minute.
 
-## `ingest_rows`
+1. **Fetch.** `ingest_fetch` with the URL. The worker saves the body in the
+   ingest folder under its SHA-256 and the call returns `file.path`.
+2. **Profile.** `ingest_rows` with `op: "profile"`, the path and a
+   `dataset_id`. It reads every row and returns the collection name, the key,
+   the type of every column, and the files of a small pack for this dataset.
+3. **Install that pack.** The agent writes the files to a folder, runs
+   `gents config pack build`, installs the result with `--grant-authority`,
+   and wires it to itself with `config pack wire <pack name>`. The collection
+   and a writer plugin for it now exist.
+4. **Load.** In one `script` call the agent loops: `ingest_rows` with
+   `op: "read"` returns up to 100 typed rows and a cursor; the writer inserts
+   them; repeat until `done`.
 
-Reads a JSON array, a JSON object that wraps one array of rows, NDJSON, CSV or
-TSV. `path` names the file, or a folder with `file` naming the file inside it;
-only folders the operator allowed for plugins can be read.
+Step 3 exists because a plugin may write only to collections its own pack
+declares. The dataset's pack is how a collection nobody planned for gets a
+writer.
 
-### `op: "profile"`
+Three things every caller should know, each learned from a real run:
 
-| Input | Meaning |
-| --- | --- |
-| `dataset_id` | The dataset's name; use a new one for each file or version |
-| `format` | `auto` (by extension), `json`, `ndjson`, `csv` or `tsv` |
-| `collection` | The collection to create; default is the id in capitals, `starlink-gp` to `StarlinkGp` |
-| `key` | The field that identifies a row; default is chosen as below |
-| `max_depth` | Levels of nested objects that become columns; default 2 |
-| `file_sha256` | `file.sha256` from the fetch, recorded on the dataset |
+- **Wire after install.** `install --wire` records the writer but it is not
+  callable until `config pack wire`, and then only from the next top-level
+  call.
+- **Parse the script's input.** `script` hands `input` over as a JSON string.
+  Read a cursor from it unparsed and it is undefined, and the loop starts
+  again from the first row.
+- **32 batches per script call.** A `script` call makes at most 64 tool calls,
+  and a batch is two. That is 3,200 rows; return the cursor and call again for
+  more.
 
-It returns `dataset` (collection, key, rows, the field table, the type as SDL,
-the writer's name) and `pack.files`, and writes the `IngestDataset` row.
+A repeated batch does no harm: rows carry their position in the file, and the
+writer leaves an already-stored key alone.
 
-How a column gets its type, first rule that every value satisfies:
+## What you can ask afterwards
 
-| Every value is | Type |
+Everything is an ordinary collection, so the `db` tool, GraphQL and views all
+work on it. The dataset's own record says what was inferred:
+
+```json
+{"argv": ["query", "find"], "options": {"collection": "IngestDataset",
+  "fields": ["dataset_id", "collection", "key", "rows", "fields", "sdl", "file_sha256"],
+  "filter": {"dataset_id": {"_eq": "satnogs-transmitters"}}}}
+```
+
+| Collection | One per | Holds |
+| --- | --- | --- |
+| `IngestFile` | download | where it came from, its SHA-256, size and pages, and where it sits on disk |
+| `IngestDataset` | ingested file | the collection, the key, the row count, every column's type, the type as SDL |
+| the dataset's own | row | a typed column per field, and `ingest_seq`, its position in the file |
+
+So a number in an answer traces back: row, to dataset, to the file's hash, to
+the URL it was fetched from. The documents sync between nodes like any others;
+the raw file stays on the node that fetched it.
+
+## How the structure is decided
+
+For each column, the first rule every value satisfies:
+
+| Every value is | Column type |
 | --- | --- |
 | true or false | `Boolean` |
 | a whole number | `Int` |
@@ -102,69 +108,71 @@ How a column gets its type, first rule that every value satisfies:
 | text | `String` |
 | an array, or a mix of kinds | `JSON` (`String` in CSV and TSV) |
 
-Before that, empty values and empty arrays count as no value, and so do markers
-such as `-`, `N/A` and `null` in a column whose other values are all numbers or
-booleans. The field table records those markers as the column's `null_values`.
+- **Missing values.** Empty values and empty arrays are no value. So are
+  markers such as `-`, `N/A` and `null`, in a column whose other values are
+  all numbers or booleans.
+- **Text files.** A CSV value is read for what it spells: `461000000` is a
+  whole number, while `00123` and `+5` stay text.
+- **Nested objects** open into a column per leaf, `user.login` becoming
+  `user_login`, two levels deep unless `max_depth` says otherwise. Deeper
+  objects and all arrays are kept whole as JSON.
+- **The key** is the first `Int` or `String` column present in every row and
+  never repeated, preferring one named `id`, then one ending in `id`. It gets
+  the unique index. A file with no such column is keyed on `ingest_seq`.
 
-In CSV and TSV every value arrives as text and is read for what it spells:
-`461000000` is a whole number, `00123` and `+5` stay text. A header line that
-starts with `#` and one-field `#` comment lines are understood, and padded
-values are trimmed.
+The caller can override the collection name, the key and the depth. Tried on
+five live sources, this typed 79 of 89 columns of Finland's transmitter
+register and 18 of 43 of Ofcom's licence register with no hints.
 
-Nested objects are opened into one column per leaf, named by the path
-(`user.login` becomes `user_login`), down to `max_depth` levels; anything
-deeper, and every array, is kept whole as JSON.
+## Setting it up on a node
 
-The key is the first `Int` or `String` column present in every row and never
-repeated, preferring one named `id` and then one whose name ends in `id`. It
-carries the collection's unique index. With no such column, the row's position
-(`ingest_seq`) does. Rows always carry `ingest_seq`.
+1. Install the pack with `--grant-authority`: `ingest_fetch` starts a worker
+   process and talks to it over loopback.
+2. Put `python3` on the runtime's `PATH`. The worker uses only the standard
+   library.
+3. Choose the ingest folder: set `GENTS_INGEST_DIR` in the runtime's
+   environment (default `~/gents-ingest`) and allow it for plugins with
+   `gents config pack plugin dirs add <folder>`.
+4. Wire both tools into the agent:
+   `gents config pack wire gents/ingest_fetch --agent <agent>`, and the same
+   for `gents/ingest_rows`. The agent also needs `script`, a shell, and the
+   right to install packs.
+5. Optional, for a source that wants a token: `GENTS_INGEST_HEADERS` is JSON
+   naming headers per host, sent to that host over HTTPS only:
+   `{"api.github.com": {"Authorization": "Bearer ..."}}`.
 
-### `op: "read"`
+The worker reaches public addresses only. Every hop, redirects included, is
+refused if its host resolves to an internal address, and the connection goes
+to the address that was checked.
 
-| Input | Meaning |
-| --- | --- |
-| `dataset_id` | The profiled dataset |
-| `cursor` | `next.cursor` of the previous read |
-| `limit` | Most rows to return; default and maximum 100 |
-| `schema` | The dataset's `fields`, when the host offers no data access to look them up |
+## Reference
 
-It returns `rows`, `rows_read`, `rows_total`, `done` and `next.cursor`. A batch
-also stops at about 1 MiB. Reading the same cursor twice returns the same rows,
-and the writer leaves an already-stored key alone, so a repeated batch writes
-nothing twice.
+**`ingest_fetch`** takes `url`, optionally `max_mib` (default 2048), or
+`fetch_id` to keep waiting on a download a previous call left running. It
+answers `status: "ok"` with `file`, `"fetching"` with a `fetch_id`, or
+`"failed"` with the reason.
 
-A row that no longer fits the profiled schema (a new field, a value of another
-type) fails the read and names the row and field. Profile the file again under
-a new `dataset_id`.
+**`ingest_rows`, `op: "profile"`** takes `path` (or a folder in `path` and
+`file`), `dataset_id`, and optionally `format` (`auto`, `json`, `ndjson`,
+`csv`, `tsv`), `collection`, `key`, `max_depth` (1 to 6, default 2) and
+`file_sha256`. It returns `dataset` and `pack.files`.
 
-## What is stored
-
-| Collection | One per | Holds |
-| --- | --- | --- |
-| `IngestFile` | download | url, final_url, sha256, bytes, pages, content_type, path, fetched_at |
-| `IngestDataset` | profiled file | dataset_id, collection, key, rows, format, fields, sdl, writer, file_sha256 |
-| the dataset's collection | row | a typed column per field, and `ingest_seq` |
-
-The raw file stays in the ingest folder on the node that fetched it; the
-documents sync like any others.
+**`ingest_rows`, `op: "read"`** takes `path`, `dataset_id`, and optionally
+`cursor` and `limit` (up to 100). It returns `rows`, `rows_read`,
+`rows_total`, `done` and `next.cursor`.
 
 ## Limits
 
-- A plugin call writes at most 100 documents, and a `script` call makes at
-  most 64 tool calls, so one `script` call moves 32 batches, 3,200 rows. A
-  larger file takes several `script` calls, each returning the cursor for the
-  next. `script`'s `input` arrives as a JSON string: parse it before reading
-  the cursor from it.
-- After installing a dataset's pack, wire it to the calling agent with
-  `config pack wire <pack name>`; `install --wire` records the plugin but the
-  writer is not callable until that. It appears on the agent's next top-level
-  call.
-- Dates without a time zone, and dates in other styles, stay text.
-- One row may be at most 1 MiB once typed, and must end within 64 MiB of where
-  it starts.
-- The profile reads the whole file in one call, within the plugin's 900 s and
-  1 GiB of memory.
+- **Volume.** 100 rows a batch and 3,200 a `script` call. A register of
+  200,000 rows is about 64 `script` calls; a million-row file is not
+  practical yet.
+- **Dates.** A timestamp without a time zone, or in another style, stays text.
+- **Row size.** A row may be 1 MiB once typed, and must end within 64 MiB of
+  where it starts.
+- **A changed file.** A row with a new field or a value of another type fails
+  the read and names the row. Profile again under a new `dataset_id`.
+- **New versions.** Re-ingesting under the same `dataset_id` adds nothing to
+  rows already stored. A new version of a source is a new dataset.
 
 ## Tests
 
