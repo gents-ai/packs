@@ -5,6 +5,19 @@ licence register, every pull request of a repository. A web fetch gives it one
 truncated blob of text. Ingest gives it a typed DefraDB collection it can
 filter, sort and count, built from the data with no schema written by anyone.
 
+```mermaid
+flowchart LR
+    subgraph web["Web"]
+        source["Structured data"]
+    end
+    subgraph defradb["DefraDB"]
+        stored["Structured data"]
+    end
+    source -- HTTP --> stored
+    style web stroke-dasharray: 6 4, fill: none
+    style defradb stroke-dasharray: 6 4, fill: none
+```
+
 ```
 "Ingest https://db.satnogs.org/api/transmitters/?format=json as
  satnogs-transmitters, then list the live transmitters between 435 and 438 MHz."
