@@ -161,18 +161,89 @@ answers `status: "ok"` with `file`, `"fetching"` with a `fetch_id`, or
 `cursor` and `limit` (up to 100). It returns `rows`, `rows_read`,
 `rows_total`, `done` and `next.cursor`.
 
-## Limits
+## Requirements and edges
 
-- **Volume.** 100 rows a batch and 3,200 a `script` call. A register of
-  200,000 rows is about 64 `script` calls; a million-row file is not
-  practical yet.
-- **Dates.** A timestamp without a time zone, or in another style, stays text.
-- **Row size.** A row may be 1 MiB once typed, and must end within 64 MiB of
-  where it starts.
-- **A changed file.** A row with a new field or a value of another type fails
-  the read and names the row. Profile again under a new `dataset_id`.
-- **New versions.** Re-ingesting under the same `dataset_id` adds nothing to
-  rows already stored. A new version of a source is a new dataset.
+What the pack is for, and where its edges are. Every "no" below is a
+decision, with its reason and what to do instead.
+
+### Requirements
+
+| # | The pack must | Status |
+| --- | --- | --- |
+| R1 | Take a file of any size: bounded by disk and `max_mib`, never by a plugin's memory | Met |
+| R2 | Take a whole list from an API that pages with `Link: rel="next"` | Met |
+| R3 | Survive an interruption: a cut download resumes, a stopped load continues from its cursor, a repeated batch writes nothing twice | Met |
+| R4 | Reach public addresses only, and send no credentials the operator did not set | Met |
+| R5 | Need no schema from anyone: types and key come from reading every row | Met |
+| R6 | Store one document per row in a typed collection with a unique index | Met |
+| R7 | Let any stored value be traced to its dataset, its file's hash and its URL | Met |
+| R8 | Parse untrusted content only inside the sandbox; the worker moves bytes and never interprets them, except to split a paged list into rows | Met |
+| R9 | Run on a stock gents runtime, with no change to gents | Met |
+| R10 | Refresh a stored dataset when its source changes | Not met, on purpose: see Updating |
+| R11 | Load millions of rows in reasonable time | Not met: see Loading |
+| R12 | Let the caller choose which columns to keep, or add derived ones | Not met, on purpose: see Structure |
+
+### Fetching
+
+| Edge | What happens | Decision |
+| --- | --- | --- |
+| The server ignores range requests | A cut transfer starts over from the first byte | Handled |
+| The worker or runtime restarts mid-download | The partial file is discarded; the fetch must be asked for again | Accepted. Fetch state lives in the worker's memory to keep it small, and a download can be repeated |
+| The API pages by a token in the body, or by offset parameters | Only the first page is fetched | Not done. Following these needs knowledge of each API. Ask for one page that holds everything (`$top=10000`), or ingest another way |
+| A rate limit that states its wait (`Retry-After`, a reset time) | Waited out, up to about an hour a pause | Handled |
+| A refusal that states no wait (a bare 403) | The fetch fails | On purpose. Without a stated wait, a limit cannot be told from a refusal, and retrying a refusal is abuse |
+| The source needs a login, cookies or OAuth | Not possible | On purpose. Only headers the operator set per host are sent; the worker holds no session and runs no login |
+| The URL resolves to an internal address | Refused, on every hop | On purpose. The operator can admit one host with `--allow-host` |
+| The same URL is fetched again | Downloaded in full again; an unchanged body lands on the same file and writes no new row | Not done yet. No conditional request, no reuse of a held file: see Updating |
+| A compressed answer | gzip is decoded; any other content encoding fails | Handled for gzip |
+| An archive (`.zip`, `.tar`) | Saved as it is; `ingest_rows` cannot open it | Not done. Unpack it into the folder first |
+| A body over `max_mib` | The fetch fails and nothing is kept | On purpose: no half files |
+
+### Structure
+
+| Edge | What happens | Decision |
+| --- | --- | --- |
+| XML, spreadsheets, Parquet | Refused | Not done. `data_tables` reads spreadsheets; the rest need a converter first |
+| Rows inside a wrapping object | The object's first array is the rows | Handled |
+| Rows as an object keyed by id (`{"5": {...}, "6": {...}}`) | Refused | Not done yet; a known shape among open-data APIs |
+| A column that mixes kinds | `JSON`, or `String` in CSV and TSV | Handled |
+| A timestamp with no time zone, or a date in another style (`1957 Oct 4`) | Stays text | On purpose. Choosing a zone or a format would change what the data says |
+| `00123`, `+5` in a text file | Stay text | On purpose: these are codes, not counts |
+| No column is unique | Rows are keyed on `ingest_seq`, their position | Handled, with a cost: see Updating |
+| The natural key is several columns together | Not detected | Not done. Name one column with `key`, or accept `ingest_seq` |
+| The inferred key is not the one you would pick | The first unique column wins | Handled by override: pass `key` |
+| The type must hold for a file too large to read in one call | The profile reads every row, with no sampling, inside one call's 900 s and 1 GiB | On purpose. A sampled type can be wrong for a later row; the cost is a ceiling on file size |
+| Bytes that are not UTF-8 | Replaced in CSV and TSV; invalid JSON fails | Handled, lossy for text files |
+| You want fewer columns, renamed columns or computed ones | Every column found is kept, as named | Not done, on purpose for now. Filter or derive at query time, or with a view |
+| Thousands of columns | Untested | Unknown |
+
+### Loading
+
+| Edge | What happens | Decision |
+| --- | --- | --- |
+| Volume | 100 rows a batch, 3,200 a `script` call; 200,000 rows is about 64 `script` calls | Limited by the host: 100 writes a plugin call, 64 tool calls a script. Not solvable inside the pack |
+| A row over 1 MiB once typed, or not ending within 64 MiB | The read fails and names the row | On purpose: a batch has to pass through the caller |
+| The same batch is written twice, or two agents load one dataset | Stored keys are left alone | Handled; the second load is wasted work, not corruption |
+| A load stops partway | The collection holds a prefix of the file | Nothing marks a load finished. It is complete when the collection's count equals `IngestDataset.rows` |
+| The agent cannot install packs or has no shell | It cannot create the dataset's collection | A host rule: a plugin writes only to collections its own pack declares. Such an agent can fetch and profile, not load |
+
+### Updating
+
+| Edge | What happens | Decision |
+| --- | --- | --- |
+| The source changed and you ingest under the same `dataset_id` | New keys are added. Changed rows keep their old values, removed rows stay, and the dataset's record still describes the first file | Not supported, on purpose for now. The writer only inserts. Use a new `dataset_id` for each version: a snapshot, stored whole |
+| The same, for a dataset keyed on `ingest_seq` | Wrong: one row inserted upstream shifts every later row onto a taken position | Never reload these in place. Snapshot only |
+| You want to know whether the source changed | Fetch it and compare `sha256` with the last `IngestFile` | Not done: no conditional request, and no record of a fetch that found nothing new |
+| Rows removed upstream | Not noticed | Not done. A refresh would flag them, not delete them: a deleted row that reappears unchanged cannot be inserted again |
+| Old snapshots and old files | Kept until someone removes them | Not done: no retention. Remove a dataset's pack and delete its file by hand |
+
+### Operating
+
+| Edge | What happens | Decision |
+| --- | --- | --- |
+| Another node syncs the collections | It gets every row and record, not the raw file | On purpose. Rows are the product; the file is a cache on the node that fetched it |
+| `python3` is missing | `ingest_fetch` says the worker did not start; `ingest_rows` still works on files already there | Handled |
+| Many downloads at once | Four run together; a fifth is refused until one ends | On purpose |
 
 ## Tests
 
