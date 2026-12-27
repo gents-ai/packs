@@ -25,10 +25,11 @@ const TRIAGE = [
   { key: 'done', label: 'Done', kinds: ['finished'] },
 ]
 const KIND = {
-  failed: { label: 'Failed', variant: 'destructive' },
-  flag: { label: 'Flag', variant: 'secondary' },
-  finished: { label: 'Finished', variant: 'outline' },
+  failed: { label: 'Failed', tone: 'destructive' },
+  flag: { label: 'Flag' },
+  finished: { label: 'Finished' },
 }
+const QUESTION_KIND = { label: 'Question' }
 const ACTION = {
   acknowledge: { label: 'Acknowledge', hint: 'Mark it seen; it stays in the inbox', pending: 'Acknowledging…' },
   dismiss: { label: 'Dismiss', hint: 'Take it out of the inbox', pending: 'Dismissing…' },
@@ -225,6 +226,21 @@ export function agentName(agentDid, deployment) {
   return agentDid ? `${UNKNOWN_AGENT} …${agentDid.slice(-6)}` : UNKNOWN_AGENT
 }
 
+/** The title of the session a row came from, as the runtime lists it;
+    "Session" for one it does not list, and null for a row without one. */
+export function sessionTitle(sessionId, deployment) {
+  if (typeof sessionId !== 'string' || !sessionId) return null
+  const sessions = Array.isArray(deployment?.sessions) ? deployment.sessions : []
+  const title = sessions.find((candidate) => candidate?.sessionId === sessionId)?.title
+  return typeof title === 'string' && title.trim() ? title.trim() : 'Session'
+}
+
+/** The letter that stands for an Agent beside its rows. */
+export function initial(name) {
+  const letter = String(name ?? '').trim().charAt(0)
+  return letter ? letter.toUpperCase() : '?'
+}
+
 export function actionsFor(notice) {
   if (notice.status === 'open') return ['acknowledge', 'dismiss']
   if (notice.status === 'acknowledged') return ['dismiss']
@@ -288,49 +304,91 @@ function RowActions({ notice, pending, onAct }) {
   }, action))
 }
 
-function NoticeRow({ ctx, notice, now, deployment, pending, error, onAct }) {
-  const route = sessionRoute(notice)
-  const kind = KIND[notice.kind] ?? { label: notice.kind ?? 'Notice', variant: 'secondary' }
-  const expires = fullTime(notice.expires_at)
-  return jsxs('li', { className: `inbox-row inbox-${notice.status ?? 'unknown'}`, children: [
+/** A row that opens its session: the whole row is the link, by pointer or by
+    Enter and Space, and buttons inside it keep their own clicks. */
+export function rowLink(ctx, route, label) {
+  if (!route) return {}
+  const open = () => ctx.shell.navigate(route)
+  return {
+    role: 'link',
+    tabIndex: 0,
+    'aria-label': label,
+    onClick: (event) => { if (!event.target.closest('button')) open() },
+    onKeyDown: (event) => {
+      if (event.target !== event.currentTarget) return
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open() }
+    },
+  }
+}
+
+/** One row, laid out as the desktop's Mailbox rows were: who sent it, the
+    title, then its kind, the sender's name and the session it came from,
+    and the time at the end. `side` sits under the time. */
+function Row({ ctx, className, route, label, fresh, sender, title, kind, from, summary, note, error, time, side }) {
+  return jsxs('li', { className: `inbox-row ${className}${route ? ' inbox-link' : ''}`, ...rowLink(ctx, route, label), children: [
+    fresh ? jsx('span', { role: 'img', 'aria-label': 'New', className: 'inbox-new' }) : null,
+    jsx('span', { 'aria-hidden': true, className: 'inbox-avatar', children: initial(sender) }),
     jsxs('div', { className: 'inbox-row-main', children: [
-      jsx('span', { className: 'inbox-title', children: notice.title ?? notice.key ?? notice.notice_id }),
-      notice.summary ? jsx('p', { className: 'inbox-summary', children: notice.cut ? `${notice.summary}…` : notice.summary }) : null,
+      jsx('span', { className: 'inbox-title', children: title }),
       jsxs('div', { className: 'inbox-meta', children: [
-        jsx(Badge, { variant: kind.variant, children: kind.label }),
-        notice.status === 'acknowledged' ? jsx('span', { children: 'Seen' }) : null,
+        jsx('span', { className: kind.tone ? `inbox-kind inbox-kind-${kind.tone}` : 'inbox-kind', children: kind.label }),
+        note ? jsx('span', { children: note }) : null,
         jsx('span', { 'aria-hidden': true, children: '·' }),
-        jsx('span', { children: agentName(notice.agent_did, deployment) }),
-        route ? jsx('span', { 'aria-hidden': true, children: '·' }) : null,
-        route ? jsx(Button, { size: 'xs', variant: 'link', onClick: () => ctx.shell.navigate(route), children: 'Open session' }) : null,
+        jsx('span', { className: 'inbox-sender', children: sender }),
+        from ? jsx('span', { 'aria-hidden': true, children: '·' }) : null,
+        from ? jsx('span', { className: 'inbox-from', children: from }) : null,
       ] }),
+      summary ? jsx('p', { className: 'inbox-summary', children: summary }) : null,
       error ? jsx('p', { role: 'alert', className: 'inbox-row-error', children: error }) : null,
     ] }),
-    jsxs('div', { className: 'inbox-row-side', children: [
-      jsx('time', { className: 'inbox-time', dateTime: notice.created_at, title: [fullTime(notice.created_at), expires ? `expires ${expires}` : null].filter(Boolean).join(' · ') || undefined, children: ago(notice.created_at, now) }),
-      jsx('div', { className: pending ? 'inbox-row-actions inbox-pending' : 'inbox-row-actions', children: jsx(RowActions, { notice, pending, onAct }) }),
-    ] }),
+    jsxs('div', { className: 'inbox-row-side', children: [time, side] }),
   ] })
+}
+
+function NoticeRow({ ctx, notice, now, deployment, pending, error, onAct }) {
+  const title = notice.title ?? notice.key ?? notice.notice_id
+  const expires = fullTime(notice.expires_at)
+  return jsx(Row, {
+    ctx,
+    className: `inbox-${notice.status ?? 'unknown'}`,
+    route: sessionRoute(notice),
+    label: `Open the session of ${title}`,
+    fresh: notice.status === 'open',
+    sender: agentName(notice.agent_did, deployment),
+    title,
+    kind: KIND[notice.kind] ?? { label: notice.kind ?? 'Notice' },
+    note: notice.status === 'acknowledged' ? 'Seen' : null,
+    from: sessionTitle(notice.session_id, deployment),
+    summary: notice.summary ? (notice.cut ? `${notice.summary}…` : notice.summary) : null,
+    error,
+    time: jsx('time', { className: 'inbox-time', dateTime: notice.created_at, title: [fullTime(notice.created_at), expires ? `expires ${expires}` : null].filter(Boolean).join(' · ') || undefined, children: ago(notice.created_at, now) }, 'time'),
+    side: jsx('div', { className: pending ? 'inbox-row-actions inbox-pending' : 'inbox-row-actions', children: jsx(RowActions, { notice, pending, onAct }) }, 'side'),
+  })
 }
 
 function NoticeList({ rows, ...rest }) {
   return jsx('ul', { className: 'inbox-list', children: rows.map((notice) => jsx(NoticeRow, { notice, pending: rest.pending.get(notice.notice_id), error: rest.errors[notice.notice_id], ...rest }, notice.notice_id)) })
 }
 
+/** Where a question's answer goes: the page answers nothing. */
+export const ANSWER_IN_SESSION = 'Answer in its session'
+
 function QuestionRow({ ctx, question, now, deployment }) {
   const route = sessionRoute(question)
-  return jsxs('li', { className: 'inbox-row inbox-open inbox-question', children: [
-    jsxs('div', { className: 'inbox-row-main', children: [
-      jsx('span', { className: 'inbox-title', children: question.title ?? 'Question' }),
-      question.prompt ? jsx('p', { className: 'inbox-summary', children: question.prompt }) : null,
-      jsxs('div', { className: 'inbox-meta', children: [
-        jsx('span', { children: agentName(question.asker_did, deployment) }),
-        route ? jsx('span', { 'aria-hidden': true, children: '·' }) : null,
-        route ? jsx(Button, { size: 'xs', variant: 'link', onClick: () => ctx.shell.navigate(route), children: 'Open session' }) : null,
-      ] }),
-    ] }),
-    jsx('div', { className: 'inbox-row-side', children: jsx('time', { className: 'inbox-time', dateTime: question.created_at, title: fullTime(question.created_at), children: ago(question.created_at, now) }) }),
-  ] })
+  const title = question.title ?? 'Question'
+  return jsx(Row, {
+    ctx,
+    className: 'inbox-open inbox-question',
+    route,
+    label: `Open the session to answer ${title}`,
+    sender: agentName(question.asker_did, deployment),
+    title,
+    kind: QUESTION_KIND,
+    from: sessionTitle(question.session_id, deployment),
+    summary: question.prompt,
+    time: jsx('time', { className: 'inbox-time', dateTime: question.created_at, title: fullTime(question.created_at), children: ago(question.created_at, now) }, 'time'),
+    side: route ? jsx('span', { className: 'inbox-answer-where', children: ANSWER_IN_SESSION }, 'side') : null,
+  })
 }
 
 /** The open questions put to the reader, above the notices. Each opens the
