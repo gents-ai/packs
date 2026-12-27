@@ -9,7 +9,8 @@ use std::io::{Read, Write};
 
 use serde_json::{Map, Value, json};
 
-const MAX_INPUT_BYTES: usize = 512 * 1024;
+const MAX_INPUT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_TIMEOUT_SECS: u64 = 480;
 const MAX_DETAIL_CHARS: usize = 512;
 const REQUEST_ID: &str = "xcode";
 const ALLOWED_OPS: [&str; 7] = [
@@ -64,6 +65,18 @@ fn failure(input: &Value, error: String) -> Value {
             } else {
                 "Fix the input arguments or call op=help with topic=overview or setup. This call did not contact Xcode."
             }
+        }
+    })
+}
+
+fn indeterminate_failure(error: String) -> Value {
+    json!({
+        "response": {
+            "status": "error",
+            "error": error,
+            "phase": "transport",
+            "code_executed": Value::Null,
+            "next": "Input payload could not be decoded safely (it may have been a continuation after dispatch). Call op=status or op=doctor and inspect Xcode state before repeating any build, test, or write."
         }
     })
 }
@@ -253,8 +266,8 @@ fn run(input: &Value) -> Result<Value, String> {
         None | Some(Value::Null) => 180u64,
         Some(value) => value
             .as_u64()
-            .filter(|secs| (1..=600).contains(secs))
-            .ok_or("timeout_s must be an integer between 1 and 600")?,
+            .filter(|secs| (1..=MAX_TIMEOUT_SECS).contains(secs))
+            .ok_or_else(|| format!("timeout_s must be an integer between 1 and {MAX_TIMEOUT_SECS}"))?,
     };
 
     if obj.get("http_calls") != Some(&Value::Bool(true)) {
@@ -352,22 +365,24 @@ fn run(input: &Value) -> Result<Value, String> {
     ))
 }
 
+fn process_stdin(bytes: &[u8]) -> Value {
+    if bytes.len() > MAX_INPUT_BYTES {
+        return indeterminate_failure(format!(
+            "Input exceeds maximum size of {MAX_INPUT_BYTES} bytes"
+        ));
+    }
+    match serde_json::from_slice::<Value>(bytes) {
+        Ok(input) => run(&input).unwrap_or_else(|error| failure(&input, error)),
+        Err(_) => indeterminate_failure("Input must be valid JSON".into()),
+    }
+}
+
 fn main() -> std::io::Result<()> {
     let mut bytes = Vec::new();
     std::io::stdin()
         .take(MAX_INPUT_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
-    let output = if bytes.len() > MAX_INPUT_BYTES {
-        failure(
-            &Value::Null,
-            format!("Input exceeds maximum size of {MAX_INPUT_BYTES} bytes"),
-        )
-    } else {
-        match serde_json::from_slice::<Value>(&bytes) {
-            Ok(input) => run(&input).unwrap_or_else(|error| failure(&input, error)),
-            Err(_) => failure(&Value::Null, "Input must be valid JSON".into()),
-        }
-    };
+    let output = process_stdin(&bytes);
     std::io::stdout().write_all(output.to_string().as_bytes())
 }
 

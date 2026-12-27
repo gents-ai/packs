@@ -14,8 +14,7 @@ from pathlib import Path
 
 GENTS = os.environ.get("GENTS", "gents")
 HOME = os.environ["PACK_HOME"]
-PACK_ROOT = Path(__file__).resolve().parents[3]
-BRIDGE_TESTS = PACK_ROOT / "worker" / "test_xcode_bridge.py"
+TOOLS_DIR = Path(__file__).resolve().parent
 TOPICS = ("overview", "setup", "workflow", "tools", "recovery", "mcp_http")
 
 
@@ -51,7 +50,7 @@ def main() -> None:
     for topic in TOPICS:
         out = run_plugin({"op": "help", "topic": topic})
         resp = out.get("output", out).get("response")
-        assert isinstance(resp, dict) and isinstance(resp.get("next"), str), (
+        assert isinstance(resp, dict) and resp.get("status") == "ok" and resp.get("code_executed") is False, (
             f"help topic {topic!r} returned unexpected payload: {out}"
         )
 
@@ -60,17 +59,17 @@ def main() -> None:
     resp = bad.get("output", bad).get("response")
     assert resp["status"] == "error" and resp["code_executed"] is False, bad
 
-    # 3. Verify op=doctor (probe=false) works end-to-end through the managed loopback service
+    # 3. Verify op=doctor (probe=false) runs end-to-end through the real managed loopback service
     #    on both Linux (unavailable) and macOS (ready / xcode_not_running / unavailable) without
     #    launching Xcode or triggering permission dialogs.
     doc = run_plugin({"op": "doctor", "probe": False})
     doc_resp = doc.get("output", doc).get("response")
-    assert doc_resp["status"] in ("ready", "unavailable", "xcode_not_running", "limited"), doc
+    assert doc_resp["status"] in ("ready", "unavailable", "xcode_not_running"), doc
     assert doc_resp["code_executed"] is False, doc
 
     # 4. Run the Python bridge unit suite (mock stdio MCP server + auth + job polling + mcp-http).
     bridge = subprocess.run(
-        [sys.executable, "-m", "unittest", "discover", "-s", str(BRIDGE_TESTS.parent), "-p", "test_*.py", "-v"],
+        [sys.executable, "-m", "unittest", "discover", "-s", str(TOOLS_DIR), "-p", "test_*.py", "-v"],
         capture_output=True,
         text=True,
         timeout=60,
@@ -81,7 +80,9 @@ def main() -> None:
         print(bridge.stderr, file=sys.stderr)
         raise AssertionError(f"bridge tests failed (exit {bridge.returncode})")
 
-    print(f"checked {len(TOPICS)} wasm help topics, validation, managed doctor ({doc_resp['status']}), and python bridge tests")
+    print(
+        f"checked {len(TOPICS)} wasm help topics, validation, managed doctor ({doc_resp['status']}), and python bridge tests"
+    )
     print("ok")
 
 

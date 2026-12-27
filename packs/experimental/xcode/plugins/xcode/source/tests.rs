@@ -8,7 +8,8 @@ fn sample_service(endpoint: &str) -> Value {
 fn help_works_offline_for_every_topic() {
     for topic in ALLOWED_TOPICS {
         let out = run(&json!({"op": "help", "topic": topic})).unwrap();
-        assert!(out["response"].is_object(), "topic={topic}: {out}");
+        assert_eq!(out["response"]["status"], "ok", "topic={topic}: {out}");
+        assert_eq!(out["response"]["code_executed"], false, "topic={topic}: {out}");
         assert!(out["response"]["next"].is_string(), "topic={topic}: {out}");
     }
     let default_help = run(&json!({"op": "help"})).unwrap();
@@ -30,7 +31,7 @@ fn validation_rejects_invalid_inputs_without_service() {
         json!({"op": "tools", "probe": true}),
         json!({"op": "doctor", "topic": "setup"}),
         json!({"op": "doctor", "timeout_s": 0}),
-        json!({"op": "doctor", "timeout_s": 601}),
+        json!({"op": "doctor", "timeout_s": 481}),
         json!({"op": "doctor", "xcode_pid": 0}),
         json!({"op": "doctor", "session_id": "bad session!"}),
     ] {
@@ -171,4 +172,18 @@ fn transport_failure_after_submission_preserves_unknown_execution() {
     let out = failure(&json!({"state": {"submitted": true}}), err);
     assert_eq!(out["response"]["phase"], "transport");
     assert!(out["response"]["code_executed"].is_null());
+}
+
+#[test]
+fn oversized_or_malformed_stdin_is_indeterminate() {
+    let huge = vec![b' '; MAX_INPUT_BYTES + 1];
+    let oversized = process_stdin(&huge);
+    assert_eq!(oversized["response"]["status"], "error");
+    assert_eq!(oversized["response"]["phase"], "transport");
+    assert!(oversized["response"]["code_executed"].is_null());
+
+    let malformed = process_stdin(b"{not-json");
+    assert_eq!(malformed["response"]["status"], "error");
+    assert_eq!(malformed["response"]["phase"], "transport");
+    assert!(malformed["response"]["code_executed"].is_null());
 }

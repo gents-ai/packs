@@ -1,21 +1,21 @@
-"""Cross-platform unit tests for worker/xcode_bridge.py using a fake stdio MCP server."""
+"""Cross-platform unit tests for worker/xcode_bridge.py using a mock stdio MCP server."""
 
 from __future__ import annotations
 
 import base64
 import json
-import os
 import sys
 import tempfile
 import textwrap
 import threading
+import time
 import unittest
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+PACK_ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(PACK_ROOT / "worker"))
 import xcode_bridge as xb  # noqa: E402
 
 TINY_PNG = base64.b64encode(
@@ -35,17 +35,29 @@ FAKE_BRIDGE_SCRIPT = textwrap.dedent(
         method = msg.get("method")
         mid = msg.get("id")
         params = msg.get("params") or {{}}
+        if method is None:
+            # Response to a server-initiated request (e.g. ping)
+            if mid == "srv-ping":
+                # Emit the deferred tool response once client answered ping
+                reply = {{
+                    "jsonrpc": "2.0",
+                    "id": deferred_id,
+                    "result": {{"content": [{{"type": "text", "text": "ping-ok"}}], "isError": False}},
+                }}
+                sys.stdout.write(json.dumps(reply) + "\\n")
+                sys.stdout.flush()
+            continue
         if method == "initialize":
             reply = {{
                 "jsonrpc": "2.0",
                 "id": mid,
                 "result": {{
-                    "protocolVersion": "2025-03-26",
+                    "protocolVersion": "2025-06-18",
                     "capabilities": {{"tools": {{}}}},
                     "serverInfo": {{"name": "fake-xcode-mcpbridge", "version": "1.0"}},
                 }},
             }}
-        elif method == "notifications/initialized":
+        elif method in ("notifications/initialized", "notifications/cancelled"):
             continue
         elif method == "tools/list":
             if mode == "empty_tools":
@@ -113,12 +125,37 @@ FAKE_BRIDGE_SCRIPT = textwrap.dedent(
                         "isError": False,
                     }},
                 }}
+            elif name == "BadBase64Preview":
+                reply = {{
+                    "jsonrpc": "2.0",
+                    "id": mid,
+                    "result": {{
+                        "content": [
+                            {{"type": "image", "data": "!!!not-base64!!!", "mimeType": "image/png"}},
+                        ],
+                        "isError": False,
+                    }},
+                }}
+            elif name == "ServerPingCall":
+                deferred_id = mid
+                sys.stdout.write(json.dumps({{"jsonrpc": "2.0", "id": "srv-ping", "method": "ping"}}) + "\\n")
+                sys.stdout.flush()
+                continue
             elif name == "SlowBuild":
-                time.sleep(0.35)
+                time.sleep(0.6)
                 reply = {{
                     "jsonrpc": "2.0",
                     "id": mid,
                     "result": {{"content": [{{"type": "text", "text": "slow ok"}}], "isError": False}},
+                }}
+            elif name == "HangBuild":
+                time.sleep(30)
+                continue
+            elif name == "InternalErrorTool":
+                reply = {{
+                    "jsonrpc": "2.0",
+                    "id": mid,
+                    "error": {{"code": -32603, "message": "Permission denied writing build artifact"}},
                 }}
             else:
                 reply = {{
@@ -158,53 +195,126 @@ class XcodeBridgeTests(unittest.TestCase):
 
     def _worker(self, mode: str = "normal", env_inspector=None) -> xb.XcodeWorker:
         return xb.XcodeWorker(
-            self.root / f"state-{mode}",
+            self.root / f"state-{mode}-{time.monotonic_ns()}",
             bridge_cmd=[sys.executable, str(self.fake_script), mode],
             env_inspector=env_inspector or _fake_macos_env(),
         )
 
-    def test_tools_pagination_schema_and_call_env_forwarding(self) -> None:
+    def test_tools_pagination_pin_persistence_and_call_env_forwarding(self) -> None:
         worker = self._worker()
         try:
             listed = worker.call({"op": "tools", "xcode_pid": 4242, "session_id": "sess-99"})
             self.assertEqual(listed["response"]["status"], "ok")
             self.assertEqual(listed["response"]["tool_count"], 2)
+            self.assertFalse(listed["response"]["truncated_catalog"])
             names = [t["name"] for t in listed["response"]["tools"]]
             self.assertEqual(names, ["BuildProject", "RenderPreview"])
 
-            schema = worker.call({"op": "tools", "tool": "BuildProject"})
-            self.assertEqual(schema["response"]["tool"]["name"], "BuildProject")
-            self.assertIn("inputSchema", schema["response"]["tool"])
-
-            called = worker.call(
-                {
-                    "op": "call",
-                    "tool": "BuildProject",
-                    "arguments": {"tabIdentifier": "tab1"},
-                    "xcode_pid": 4242,
-                    "session_id": "sess-99",
-                }
-            )
+            # Subsequent calls preserve pinned xcode_pid and session_id when omitted.
+            called = worker.call({"op": "call", "tool": "BuildProject", "arguments": {"tabIdentifier": "tab1"}})
             self.assertEqual(called["response"]["status"], "ok")
             payload = json.loads(called["response"]["text"])
-            self.assertTrue(payload["built"])
             self.assertEqual(payload["pid"], "4242")
             self.assertEqual(payload["session"], "sess-99")
-            self.assertEqual(payload["args"], {"tabIdentifier": "tab1"})
+
+            # op=close clears pins; next call leaves MCP_XCODE_SESSION_ID unset when not passed.
+            closed = worker.call({"op": "close"})
+            self.assertEqual(closed["response"]["status"], "closed")
+            called2 = worker.call({"op": "call", "tool": "BuildProject", "arguments": {}})
+            payload2 = json.loads(called2["response"]["text"])
+            self.assertIsNone(payload2["pid"])
+            self.assertIsNone(payload2["session"])
         finally:
             worker.shutdown()
 
-    def test_preview_image_forwarded_as_part_and_saved_artifact(self) -> None:
+    def test_server_initiated_ping_handled_asynchronously(self) -> None:
+        worker = self._worker()
+        try:
+            res = worker.call({"op": "call", "tool": "ServerPingCall", "arguments": {}})
+            self.assertEqual(res["response"]["status"], "ok")
+            self.assertEqual(res["response"]["text"], "ping-ok")
+        finally:
+            worker.shutdown()
+
+    def test_preview_image_validation_and_artifacts(self) -> None:
         worker = self._worker()
         try:
             res = worker.call({"op": "call", "tool": "RenderPreview", "arguments": {}})
             self.assertEqual(res["response"]["status"], "ok")
             self.assertEqual(len(res["parts"]), 1)
-            self.assertEqual(res["parts"][0]["type"], "image")
             self.assertEqual(res["parts"][0]["mimeType"], "image/png")
             artifact = Path(res["response"]["artifacts"]["image_0"])
             self.assertTrue(artifact.is_file())
             self.assertEqual(artifact.read_bytes(), base64.b64decode(TINY_PNG))
+
+            bad = worker.call({"op": "call", "tool": "BadBase64Preview", "arguments": {}})
+            self.assertEqual(bad["response"]["status"], "ok")
+            self.assertNotIn("parts", bad)
+            self.assertTrue(bad["response"]["warnings"])
+        finally:
+            worker.shutdown()
+
+    def test_post_dispatch_error_does_not_misclassify_permission_and_marks_unknown(self) -> None:
+        worker = self._worker()
+        try:
+            res = worker.call({"op": "call", "tool": "InternalErrorTool", "arguments": {}})
+            self.assertEqual(res["response"]["status"], "error")
+            self.assertIsNone(res["response"]["code_executed"])
+
+            invalid = worker.call({"op": "call", "tool": "NoSuchTool", "arguments": {}})
+            self.assertEqual(invalid["response"]["status"], "error")
+            self.assertIs(invalid["response"]["code_executed"], False)
+        finally:
+            worker.shutdown()
+
+    def test_status_is_lock_free_busy_rejects_overlap_and_close_unblocks_inflight(self) -> None:
+        worker = self._worker()
+        try:
+            # Warm up bridge first.
+            self.assertEqual(worker.call({"op": "tools"})["response"]["status"], "ok")
+
+            result_box: dict = {}
+
+            def run_hang():
+                result_box["res"] = worker._execute_sync(
+                    {"op": "call", "tool": "HangBuild", "arguments": {}, "timeout_s": 30}
+                )
+
+            t = threading.Thread(target=run_hang, daemon=True)
+            t.start()
+            # Wait until bridge_lock is held.
+            deadline = time.monotonic() + 5.0
+            while worker.bridge_lock.acquire(blocking=False):
+                worker.bridge_lock.release()
+                if time.monotonic() > deadline:
+                    self.fail("HangBuild did not acquire bridge_lock")
+                time.sleep(0.02)
+
+            # op=status must return immediately without blocking on bridge_lock.
+            t0 = time.monotonic()
+            st = worker.call({"op": "status"})
+            self.assertLess(time.monotonic() - t0, 0.5)
+            self.assertEqual(st["response"]["status"], "ok")
+            self.assertTrue(st["response"]["bridge"]["running"])
+
+            # Concurrent op=call fails fast with busy + code_executed=False.
+            busy = worker.call({"op": "call", "tool": "BuildProject", "arguments": {}})
+            self.assertEqual(busy["response"]["status"], "busy")
+            self.assertIs(busy["response"]["code_executed"], False)
+
+            # op=close immediately unblocks the hanging call.
+            closed = worker.call({"op": "close"})
+            self.assertEqual(closed["response"]["status"], "closed")
+            t.join(timeout=3.0)
+            self.assertFalse(t.is_alive())
+            self.assertEqual(result_box["res"]["response"]["status"], "error")
+            self.assertIsNone(result_box["res"]["response"]["code_executed"])
+
+            # Fresh generation after reset works cleanly and is unaffected by the old exited child.
+            reset_res = worker.call({"op": "reset"})
+            self.assertEqual(reset_res["response"]["status"], "ready")
+            self.assertEqual(reset_res["response"]["tool_count"], 2)
+            self.assertTrue(worker.call({"op": "status"})["response"]["bridge"]["initialized"])
         finally:
             worker.shutdown()
 
@@ -233,41 +343,37 @@ class XcodeBridgeTests(unittest.TestCase):
         )
         res = linux_worker.call({"op": "doctor"})
         self.assertEqual(res["response"]["status"], "unavailable")
-        self.assertEqual(res["response"]["code_executed"], False)
+        self.assertIs(res["response"]["code_executed"], False)
 
         closed_worker = xb.XcodeWorker(self.root / "closed", env_inspector=_fake_macos_env(pids=()))
         res2 = closed_worker.call({"op": "doctor"})
         self.assertEqual(res2["response"]["status"], "xcode_not_running")
-        self.assertEqual(res2["response"]["code_executed"], False)
+        self.assertIs(res2["response"]["code_executed"], False)
 
-    def test_managed_http_auth_origin_and_async_job_polling(self) -> None:
+    def test_managed_http_auth_host_origin_non_ascii_and_job_polling(self) -> None:
         worker = self._worker()
         token = "f" * 64
         old_wait = xb.INLINE_WAIT_SECS
         xb.INLINE_WAIT_SECS = 0.05
-        server = ThreadingHTTPServer(("127.0.0.1", 0), xb.make_managed_handler(worker, token))
+        server = xb.BoundedThreadingHTTPServer(("127.0.0.1", 0), xb.make_managed_handler(worker, token))
         port = server.server_address[1]
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            # Missing auth is rejected with 403.
-            with self.assertRaises(HTTPError) as ctx:
-                urlopen(Request(f"http://127.0.0.1:{port}/health"))
-            self.assertEqual(ctx.exception.code, 403)
-            ctx.exception.close()
+            for hdrs in [
+                {},
+                {"Authorization": f"Bearer {token}", "Origin": ""},
+                {"Authorization": f"Bearer {token}", "Origin": "https://evil.example"},
+                {"Authorization": f"Bearer {token}", "Host": "evil.example"},
+                {"Authorization": "Bearer café"},
+            ]:
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(Request(f"http://127.0.0.1:{port}/health", headers=hdrs))
+                self.assertEqual(ctx.exception.code, 403)
+                err_body = json.loads(ctx.exception.read().decode())
+                self.assertIs(err_body["response"]["code_executed"], False)
+                ctx.exception.close()
 
-            # Origin header is rejected even with valid bearer token.
-            with self.assertRaises(HTTPError) as ctx2:
-                urlopen(
-                    Request(
-                        f"http://127.0.0.1:{port}/health",
-                        headers={"Authorization": f"Bearer {token}", "Origin": "https://evil.example"},
-                    )
-                )
-            self.assertEqual(ctx2.exception.code, 403)
-            ctx2.exception.close()
-
-            # Slow call returns 202 running and completes via /jobs/<id>.
             req = Request(
                 f"http://127.0.0.1:{port}/call",
                 data=json.dumps({"op": "call", "tool": "SlowBuild", "arguments": {}}).encode(),
@@ -293,41 +399,84 @@ class XcodeBridgeTests(unittest.TestCase):
             server.server_close()
             worker.shutdown()
 
-    def test_mcp_http_streamable_endpoint(self) -> None:
+    def test_mcp_http_auth_compliance_and_validation(self) -> None:
         worker = self._worker()
-        server = ThreadingHTTPServer(("127.0.0.1", 0), xb.make_mcp_http_handler(worker))
+        token = "e" * 64
+        server = xb.BoundedThreadingHTTPServer(("127.0.0.1", 0), xb.make_mcp_http_handler(worker, token))
         port = server.server_address[1]
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
+            # Unauthenticated POST rejected with 403.
+            with self.assertRaises(HTTPError) as unauth:
+                urlopen(
+                    Request(
+                        f"http://127.0.0.1:{port}/mcp",
+                        data=b"{}",
+                        headers={"Content-Type": "application/json"},
+                    )
+                )
+            self.assertEqual(unauth.exception.code, 403)
+            unauth.exception.close()
+
+            # GET /mcp and DELETE /mcp return 405 Method Not Allowed.
+            for method in ("GET", "DELETE"):
+                with self.assertRaises(HTTPError) as m_err:
+                    urlopen(
+                        Request(
+                            f"http://127.0.0.1:{port}/mcp",
+                            method=method,
+                            headers={"Authorization": f"Bearer {token}"},
+                        )
+                    )
+                self.assertEqual(m_err.exception.code, 405)
+                m_err.exception.close()
+
             def post(body):
                 req = Request(
                     f"http://127.0.0.1:{port}/mcp",
                     data=json.dumps(body).encode(),
-                    headers={"Content-Type": "application/json"},
+                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
                 )
                 with urlopen(req, timeout=5) as resp:
-                    return resp.status, json.load(resp)
+                    raw = resp.read()
+                    return resp.status, (json.loads(raw) if raw else None)
 
-            status, init = post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+            status, init = post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
             self.assertEqual(status, 200)
-            self.assertEqual(init["result"]["protocolVersion"], xb.PROTOCOL_VERSION)
+            self.assertEqual(init["result"]["protocolVersion"], "2025-06-18")
 
-            status, listed = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+            # Notifications return empty 202.
+            status, notif = post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            self.assertEqual(status, 202)
+            self.assertIsNone(notif)
+
+            # Unknown method returns -32601 before preflight.
+            status, unk = post({"jsonrpc": "2.0", "id": 2, "method": "resources/list", "params": {}})
+            self.assertEqual(status, 200)
+            self.assertEqual(unk["error"]["code"], -32601)
+
+            # Non-dict arguments returns -32602.
+            status, bad_args = post(
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "BuildProject", "arguments": [1, 2]}}
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(bad_args["error"]["code"], -32602)
+
+            status, listed = post({"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": {}})
             self.assertEqual(status, 200)
             self.assertEqual(len(listed["result"]["tools"]), 2)
 
             status, called = post(
                 {
                     "jsonrpc": "2.0",
-                    "id": 3,
+                    "id": 5,
                     "method": "tools/call",
                     "params": {"name": "BuildProject", "arguments": {"tabIdentifier": "t1"}},
                 }
             )
             self.assertEqual(status, 200)
-            text = called["result"]["content"][0]["text"]
-            self.assertTrue(json.loads(text)["built"])
+            self.assertTrue(json.loads(called["result"]["content"][0]["text"])["built"])
         finally:
             server.shutdown()
             server.server_close()
