@@ -1,0 +1,1 @@
+{"input": {"op": "call"}, "expect": {"response": {"code_executed": false, "error": "tool is required for op=call. Call op=tools first to discover available Xcode tools.", "next": "Fix the input arguments or call op=help with topic=overview or setup. This call did not contact Xcode.", "phase": "validation", "status": "error"}}}

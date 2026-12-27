@@ -1,0 +1,12 @@
+{
+  "install": {
+    "dependencies": [],
+    "documents": [
+      "Skill/xcode::workflow"
+    ],
+    "plugins": [
+      "xcode"
+    ],
+    "slots": []
+  }
+}

@@ -1,0 +1,1 @@
+{"input": {"op": "doctor", "timeout_s": 999}, "expect": {"response": {"code_executed": false, "error": "timeout_s must be an integer between 1 and 600", "next": "Fix the input arguments or call op=help with topic=overview or setup. This call did not contact Xcode.", "phase": "validation", "status": "error"}}}

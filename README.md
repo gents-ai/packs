@@ -416,3 +416,4 @@ and is not published from this repository.
 | [prompt_proposer](packs/experimental/prompt_proposer/README.md) | Rewrites a behavior's instruction from training feedback |
 | [repo_maintenance](packs/experimental/repo_maintenance/README.md) | Repository work through reviewed PR |
 | [security_scan](packs/experimental/security_scan/README.md) | Whole-codebase discovery and verification |
+| [xcode](packs/experimental/xcode/README.md) | macOS Xcode integration over Apple's `xcrun mcpbridge` (builds, Issue Navigator diagnostics, XCTest, SwiftUI Previews, Apple docs) |

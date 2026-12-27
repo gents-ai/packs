@@ -1,0 +1,147 @@
+{
+  "assets": [
+    "README.md",
+    "pack_config.json",
+    "plugins/xcode.afb",
+    "plugins/xcode/TOOL.md",
+    "skills/xcode/SKILL.md",
+    "tests/content.json",
+    "tests/install.json",
+    "worker/test_xcode_bridge.py",
+    "worker/xcode_bridge.py"
+  ],
+  "authors": [
+    "gents contributors"
+  ],
+  "config": "pack_config.json",
+  "dependencies": [],
+  "description": "macOS Xcode integration via Apple's xcrun mcpbridge: native managed bridge plugin (builds, Issue Navigator diagnostics, XCTest, project inspection, SwiftUI Previews, Apple docs) and progressive-disclosure workflow skill.",
+  "inference_slots": [],
+  "manifest_version": 1,
+  "name": "xcode",
+  "namespace": "gents",
+  "plugins": [
+    {
+      "artifact": "plugins/xcode.afb",
+      "description": "Operate an open macOS Xcode workspace through Apple's xcrun mcpbridge (builds, Issue Navigator diagnostics, XCTest, project/file inspection, SwiftUI Previews, Apple docs). Call op=doctor first, op=tools to discover available Xcode tools and schemas, then op=call. After granting Xcode Intelligence permission, call op=reset then op=tools. op=help is offline.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "description": "JSON object of arguments forwarded to the named Xcode MCP tool (used with op=call).",
+            "type": "object"
+          },
+          "op": {
+            "default": "doctor",
+            "description": "doctor checks macOS, Xcode, xcrun mcpbridge, and running Xcode PIDs (set probe=true for live handshake); tools lists Xcode MCP tools (or returns one tool's full inputSchema when tool is set); call invokes a named Xcode MCP tool; status inspects the active bridge session; reset restarts xcrun mcpbridge (use after granting Xcode permission); close stops the bridge child; help is offline.",
+            "enum": [
+              "doctor",
+              "tools",
+              "call",
+              "status",
+              "reset",
+              "close",
+              "help"
+            ],
+            "type": "string"
+          },
+          "probe": {
+            "default": false,
+            "description": "doctor only: when true, also perform a live xcrun mcpbridge initialize and tools/list check (may trigger Xcode's Allow dialog on first use).",
+            "type": "boolean"
+          },
+          "session_id": {
+            "description": "Optional UUID or token forwarded as MCP_XCODE_SESSION_ID to identify an Xcode tool session.",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "type": "string"
+          },
+          "timeout_s": {
+            "default": 180,
+            "description": "Execution timeout in seconds for op=call, op=tools, or op=doctor with probe=true.",
+            "maximum": 600,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "tool": {
+            "description": "Xcode MCP tool name. Required for op=call; optional for op=tools to return that tool's full inputSchema.",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "type": "string"
+          },
+          "topic": {
+            "description": "Offline help topic (used only with op=help).",
+            "enum": [
+              "overview",
+              "setup",
+              "workflow",
+              "tools",
+              "recovery",
+              "mcp_http"
+            ],
+            "type": "string"
+          },
+          "xcode_pid": {
+            "description": "Optional PID of a running Xcode instance forwarded as MCP_XCODE_PID (use when multiple Xcode instances are open).",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "instructions": "plugins/xcode/TOOL.md",
+      "language": "rust",
+      "limits": {
+        "max_output_mib": 4,
+        "max_rounds": 64,
+        "memory_mib": 128,
+        "wall_clock_secs": 600
+      },
+      "manifold": {
+        "child_process": true,
+        "crypto": false,
+        "env": {
+          "AllowList": [
+            "DEVELOPER_DIR",
+            "MCP_XCODE_PID",
+            "MCP_XCODE_SESSION_ID"
+          ]
+        },
+        "fs": "None",
+        "http_timeout_ms": 20000,
+        "net": {
+          "OutboundHttp": [
+            "http://127.0.0.1:${GENTS_XCODE_BRIDGE_PORT:-18766}"
+          ]
+        }
+      },
+      "name": "xcode",
+      "service": {
+        "argv": [
+          "python3",
+          "{pack}/worker/xcode_bridge.py",
+          "managed",
+          "--port",
+          "${GENTS_XCODE_BRIDGE_PORT:-18766}",
+          "--state",
+          "{state}/worker"
+        ],
+        "optional": true,
+        "skip_when": {
+          "op": "help"
+        },
+        "startup_timeout_secs": 15
+      },
+      "source": "plugins/xcode"
+    }
+  ],
+  "schemas": [],
+  "tags": [
+    "xcode",
+    "macos",
+    "ios",
+    "swift",
+    "mcp",
+    "plugin",
+    "skills"
+  ],
+  "version": "0.1.0"
+}
