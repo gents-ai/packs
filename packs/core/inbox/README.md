@@ -124,9 +124,12 @@ Agent's own `dismiss` verb is narrower: it changes only the notices that Agent f
 
 The page follows the desktop's mailbox design: a greeting and a line of what is waiting ("1 needs an
 answer · 1 went wrong · 2 worth a look"), tabs for All, Went wrong, Worth a look and Done with their counts, a search over titles,
-summaries and keys, and one row per notice with its title, summary, kind, filing Agent, age and a link to
-its session. It shows the open and acknowledged notices of the selected runtime and says when that
-runtime is connecting, unreachable or refusing the app.
+summaries and keys, and one row per notice laid out as the Mailbox rows were: the filing Agent, the
+title, then the kind, the Agent's name and the session it came from, the summary, and the age at the end.
+A notice that came from a session is a link as a whole row: a click anywhere on it, or Enter or Space
+with the row focused, opens that session, and the Acknowledge and Dismiss buttons keep their own clicks.
+It shows the open and acknowledged notices of the selected runtime and says when that runtime is
+connecting, unreachable or refusing the app.
 
 Its surface, `inbox-page`, has four tools: the `list_notices`, `list_actions` and `list_questions`
 queries and the `act_on_notice` create. Acknowledge and Dismiss create a `pending` `NoticeAction` on the runtime the
@@ -138,15 +141,16 @@ count on a pack page's navigation entry, so the counts are on the page itself.
 ### Needs an answer
 
 Above the notices, "Needs an answer" lists the open questions Agents put to the person reading the page
-with the core `ask` tool: each row has the question's title, its prompt, the asking Agent, its age and
-"Open session". The page reads core `Question` through `list_questions` as that person, and the node's
+with the core `ask` tool, in the same rows as the notices: the asking Agent, the question's title, the
+session it was asked in, its prompt and its age, with "Answer in its session" under the age. The page
+reads core `Question` through `list_questions` as that person, and the node's
 question policy lets a person read only the questions put to them, so two people on one node see
 different lists and nobody sees another person's questions. The query names only the fields the row
 shows; a question whose text does not parse shows its title alone.
 
 The page has no way to answer, dismiss or withdraw a question. An answer is final and is given where the
-full question, its options and its context are shown, in the session that asked; "Open session" goes
-there. Gents refuses a page or surface that would write a question, and this pack declares no such
+full question, its options and its context are shown, in the session that asked; the whole row opens
+it, by pointer or by Enter and Space. Gents refuses a page or surface that would write a question, and this pack declares no such
 entry. It adds no notification for a question either: the desktop raises those itself.
 
 On a runtime whose Gents has no core questions, or that refuses the query, the page still lists its

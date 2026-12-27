@@ -20,6 +20,7 @@ const module = await import(`data:text/javascript;base64,${Buffer.from(testSourc
 const { loadNotices, loadInbox, sortNotices, openCount, sessionRoute, unseenOpen } = module
 const { greeting, triage, waiting, matches, ago, connectionState, agentName, actionsFor, act, pendingActions } = module
 const { loadQuestions, questionPrompt, sortQuestions } = module
+const { rowLink, sessionTitle, initial, ANSWER_IN_SESSION } = module
 const plugin = module.default
 
 function context(call) {
@@ -359,4 +360,64 @@ test('the page offers no way to answer, dismiss or withdraw a question and adds 
   assert.doesNotMatch(source, /question_reply|answer_question|withdraw|ctx\.send|\.send\(/)
   assert.deepEqual(plugin.notifications.map((kind) => kind.kind), ['notice'])
   assert.match(source, /'Needs an answer'/)
+})
+
+test('a whole row opens its session by pointer, Enter or Space, and a button inside keeps its own click', () => {
+  const went = []
+  const ctx = { shell: { navigate: (route) => went.push(route) } }
+  const route = { name: 'session', sessionId: 'session-1' }
+  const link = rowLink(ctx, route, 'Open the session of Build')
+  assert.equal(link.role, 'link')
+  assert.equal(link.tabIndex, 0)
+  assert.equal(link['aria-label'], 'Open the session of Build')
+  const row = {}
+  const inside = (button) => ({ closest: (selector) => (selector === 'button' && button ? {} : null) })
+  link.onClick({ target: inside(false), currentTarget: row })
+  assert.deepEqual(went, [route])
+  link.onClick({ target: inside(true), currentTarget: row })
+  assert.equal(went.length, 1)
+  for (const key of ['Enter', ' ']) {
+    let prevented = false
+    link.onKeyDown({ key, target: row, currentTarget: row, preventDefault: () => { prevented = true } })
+    assert.equal(prevented, true)
+  }
+  assert.equal(went.length, 3)
+  /* a key pressed inside the row, on its buttons, is theirs; other keys do nothing */
+  link.onKeyDown({ key: 'Enter', target: {}, currentTarget: row, preventDefault: () => assert.fail('not the row') })
+  link.onKeyDown({ key: 'a', target: row, currentTarget: row, preventDefault: () => assert.fail('not a key that opens') })
+  assert.equal(went.length, 3)
+})
+
+test('a row without a session is a plain row', () => {
+  assert.deepEqual(rowLink({ shell: { navigate: () => assert.fail('nowhere to go') } }, null, 'x'), {})
+})
+
+test('says where a row came from by its session title, or Session when the runtime does not list it', () => {
+  const deployment = { sessions: [{ sessionId: 'session-1', title: ' Nightly build ' }, { sessionId: 'session-2', title: '' }] }
+  assert.equal(sessionTitle('session-1', deployment), 'Nightly build')
+  assert.equal(sessionTitle('session-2', deployment), 'Session')
+  assert.equal(sessionTitle('session-9', deployment), 'Session')
+  assert.equal(sessionTitle('session-1', null), 'Session')
+  assert.equal(sessionTitle(null, deployment), null)
+  assert.equal(sessionTitle('', deployment), null)
+})
+
+test('stands an Agent beside its rows by its first letter', () => {
+  assert.equal(initial('engineer'), 'E')
+  assert.equal(initial('  Reviewer'), 'R')
+  assert.equal(initial(''), '?')
+  assert.equal(initial(undefined), '?')
+})
+
+test('rows show who sent them, the title, the kind, where they came from and the time, and a question says where its answer goes', () => {
+  assert.equal(ANSWER_IN_SESSION, 'Answer in its session')
+  const row = source.slice(source.indexOf('function Row('), source.indexOf('function NoticeRow('))
+  for (const part of ['inbox-avatar', 'inbox-title', 'inbox-kind', 'inbox-sender', 'inbox-from', 'inbox-row-side'])
+    assert.ok(row.includes(part), `the row draws ${part}`)
+  const question = source.slice(source.indexOf('function QuestionRow('), source.indexOf('/** The open questions put to the reader'))
+  assert.match(question, /ANSWER_IN_SESSION/)
+  assert.match(question, /Open the session to answer/)
+  assert.match(question, /kind: QUESTION_KIND/)
+  /* the whole row is the way in: no "Open session" button is left in a row */
+  assert.doesNotMatch(source.slice(source.indexOf('function Row('), source.indexOf('function Welcome(')), /'Open session'/)
 })
