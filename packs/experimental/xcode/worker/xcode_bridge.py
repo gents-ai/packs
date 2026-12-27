@@ -29,6 +29,7 @@ import re
 import secrets
 import shutil
 import signal
+import socketserver
 import stat
 import subprocess
 import sys
@@ -77,6 +78,13 @@ SAFE_IMAGE_EXT = {
 class BoundedThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+
+    def server_bind(self) -> None:
+        # Avoid HTTPServer's reverse-DNS socket.getfqdn() call, which can stall >15s on macOS VMs.
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
 
 
 def make_response(status: str, next_step: str, **fields) -> dict:
