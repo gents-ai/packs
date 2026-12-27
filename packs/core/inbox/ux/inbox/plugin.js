@@ -16,6 +16,9 @@ const MAX_ROWS = 5000
 const STATUS_ORDER = { open: 0, acknowledged: 1, dismissed: 2, expired: 3 }
 const SEEN_KEY = 'seen'
 const POLL_MS = 60000
+/** how often an open page reads again: a question answered elsewhere, in a
+    session or another window, leaves the page within this time */
+const PAGE_POLL_MS = 10000
 const PENDING_POLL_MS = 3000
 
 /* the core mailbox's triage, less "Needs a decision": a notice never asks */
@@ -434,7 +437,7 @@ function InboxPage({ ctx }) {
   }, [ctx])
   useEffect(() => {
     refresh()
-    return ctx.setInterval(refresh, POLL_MS)
+    return ctx.setInterval(refresh, PAGE_POLL_MS)
   }, [ctx, refresh])
   const pending = pendingActions(state.notices, [...state.actions, ...mine.filter((action) => action.node === state.node)])
   useEffect(() => (pending.size > 0 ? ctx.setInterval(refresh, PENDING_POLL_MS) : undefined), [ctx, refresh, pending.size > 0])
