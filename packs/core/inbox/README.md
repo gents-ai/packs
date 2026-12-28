@@ -141,12 +141,13 @@ count on a pack page's navigation entry, so the counts are on the page itself.
 ### Needs an answer
 
 Above the notices, "Needs an answer" lists the open questions Agents put to the person reading the page
-with the core `ask` tool, in the same rows as the notices: the asking Agent, the question's title, the
-session it was asked in, its prompt and its age, with "Answer in its session" under the age. The page
+with the core `ask` tool, in the same rows as the notices: the asking Agent, the question's title with
+its prompt shown on hover, a question mark and "Question", the session it was asked in, and its age. The
+whole row opens that session, where the question is answered. The page
 reads core `Question` through `list_questions` as that person, and the node's
 question policy lets a person read only the questions put to them, so two people on one node see
 different lists and nobody sees another person's questions. The query names only the fields the row
-shows; a question whose text does not parse shows its title alone.
+shows; a question whose text does not parse has no prompt to show on hover.
 
 The page has no way to answer, dismiss or withdraw a question. An answer is final and is given where the
 full question, its options and its context are shown, in the session that asked; the whole row opens

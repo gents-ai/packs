@@ -32,7 +32,7 @@ const KIND = {
   flag: { label: 'Flag' },
   finished: { label: 'Finished' },
 }
-const QUESTION_KIND = { label: 'Question' }
+const QUESTION_KIND = { label: 'Question', glyph: 'question' }
 const ACTION = {
   acknowledge: { label: 'Acknowledge', hint: 'Mark it seen; it stays in the inbox', pending: 'Acknowledging…' },
   dismiss: { label: 'Dismiss', hint: 'Take it out of the inbox', pending: 'Dismissing…' },
@@ -290,6 +290,26 @@ async function notifyNew(ctx) {
   ctx.storage.set(SEEN_KEY, ids)
 }
 
+/* small line drawings on a 24 grid, stroked in the text colour */
+const GLYPHS = {
+  question: ['M7.64 7.5a4.5 4.5 0 0 1 8.74 1.5c0 3-4.5 4.5-4.5 4.5', 'M12 19.5h.01'],
+  search: ['M11 3a8 8 0 1 0 0 16a8 8 0 1 0 0-16', 'm21 21-4.3-4.3'],
+}
+
+function Glyph({ name, className }) {
+  return jsx('svg', {
+    'aria-hidden': true,
+    className,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    children: GLYPHS[name].map((d) => jsx('path', { d }, d)),
+  })
+}
+
 function fullTime(iso) {
   const time = Date.parse(iso ?? '')
   return Number.isFinite(time) ? new Date(time).toLocaleString() : undefined
@@ -326,14 +346,16 @@ export function rowLink(ctx, route, label) {
 
 /** One row, laid out as the desktop's Mailbox rows were: who sent it, the
     title, then its kind, the sender's name and the session it came from,
-    and the time at the end. `side` sits under the time. */
-function Row({ ctx, className, route, label, fresh, sender, title, kind, from, summary, note, error, time, side }) {
+    and the time at the end. `side` sits under the time; `hint` shows over
+    the title. */
+function Row({ ctx, className, route, label, fresh, sender, title, hint, kind, from, summary, note, error, time, side }) {
   return jsxs('li', { className: `inbox-row ${className}${route ? ' inbox-link' : ''}`, ...rowLink(ctx, route, label), children: [
     fresh ? jsx('span', { role: 'img', 'aria-label': 'New', className: 'inbox-new' }) : null,
     jsx('span', { 'aria-hidden': true, className: 'inbox-avatar', children: initial(sender) }),
     jsxs('div', { className: 'inbox-row-main', children: [
-      jsx('span', { className: 'inbox-title', children: title }),
+      jsx('span', { className: 'inbox-title', title: hint ?? undefined, children: title }),
       jsxs('div', { className: 'inbox-meta', children: [
+        kind.glyph ? jsx(Glyph, { name: kind.glyph, className: 'inbox-glyph' }) : null,
         jsx('span', { className: kind.tone ? `inbox-kind inbox-kind-${kind.tone}` : 'inbox-kind', children: kind.label }),
         note ? jsx('span', { children: note }) : null,
         jsx('span', { 'aria-hidden': true, children: '·' }),
@@ -373,9 +395,6 @@ function NoticeList({ rows, ...rest }) {
   return jsx('ul', { className: 'inbox-list', children: rows.map((notice) => jsx(NoticeRow, { notice, pending: rest.pending.get(notice.notice_id), error: rest.errors[notice.notice_id], ...rest }, notice.notice_id)) })
 }
 
-/** Where a question's answer goes: the page answers nothing. */
-export const ANSWER_IN_SESSION = 'Answer in its session'
-
 function QuestionRow({ ctx, question, now, deployment }) {
   const route = sessionRoute(question)
   const title = question.title ?? 'Question'
@@ -388,9 +407,8 @@ function QuestionRow({ ctx, question, now, deployment }) {
     title,
     kind: QUESTION_KIND,
     from: sessionTitle(question.session_id, deployment),
-    summary: question.prompt,
+    hint: question.prompt,
     time: jsx('time', { className: 'inbox-time', dateTime: question.created_at, title: fullTime(question.created_at), children: ago(question.created_at, now) }, 'time'),
-    side: route ? jsx('span', { className: 'inbox-answer-where', children: ANSWER_IN_SESSION }, 'side') : null,
   })
 }
 
@@ -488,7 +506,7 @@ function InboxPage({ ctx }) {
       waiting(triage(items), state.questions.length),
       connection?.kind === 'stale' ? jsx('span', { role: 'status', className: 'inbox-stale', children: `${connection.line}. This may be out of date.` }) : null,
     ] }),
-    actions: jsx(Button, { size: 'sm', variant: 'ghost', 'aria-expanded': query !== null, onClick: () => setQuery(query === null ? '' : null), children: 'Search' }),
+    actions: jsx(Hint, { label: 'Search', children: jsx(Button, { size: 'icon-sm', variant: 'ghost', 'aria-label': 'Search', 'aria-expanded': query !== null, onClick: () => setQuery(query === null ? '' : null), children: jsx(Glyph, { name: 'search', className: 'inbox-search-glyph' }) }) }),
     children: [
       query !== null ? jsxs('div', { className: 'inbox-search', children: [
         jsx(Input, { autoFocus: true, value: query, placeholder: 'Search titles, summaries, keys', 'aria-label': 'Search the inbox', onChange: (event) => setQuery(event.target.value), onKeyDown: (event) => { if (event.key === 'Escape') setQuery(null) } }),
@@ -509,7 +527,7 @@ export default {
   notifications: [{ kind: 'notice', label: 'New notices', description: 'A notice an Agent filed in the inbox of the selected runtime.' }],
   register(ctx) {
     ctx.registerMany([
-      { id: 'nav', area: NAV_AREA, order: 55, data: { id: 'inbox:nav', label: 'Inbox', icon: 'list', to: { name: 'plugin', pluginId: 'inbox' }, placement: 'primary', order: 55 } },
+      { id: 'nav', area: NAV_AREA, order: 55, data: { id: 'inbox:nav', label: 'Inbox', icon: 'inbox', to: { name: 'plugin', pluginId: 'inbox' }, placement: 'primary', order: 55 } },
       { id: 'page', area: PLUGIN_PAGE_AREA, render: () => jsx(InboxPage, { ctx }) },
     ])
     notifyNew(ctx)
