@@ -20,7 +20,7 @@ const module = await import(`data:text/javascript;base64,${Buffer.from(testSourc
 const { loadNotices, loadInbox, sortNotices, openCount, sessionRoute, unseenOpen } = module
 const { greeting, triage, waiting, matches, ago, connectionState, agentName, actionsFor, act, pendingActions } = module
 const { loadQuestions, questionPrompt, sortQuestions } = module
-const { rowLink, sessionTitle, initial, ANSWER_IN_SESSION } = module
+const { rowLink, sessionTitle, initial } = module
 const plugin = module.default
 
 function context(call) {
@@ -409,15 +409,23 @@ test('stands an Agent beside its rows by its first letter', () => {
   assert.equal(initial(undefined), '?')
 })
 
-test('rows show who sent them, the title, the kind, where they came from and the time, and a question says where its answer goes', () => {
-  assert.equal(ANSWER_IN_SESSION, 'Answer in its session')
+test('rows show who sent them, the title, the kind, where they came from and the time; a question shows its prompt only over its title', () => {
   const row = source.slice(source.indexOf('function Row('), source.indexOf('function NoticeRow('))
-  for (const part of ['inbox-avatar', 'inbox-title', 'inbox-kind', 'inbox-sender', 'inbox-from', 'inbox-row-side'])
+  for (const part of ['inbox-avatar', 'inbox-title', 'inbox-kind', 'inbox-sender', 'inbox-from', 'inbox-row-side', 'inbox-glyph'])
     assert.ok(row.includes(part), `the row draws ${part}`)
   const question = source.slice(source.indexOf('function QuestionRow('), source.indexOf('/** The open questions put to the reader'))
-  assert.match(question, /ANSWER_IN_SESSION/)
+  assert.match(question, /hint: question\.prompt/)
+  assert.doesNotMatch(question, /summary:/)
+  assert.doesNotMatch(question, /side:/)
   assert.match(question, /Open the session to answer/)
   assert.match(question, /kind: QUESTION_KIND/)
+  assert.doesNotMatch(source, /Answer in its session/)
   /* the whole row is the way in: no "Open session" button is left in a row */
   assert.doesNotMatch(source.slice(source.indexOf('function Row('), source.indexOf('function Welcome(')), /'Open session'/)
+})
+
+test('marks a question with its glyph, and searches from an icon button', () => {
+  assert.match(source, /const QUESTION_KIND = \{ label: 'Question', glyph: 'question' \}/)
+  const page = source.slice(source.indexOf('function InboxPage('))
+  assert.match(page, /size: 'icon-sm'.*'aria-label': 'Search'.*Glyph, \{ name: 'search'/)
 })
