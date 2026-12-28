@@ -1,0 +1,33 @@
+{
+  "defs": "def plug: .manifest.plugins[0]; def schema: plug.input_schema; def tool: .assets[\"plugins/xcode/TOOL.md\"]; def skill: .assets[\"skills/xcode/SKILL.md\"]; def readme: .assets[\"README.md\"];",
+  "jq": [
+    {
+      "name": "the pack ships the xcode rust plugin and the xcode::workflow skill with no agents, inference slots, or test scripts in assets",
+      "expr": "(.manifest.name == \"xcode\") and (.manifest.namespace == \"gents\") and ((.config.agents // []) == []) and ((.manifest.inference_slots // []) == []) and ((.manifest.assets | index(\"worker/test_xcode_bridge.py\")) == null) and ([.manifest.plugins[] | {name, language, artifact, instructions}] == [{\"name\": \"xcode\", \"language\": \"rust\", \"artifact\": \"plugins/xcode.afb\", \"instructions\": \"plugins/xcode/TOOL.md\"}]) and ([.config.skills[].skill_id] == [\"xcode::workflow\"]) and (.config.skills[0].tool_refs == [\"xcode\"])"
+    },
+    {
+      "name": "the plugin authority is least-privilege loopback HTTP, no env or fs grants, and optional managed service",
+      "expr": "plug.manifold.fs == \"None\" and plug.manifold.env == \"None\" and plug.manifold.crypto == false and plug.manifold.child_process == true and plug.manifold.http_timeout_ms == 20000 and (plug.manifold.net.OutboundHttp | length == 1 and (.[0] | test(\"^http://127\\\\.0\\\\.0\\\\.1:(\\\\$\\\\{[A-Z0-9_]+:-[1-9][0-9]*\\\\}|[1-9][0-9]*)$\"))) and ((plug.manifold.net.OutboundHttp[0] | sub(\"^http://127\\\\.0\\\\.0\\\\.1:\"; \"\")) as $port | (plug.service.argv | index(\"--port\")) as $i | $i != null and plug.service.argv[$i + 1] == $port) and plug.service.skip_when == {\"op\": \"help\"} and plug.service.optional == true"
+    },
+    {
+      "name": "limits stay inside host ceilings and allow long Xcode builds to poll past timeout_s",
+      "expr": "plug.limits.memory_mib == 128 and plug.limits.max_output_mib == 4 and plug.limits.wall_clock_secs == 600 and plug.limits.max_rounds == 64 and schema.properties.timeout_s.maximum < plug.limits.wall_clock_secs"
+    },
+    {
+      "name": "the input schema is closed and exposes the documented ops, help topics, and 1..480 timeout_s",
+      "expr": "schema.additionalProperties == false and (schema.properties.op.enum | sort) == ([\"doctor\", \"tools\", \"call\", \"status\", \"reset\", \"close\", \"help\"] | sort) and (schema.properties.topic.enum | sort) == ([\"overview\", \"setup\", \"workflow\", \"tools\", \"recovery\", \"mcp_http\"] | sort) and schema.properties.timeout_s.minimum == 1 and schema.properties.timeout_s.maximum == 480"
+    },
+    {
+      "name": "TOOL.md stays compact and names op=help, every help topic, Xcode permission, and cold-start reset",
+      "expr": "tool as $t | ($t | utf8bytelength <= 1200) and all(schema.properties.topic.enum[]; . as $k | $t | contains($k)) and ($t | contains(\"xcrun mcpbridge\")) and ($t | contains(\"Allow External Agents to Use Xcode Tools\")) and ($t | contains(\"op=reset\"))"
+    },
+    {
+      "name": "SKILL.md covers the Xcode loop, permission prerequisites, cold-start reset, busy/pid statuses, and pinning",
+      "expr": "(skill | contains(\"xcrun mcpbridge\")) and (skill | contains(\"BuildProject\")) and (skill | contains(\"XcodeListNavigatorIssues\")) and (skill | contains(\"RenderPreview\")) and (skill | contains(\"DocumentationSearch\")) and (skill | contains(\"Allow External Agents to Use Xcode Tools\")) and (skill | contains(\"xcode_pid_not_found\")) and (skill | contains(\"busy\"))"
+    },
+    {
+      "name": "README documents installation, prerequisites, authority, and both managed and mcp-http modes on distinct ports",
+      "expr": "(readme | contains(\"gents config pack install\")) and (readme | contains(\"gents config pack wire gents/xcode\")) and (readme | contains(\"Allow External Agents to Use Xcode Tools\")) and (readme | contains(\"MCP_XCODE_PID\")) and (readme | contains(\"MCP_XCODE_SESSION_ID\")) and (readme | contains(\"18767/mcp\")) and (readme | contains(\"gents config mcp register\"))"
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+{"input": {"op": "doctor", "bogus": true}, "expect": {"response": {"code_executed": false, "error": "Unknown field \"bogus\"; valid fields are op, tool, arguments, xcode_pid, session_id, probe, timeout_s, topic", "next": "Fix the input arguments or call op=help with topic=overview or setup. This call did not contact Xcode.", "phase": "validation", "status": "error"}}}

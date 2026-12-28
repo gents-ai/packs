@@ -1,0 +1,85 @@
+{
+  "overview": {
+    "status": "ok",
+    "code_executed": false,
+    "usage": "xcode(op, tool?, arguments?, xcode_pid?, session_id?, probe?, timeout_s?, topic?). Gents starts the local loopback bridge automatically for every op except help. Start with op=doctor, discover exact tool names with op=tools, inspect one tool's schema with op=tools + tool, then invoke with op=call.",
+    "ops": {
+      "doctor": "Check macOS, xcodebuild, xcrun --find mcpbridge, and running Xcode PIDs. Set probe=true to also run a live initialize + tools/list check.",
+      "tools": "List discovered Xcode MCP tools (compact name + description). Pass tool=<name> to inspect that tool's full inputSchema.",
+      "call": "Call a discovered Xcode MCP tool with tool=<name> and arguments={...}. Long builds/tests poll automatically up to timeout_s (default 180, max 480).",
+      "status": "Inspect the active xcrun mcpbridge child process, pinned Xcode PID, session ID, and cached tool count without blocking on in-flight builds.",
+      "reset": "Immediately terminate and restart the xcrun mcpbridge child process. Required after clicking Allow in Xcode's permission prompt if tools/list returned 0 tools.",
+      "close": "Stop the xcrun mcpbridge child process cleanly and clear pinned xcode_pid/session_id.",
+      "help": "Offline help by topic; never launches the native bridge."
+    },
+    "topics": [
+      "overview",
+      "setup",
+      "workflow",
+      "tools",
+      "recovery",
+      "mcp_http"
+    ],
+    "next": "Call op=doctor first, or op=help with topic=setup, workflow, tools, recovery, or mcp_http."
+  },
+  "setup": {
+    "status": "ok",
+    "code_executed": false,
+    "requirements": "macOS with Xcode 26.3+ (which ships `xcrun mcpbridge`) and Python 3 (stdlib only; no extra packages).",
+    "xcode_permission": "Open Xcode with your .xcodeproj or .xcworkspace, enable Xcode -> Settings -> Intelligence -> Model Context Protocol -> Allow External Agents to Use Xcode Tools, and approve Xcode's confirmation dialog on first connection.",
+    "developer_dir": "If multiple Xcode versions are installed, select Xcode 26.3+ with `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`.",
+    "pinning": "When multiple Xcode instances are running, pass `xcode_pid` (forwarded as `MCP_XCODE_PID`) and optionally `session_id` (forwarded as `MCP_XCODE_SESSION_ID`); both stay pinned across calls until `op=close` or a new value is passed.",
+    "gents_install": "Install with `gents config pack install gents/xcode --grant-authority`, wire the tool with `gents config pack wire gents/xcode --agent <agent>`, and optionally add skill `xcode::workflow` to the agent's Context.",
+    "port_override": "Default managed loopback port is 18766. Override at install time with `GENTS_XCODE_BRIDGE_PORT=<port>` before installing.",
+    "next": "Run op=doctor (and op=doctor with probe=true once Xcode is open and permission is enabled)."
+  },
+  "workflow": {
+    "status": "ok",
+    "code_executed": false,
+    "loop": [
+      "1. op=doctor -> verify macOS, mcpbridge, and running Xcode PID(s).",
+      "2. op=tools -> list the exact tools exposed by this Xcode installation.",
+      "3. Discover active window/tab context using the workspace-listing tool returned by op=tools (such as XcodeListWindows).",
+      "4. Inspect/edit files, then compile (such as BuildProject; use timeout_s=300 for cold builds).",
+      "5. On errors/warnings: read Issue Navigator diagnostics and build logs before rebuilding.",
+      "6. Verify tests: list tests -> run targeted tests -> run full suite.",
+      "7. Verify SwiftUI views with preview rendering (returns PNG/JPEG image parts and saves artifacts).",
+      "8. Check Apple APIs via documentation search when unsure."
+    ],
+    "preview_images": "When an Xcode tool returns MCP PNG/JPEG image content, the bridge forwards valid bounded images in `parts` for multimodal inspection and saves decoded files under `response.artifacts`.",
+    "next": "Call op=tools to confirm the exact tool names on this Xcode installation."
+  },
+  "tools": {
+    "status": "ok",
+    "code_executed": false,
+    "discovery_first": "Available tools and parameters vary across Xcode releases. Always call op=tools to inspect the live catalog and op=tools with tool=<name> to read its exact inputSchema before calling an unfamiliar tool.",
+    "typical_workflows": [
+      "Workspace and file inspection/editing (e.g. XcodeListWindows, XcodeRead, XcodeUpdate)",
+      "Builds and Issue Navigator diagnostics (e.g. BuildProject, GetBuildLog, XcodeListNavigatorIssues)",
+      "XCTest discovery and execution (e.g. GetTestList, RunSomeTests, RunAllTests)",
+      "SwiftUI Previews and Apple docs (e.g. RenderPreview, DocumentationSearch)"
+    ],
+    "next": "Call op=tools (or op=tools with tool='<Name>') to inspect live schemas."
+  },
+  "recovery": {
+    "status": "ok",
+    "code_executed": false,
+    "zero_tools_race": "If op=tools returns status=permission_required (0 tools), ask the user to enable Allow External Agents to Use Xcode Tools and click Allow in Xcode, then call op=reset followed by op=tools.",
+    "xcode_not_running": "mcpbridge connects to a running Xcode app over XPC. Ask the user to launch Xcode and open the workspace, then call op=doctor.",
+    "multiple_instances": "If doctor reports multiple_xcode_instances=true (or xcode_pid_not_found), choose a PID from environment.xcode_pids and pass xcode_pid on op=reset / op=tools / op=call.",
+    "busy": "If another bridge call is already running (status=busy, code_executed=false), wait for it to finish, check op=status, or call op=reset to cancel and restart the bridge.",
+    "uncertain_execution": "If a call fails with code_executed=null (transport error, timeout, or ambiguous MCP error), inspect workspace state, Issue Navigator, or build logs before repeating a mutating call.",
+    "non_macos": "On Linux or hosts without Xcode 26.3+, the plugin returns status=unavailable with code_executed=false. Report the platform requirement clearly.",
+    "next": "Call op=status or op=doctor to inspect the current bridge state."
+  },
+  "mcp_http": {
+    "status": "ok",
+    "code_executed": false,
+    "overview": "Gents's native ToolServiceRegistry speaks Streamable HTTP MCP, while Apple's xcrun mcpbridge speaks stdio JSON-RPC 2.0. The bundled worker also includes an authenticated standalone `mcp-http` mode for operators registering Xcode directly.",
+    "start_bridge": "python3 <pack>/worker/xcode_bridge.py mcp-http --port 18767 (writes a per-run 0600 bearer token file in --state; pass --token to supply your own).",
+    "register_gents": "gents config mcp register xcode --endpoint http://127.0.0.1:18767/mcp --display-name 'Xcode MCP'",
+    "probe_gents": "gents config mcp probe xcode",
+    "note": "Use port 18767 for standalone mcp-http so it does not collide with managed mode's default port 18766. In normal agent use, wire the `gents/xcode` plugin directly instead of running mcp-http.",
+    "next": "Use the managed `xcode` tool directly unless you specifically need a standalone HTTP MCP bridge."
+  }
+}

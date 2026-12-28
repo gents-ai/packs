@@ -1,0 +1,20 @@
+{
+  "skills": [
+    {
+      "covers": [
+        "xcode",
+        "xcodebuild",
+        "mcpbridge",
+        "xctest",
+        "swiftui preview"
+      ],
+      "description": "Drive an open macOS Xcode workspace through Apple's xcrun mcpbridge: preflight doctor, window discovery, BuildProject and Issue Navigator diagnostics, XCTest runs, SwiftUI RenderPreview snapshots, Apple documentation search, and permission/cold-start recovery.",
+      "instructions": "./skills/xcode/SKILL.md",
+      "name": "xcode::workflow",
+      "skill_id": "xcode::workflow",
+      "tool_refs": [
+        "xcode"
+      ]
+    }
+  ]
+}
