@@ -5,6 +5,7 @@ import Packs.DataTables
 import Packs.DefraMigration
 import Packs.DynamicWorkflows
 import Packs.ImageTools
+import Packs.Inbox
 import Packs.Ocr
 import Packs.Script
 import Packs.SecurityScan

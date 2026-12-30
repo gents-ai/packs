@@ -1,0 +1,8 @@
+type NoticeAction {
+  notice_id: String @index
+  action: String
+  status: String @index
+  reason: String
+  created_at: DateTime @index(direction: DESC) @immutable
+  applied_at: DateTime
+}

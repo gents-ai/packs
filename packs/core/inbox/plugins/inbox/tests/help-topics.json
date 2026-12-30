@@ -1,0 +1,10 @@
+{
+  "input": {
+    "help": "topics"
+  },
+  "expect": {
+    "ok": true,
+    "help": "topics",
+    "text": "Call with {\"help\": \"<topic>\"} for one of these topics:\n- filing: filing a notice, the key that keeps one notice per subject, and what is refused\n- reading: listing and reading notices, and who can read them\n- lifecycle: open, acknowledged, dismissed and expired, and changing a notice\n"
+  }
+}

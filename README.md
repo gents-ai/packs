@@ -397,6 +397,7 @@ and is not published from this repository.
 | [data_tables](packs/core/data_tables/README.md) | SQL over CSV, TSV, JSON, NDJSON, Parquet, XLSX and ODS files, a folder of them, or inline rows |
 | [dynamic_workflows](packs/core/dynamic_workflows/README.md) | Agent-authored workflows: a JavaScript step function run as a background job under the job policy |
 | [image_tools](packs/core/image_tools/README.md) | An Image helper agent and image_tools plugins that show, cut, compare and measure PNG, JPEG, GIF, BMP, TIFF and WebP images: upright model-ready views, tiles, diffs, QR and barcode reading, hashes |
+| [inbox](packs/core/inbox/README.md) | Notices an Agent files for people (finished, failed, flag), one per subject, with an Inbox page to acknowledge and dismiss them, and expiry; questions go to the core ask tool, and the page lists the open ones put to the reader |
 | [ocr](packs/core/ocr/README.md) | A Document reader agent and an ocr plugin that read PDF, EPUB, Office, OpenDocument, HTML and image files into Markdown, OCR included |
 | [pack_builder](packs/core/pack_builder/README.md) | Skills for building, verifying, troubleshooting, and sharing applications, agents, pages, plugins, and packs |
 | [script](packs/core/script/README.md) | Sandboxed JavaScript with optional access to the caller's tools |

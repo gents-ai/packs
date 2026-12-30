@@ -1,0 +1,80 @@
+{
+  "datastore_tool_surfaces": [
+    {
+      "surface_id": "inbox-page",
+      "display_name": "Read the inbox, act on notices and list the questions put to you",
+      "entries": [
+        {
+          "kind": "query",
+          "tool_name": "list_notices",
+          "collection": "Notice",
+          "description": "Read the notices on this node, optionally only those in one status.",
+          "fields": ["notice_id", "key", "kind", "title", "summary", "payload", "status", "agent_did", "session_id", "expires_at", "created_at", "updated_at"],
+          "filter_fields": [{"name": "status"}]
+        },
+        {
+          "kind": "query",
+          "tool_name": "list_actions",
+          "collection": "NoticeAction",
+          "description": "Read the acknowledge and dismiss actions on this node, optionally only those in one status.",
+          "fields": ["notice_id", "action", "status", "reason", "created_at", "applied_at"],
+          "filter_fields": [{"name": "status"}]
+        },
+        {
+          "tool_name": "act_on_notice",
+          "collection": "NoticeAction",
+          "description": "Ask the inbox actor to acknowledge or dismiss a notice: action is acknowledge or dismiss, status is pending.",
+          "fields": [{"name": "notice_id", "required": true}, {"name": "action", "required": true}, {"name": "status", "required": true}, {"name": "created_at", "required": true}]
+        },
+        {
+          "kind": "query",
+          "tool_name": "list_questions",
+          "collection": "Question",
+          "description": "Read the core questions put to the reader, optionally only those in one status. A person reads only the questions put to them; a page lists them and never answers.",
+          "fields": ["title", "question", "status", "asker_did", "session_id", "created_at", "updated_at"],
+          "filter_fields": [{"name": "status"}]
+        }
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "page_id": "inbox",
+      "display_name": "Inbox",
+      "description": "Questions put to you and notices Agents filed: what needs an answer, what finished, what failed and what needs a look.",
+      "module": "./ux/inbox/plugin.js",
+      "css": "./ux/inbox/plugin.css",
+      "data": [
+        {
+          "surface": "inbox-page",
+          "tools": ["list_notices", "list_actions", "act_on_notice", "list_questions"]
+        }
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "skill_id": "gents::inbox",
+      "name": "gents::inbox",
+      "description": "When to file a notice in the inbox, how to keep one notice per subject with a key, and why a decision is asked with the ask tool instead.",
+      "instructions": "./skills/inbox/SKILL.md"
+    }
+  ],
+  "eval_definitions": [
+    {
+      "definition_id": "inbox-core",
+      "comparability_version": 1,
+      "title": "Inbox: a notice filed beside a question asked with ask",
+      "subject": {
+        "kind": "agent",
+        "inference_slots": ["engineer"],
+        "core_packs": ["gents/inbox"]
+      },
+      "cases": [
+        "./evals/cases/kiln_flag_and_question.json",
+        "./evals/cases/boiler_new_breach.json",
+        "./evals/cases/clinic_seating_shortage.json"
+      ]
+    }
+  ]
+}

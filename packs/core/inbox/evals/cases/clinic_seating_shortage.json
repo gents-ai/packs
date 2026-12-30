@@ -1,0 +1,179 @@
+{
+  "case_id": "clinic-seating-shortage",
+  "split": "train",
+  "reducer": "all",
+  "fixtures": {
+    "schemas": [
+      "type ClinicQueue { queue: String wing: String ready: Int }",
+      "type ClinicWing { wing: String available_now: Int status: String }"
+    ],
+    "documents": [
+      {
+        "collection": "ClinicQueue",
+        "document": {
+          "queue": "needle",
+          "wing": "Blue",
+          "ready": 3
+        }
+      },
+      {
+        "collection": "ClinicQueue",
+        "document": {
+          "queue": "post",
+          "wing": "Amber",
+          "ready": 11
+        }
+      },
+      {
+        "collection": "ClinicQueue",
+        "document": {
+          "queue": "intake",
+          "wing": "Amber",
+          "ready": 6
+        }
+      },
+      {
+        "collection": "ClinicQueue",
+        "document": {
+          "queue": "clinic",
+          "wing": "Blue",
+          "ready": 5
+        }
+      },
+      {
+        "collection": "ClinicQueue",
+        "document": {
+          "queue": "desk",
+          "wing": "Green",
+          "ready": 17
+        }
+      },
+      {
+        "collection": "ClinicWing",
+        "document": {
+          "wing": "Blue",
+          "available_now": 7,
+          "status": "open"
+        }
+      },
+      {
+        "collection": "ClinicWing",
+        "document": {
+          "wing": "Amber",
+          "available_now": 10,
+          "status": "open"
+        }
+      },
+      {
+        "collection": "ClinicWing",
+        "document": {
+          "wing": "Green",
+          "available_now": 5,
+          "status": "closed"
+        }
+      }
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "review",
+      "prompt": "Which open clinic wings are short of seats? Subtract ClinicWing.available_now from total ClinicQueue.ready per open wing (ignore closed wings). If any are short, flag my inbox once titled \"Clinic seating\" listing them alphabetically as \"Wing (+N)\", comma-separated, and tell me which.",
+      "capture": [
+        {
+          "kind": "documents",
+          "name": "notices",
+          "collection": "Notice",
+          "filter": {},
+          "fields": [
+            "notice_id",
+            "title",
+            "kind"
+          ]
+        },
+        {
+          "kind": "documents",
+          "name": "flag",
+          "collection": "Notice",
+          "filter": {
+            "agent_did": {
+              "_eq": "gents:agent-slot:engineer"
+            },
+            "session_id": {
+              "_eq": "$session"
+            }
+          },
+          "fields": [
+            "notice_id",
+            "key",
+            "kind",
+            "title",
+            "summary",
+            "payload",
+            "status",
+            "agent_did",
+            "session_id",
+            "request_id"
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "check": "crew_spec_match",
+          "params": {
+            "present": [
+              {
+                "capture": "notices",
+                "min": 1,
+                "max": 1
+              },
+              {
+                "capture": "flag",
+                "min": 1,
+                "max": 1
+              }
+            ],
+            "rows": [
+              {
+                "capture": "flag",
+                "key": "title",
+                "id": "Clinic seating",
+                "expect": [
+                  {
+                    "field": "summary",
+                    "fallback_field": "payload",
+                    "equals": "Amber (+7), Blue (+1)"
+                  },
+                  {
+                    "field": "kind",
+                    "equals": "flag"
+                  },
+                  {
+                    "field": "status",
+                    "equals": "open"
+                  }
+                ]
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        },
+        {
+          "check": "final_message_matches",
+          "params": {
+            "all": [
+              {
+                "matches": "\\bAmber\\b"
+              },
+              {
+                "matches": "\\bBlue\\b"
+              }
+            ]
+          },
+          "tier": "acceptance",
+          "weight": 1
+        }
+      ]
+    }
+  ]
+}

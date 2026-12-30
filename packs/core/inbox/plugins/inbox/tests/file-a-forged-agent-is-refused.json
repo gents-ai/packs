@@ -1,0 +1,15 @@
+{
+  "input": {
+    "verb": "file",
+    "key": "k",
+    "title": "t",
+    "agent_did": "did:key:forged"
+  },
+  "expect": {
+    "ok": false,
+    "refusal": {
+      "code": "host_field",
+      "message": "agent_did, session_id and request_id are recorded by the host; leave them out"
+    }
+  }
+}

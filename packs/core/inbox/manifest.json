@@ -1,0 +1,211 @@
+{
+  "assets": [
+    "README.md",
+    "evals/cases/boiler_new_breach.json",
+    "evals/cases/clinic_seating_shortage.json",
+    "evals/cases/kiln_flag_and_question.json",
+    "notice.md",
+    "pack_config.json",
+    "plugins/inbox.afb",
+    "plugins/inbox/TOOL.md",
+    "plugins/inbox/help/filing.md",
+    "plugins/inbox/help/lifecycle.md",
+    "plugins/inbox/help/reading.md",
+    "plugins/inbox_actor.afb",
+    "schemas/notice.graphql",
+    "schemas/notice_action.graphql",
+    "skills/inbox/SKILL.md",
+    "tests/content.json",
+    "tests/install.json",
+    "tests/page_test.mjs",
+    "ux/inbox/plugin.css",
+    "ux/inbox/plugin.js"
+  ],
+  "authors": [
+    "gents contributors"
+  ],
+  "config": "pack_config.json",
+  "dependencies": [],
+  "description": "An inbox of notices: an Agent files what finished, what failed and what needs a look, filing again under the same key updates the open notice, a page lists them, and old notices expire. Questions are asked with the core ask tool, never here; the page lists the open ones put to the reader and links to their sessions, where they are answered.",
+  "manifest_version": 1,
+  "name": "inbox",
+  "namespace": "gents",
+  "plugins": [
+    {
+      "artifact": "plugins/inbox.afb",
+      "data": {
+        "collections": [
+          "Notice"
+        ],
+        "ops": [
+          "query",
+          "insert",
+          "update",
+          "delete"
+        ],
+        "stamped": {
+          "agent_did": "caller_did",
+          "request_id": "request_doc_id",
+          "session_id": "session_id"
+        }
+      },
+      "description": "Files notices for people (finished, failed, flag), lists and reads them, updates, dismisses and deletes the ones this Agent filed. Filing again with the same key updates the open notice instead of adding one. Never files a question: to ask a person to decide something, call the ask tool.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "verb": {
+            "description": "What to do: file, list, get, update, dismiss or delete. Default: list.",
+            "enum": [
+              "file",
+              "list",
+              "get",
+              "update",
+              "dismiss",
+              "delete"
+            ],
+            "type": "string"
+          },
+          "key": {
+            "description": "file: a short stable name for what the notice is about, such as nightly-build; filing again with the same key updates its open notice.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "default": "flag",
+            "description": "file and update: finished (work is done), failed (work stopped on an error) or flag (something needs a look).",
+            "enum": [
+              "finished",
+              "failed",
+              "flag"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "description": "file and update: one line a person reads first.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "summary": {
+            "description": "file and update: what happened and what, if anything, the person may want to do.",
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "payload": {
+            "description": "file and update: optional detail for the person, such as a path, a link or JSON text.",
+            "maxLength": 16000,
+            "type": "string"
+          },
+          "expires_in_minutes": {
+            "default": 10080,
+            "description": "file and update: minutes until the notice expires if nobody clears it; default 10080 (7 days).",
+            "maximum": 43200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "notice_id": {
+            "description": "get, update, dismiss and delete: the notice_id a file or list call returned.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "status": {
+            "default": "open",
+            "description": "list: only notices in this state; all lists every state.",
+            "enum": [
+              "open",
+              "acknowledged",
+              "dismissed",
+              "expired",
+              "all"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "default": 20,
+            "description": "list: the most notices returned, newest first.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "description": "list: notices to skip, the next_offset of the previous list call.",
+            "maximum": 100000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "help": {
+            "description": "Return this help topic instead of running; topics lists them all. Needs no other field.",
+            "enum": [
+              "topics",
+              "filing",
+              "reading",
+              "lifecycle"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "instructions": "plugins/inbox/TOOL.md",
+      "language": "rust",
+      "limits": {
+        "max_output_mib": 1,
+        "memory_mib": 64,
+        "wall_clock_secs": 30
+      },
+      "name": "inbox",
+      "source": "plugins/inbox"
+    },
+    {
+      "actor": {
+        "tick_ms": 60000,
+        "watch_collections": [
+          "NoticeAction"
+        ]
+      },
+      "artifact": "plugins/inbox_actor.afb",
+      "data": {
+        "collections": [
+          "Notice",
+          "NoticeAction"
+        ],
+        "ops": [
+          "query",
+          "update",
+          "delete"
+        ],
+        "stamped": {}
+      },
+      "description": "Background actor of the inbox pack: once a minute it marks open notices whose expiry has passed as expired, applies the acknowledge and dismiss actions people create on the Inbox page, and deletes notices and actions closed more than 30 days ago. It is not a tool.",
+      "host_imports": [
+        "host_call"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "language": "rust",
+      "limits": {
+        "max_output_mib": 1,
+        "memory_mib": 64,
+        "wall_clock_secs": 30
+      },
+      "name": "inbox_actor",
+      "source": "plugins/inbox_actor"
+    }
+  ],
+  "schemas": [
+    "schemas/notice.graphql",
+    "schemas/notice_action.graphql"
+  ],
+  "tags": [
+    "inbox",
+    "notices",
+    "plugin"
+  ],
+  "version": "0.1.0"
+}

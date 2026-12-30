@@ -1,0 +1,15 @@
+{
+  "install": {
+    "documents": [
+      "DatastoreToolSurface/inbox-page",
+      "EvalDefinition/inbox-core",
+      "Page/inbox",
+      "Skill/gents::inbox"
+    ],
+    "plugins": [
+      "inbox",
+      "inbox_actor"
+    ],
+    "slots": []
+  }
+}

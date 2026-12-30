@@ -1,0 +1,16 @@
+type Notice {
+  notice_id: String @index(unique: true) @immutable
+  key: String @index @immutable
+  number: Int @index(direction: DESC) @immutable
+  kind: String @index
+  title: String
+  summary: String
+  payload: String
+  status: String @index
+  agent_did: String @index
+  session_id: String @index
+  request_id: String @index
+  expires_at: DateTime @index
+  created_at: DateTime @index(direction: DESC) @immutable
+  updated_at: DateTime
+}
