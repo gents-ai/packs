@@ -9,9 +9,7 @@
     "notice.md",
     "pack_config.json",
     "plugins/charts.afb",
-    "plugins/charts/TOOL.md",
-    "tests/content.json",
-    "tests/install.json"
+    "plugins/charts/TOOL.md"
   ],
   "authors": [
     "gents contributors"

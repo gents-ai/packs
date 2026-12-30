@@ -11,8 +11,7 @@
     "skills/pages/SKILL.md",
     "skills/plugins/SKILL.md",
     "skills/source/SKILL.md",
-    "skills/troubleshoot/SKILL.md",
-    "tests/install.json"
+    "skills/troubleshoot/SKILL.md"
   ],
   "authors": [
     "gents contributors"

@@ -31,6 +31,10 @@
     {
       "name": "the tool description is a small core that keeps the rules that change outcomes and names its help",
       "expr": ".assets[\"plugins/data_tables/TOOL.md\"] as $t | ($t | gsub(\"\\\\s+\"; \" \")) as $f | ($t | utf8bytelength <= 1200) and ($f | contains(\"Let SQL count, filter, group and join instead of reading the raw file.\")) and ($f | contains(\"Read `warnings`\")) and ($f | contains(\"continues with its `cursor` and every other field unchanged\")) and ($f | contains(\"never repeat the call unchanged\")) and ($f | contains(\"`{\\\"help\\\": \\\"topics\\\"}`\")) and ($f | contains(\"`{\\\"help\\\": \\\"<topic>\\\"}`\")) and all(.manifest.plugins[0].input_schema.properties.help.enum[]; . as $k | $f | contains($k))"
+    },
+    {
+      "name": "runtime assets exclude tests and Rust sources",
+      "expr": "all(.manifest.assets[]; test(\"(^|/)tests/|\\\\.rs$|Cargo\\\\.(toml|lock)$|build\\\\.rs$\") | not)"
     }
   ]
 }

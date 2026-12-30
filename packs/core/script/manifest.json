@@ -61,17 +61,11 @@
   ],
   "assets": [
     "README.md",
-    "pack_config.json",
     "evals/cases/compose_caller_tools.json",
     "evals/cases/compute_sealed.json",
     "evals/cases/help_tools_topic.json",
+    "pack_config.json",
     "plugins/script.afb",
-    "plugins/script/TOOL.md",
-    "plugins/script/tests/compute.json",
-    "plugins/script/tests/sleep.json",
-    "plugins/script/tests/isolation.json",
-    "plugins/script/tests/probe.json",
-    "tests/install.json",
-    "tests/content.json"
+    "plugins/script/TOOL.md"
   ]
 }

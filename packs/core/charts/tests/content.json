@@ -40,6 +40,10 @@
     {
       "name": "no document of the pack contains an em dash or an en dash",
       "expr": "all(.assets | to_entries[]; (.value | test(\"[\\u2013\\u2014]\")) | not)"
+    },
+    {
+      "name": "runtime assets exclude tests and Rust sources",
+      "expr": "all(.manifest.assets[]; test(\"(^|/)tests/|\\\\.rs$|Cargo\\\\.(toml|lock)$|build\\\\.rs$\") | not)"
     }
   ]
 }

@@ -1,0 +1,8 @@
+{
+  "jq": [
+    {
+      "name": "runtime assets exclude tests and Rust sources",
+      "expr": "all(.manifest.assets[]; test(\"(^|/)tests/|\\\\.rs$|Cargo\\\\.(toml|lock)$|build\\\\.rs$\") | not)"
+    }
+  ]
+}
