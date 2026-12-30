@@ -250,9 +250,33 @@ store_dependencies() {
   done < <(jq -r '.dependencies // [] | .[] | split("/") | last' "$dir/manifest.json")
 }
 
-# Checks every pack of a configuration kind must pass; one jq pass.
+# Checks every pack must pass: runtime asset hygiene (no Rust source/build
+# files, worker/tests, or unreferenced evals/), plus configuration invariants
+# for document packs.
 builtin_checks() {
-  local doc dep
+  local doc dep bad_source_assets bad_eval_assets cfg_path asset
+  bad_source_assets="$(jq -r '
+    .assets // [] | .[]
+    | select(test("(\\.rs$|(^|/)Cargo\\.(toml|lock)$|(^|/)build\\.rs$|(^|/)worker/tests/)"))
+  ' "$dir/manifest.json")"
+  if [[ -z "$bad_source_assets" ]]; then
+    pass "manifest.assets ships no Rust source/build files or worker/tests"
+  else
+    fail "manifest.assets ships source/test files that do not belong in a runtime pack: $(tr '\n' ' ' <<<"$bad_source_assets")"
+  fi
+  cfg_path="$(jq -r '.config // empty' "$dir/manifest.json")"
+  bad_eval_assets=""
+  while read -r asset; do
+    [[ -n "$asset" ]] || continue
+    if [[ -z "$cfg_path" || ! -f "$dir/$cfg_path" ]] || ! grep -qF -- "./$asset" "$dir/$cfg_path"; then
+      bad_eval_assets+="$asset "
+    fi
+  done < <(jq -r '.assets // [] | .[] | select(startswith("evals/"))' "$dir/manifest.json")
+  if [[ -z "$bad_eval_assets" ]]; then
+    pass "manifest.assets ships no unreferenced evals/ files"
+  else
+    fail "manifest.assets ships unreferenced evals/ files (not referenced as ./ sidecars in config): $bad_eval_assets"
+  fi
   [[ "$has_documents" == "true" ]] || return 0
   doc="$(show_document)"
   jq -e '((.config.agents // []) | length == 0) or ((.manifest.inference_slots // []) | length > 0)' "$doc" >/dev/null \

@@ -444,4 +444,70 @@ mod tests {
             assert!(run(&input).is_err());
         }
     }
+
+    #[test]
+    fn help_topics_match_manifest_schema_and_preserve_guidance() {
+        let help: Value = serde_json::from_str(include_str!("browser_help.json")).unwrap();
+        let manifest_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../manifest.json");
+        let manifest: Value =
+            serde_json::from_str(&std::fs::read_to_string(manifest_path).unwrap()).unwrap();
+        let browser = manifest["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "browser_exec")
+            .unwrap();
+        let mut schema_topics: Vec<&str> = browser["input_schema"]["properties"]["topic"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        schema_topics.sort();
+        let mut help_topics: Vec<&str> = help
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        help_topics.sort();
+        assert_eq!(help_topics, schema_topics);
+
+        assert!(
+            help["overview"]["usage"]
+                .as_str()
+                .unwrap()
+                .contains("Each independent task needs its own session")
+        );
+        assert!(
+            help["overview"]["usage"]
+                .as_str()
+                .unwrap()
+                .contains("help examples are recipes, not task destinations")
+        );
+        assert!(
+            help["setup"]["next"]
+                .as_str()
+                .unwrap()
+                .contains("never print connection tokens")
+        );
+        assert!(
+            help["files"]["extraction"]
+                .as_str()
+                .unwrap()
+                .contains("Decimal for money")
+        );
+        assert!(
+            help["connection"]["workflow"]
+                .as_str()
+                .unwrap()
+                .contains("Never click the approval yourself")
+        );
+        assert!(
+            help["recovery"]["errors"]
+                .as_str()
+                .unwrap()
+                .contains("Never replay the entire block")
+        );
+    }
 }
